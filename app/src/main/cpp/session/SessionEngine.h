@@ -103,7 +103,12 @@ class SessionEngine {
     // Face detections in display-normalized coordinates for the viewfinder
     // overlay, as a JSON array [[x,y,w,h,score],...]. Empty array when none.
     std::string faceDetectionsDisplaySnapshot();
-    [[nodiscard]] bool rawCpuIngressActive() const noexcept { return realtime_.coordinator().cpuIngressActive(); }
+    // Not on a RAW16 geometry the device cannot import at all (pipeline/Raw16CpuCompatPolicy.h):
+    // nothing the user can do about it, so it is a validated decision, not a notice.
+    [[nodiscard]] bool rawCpuIngressActive() const noexcept {
+        const auto& coordinator = realtime_.coordinator();
+        return coordinator.cpuIngressActive() && !coordinator.raw16CpuCompatRequired();
+    }
     [[nodiscard]] capture::multiframe::MultiframeCaptureCoordinator::BracketHold bracketHold() const noexcept {
         return capture_.multiframe().bracketHold();
     }

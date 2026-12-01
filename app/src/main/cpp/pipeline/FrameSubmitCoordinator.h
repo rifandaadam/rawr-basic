@@ -194,6 +194,12 @@ class FrameSubmitCoordinator final {
                (raw16ImageImportLatched_.load(std::memory_order_relaxed) || config_.cfaBlock > 1u);
     }
     [[nodiscard]] bool cpuIngressActive() const noexcept { return cpuIngressActive_.load(std::memory_order_relaxed); }
+    // This configuration's RAW16 geometry has no usable GPU ingress on this device
+    // (pipeline/Raw16CpuCompatPolicy.h): every RAW16 frame of it uploads on the CPU, while the
+    // other lenses keep the GPU path. Cleared by every configure().
+    [[nodiscard]] bool raw16CpuCompatRequired() const noexcept {
+        return raw16CpuCompatLatched_.load(std::memory_order_relaxed);
+    }
     // True while the GLES bridge (GlesRawBridge.h) may still take a RAW10 frame. The reader setup asks
     // this too: the bridge imports the packed plane as a storage buffer, so the camera AHB needs GPU
     // buffer usage even after the RAW16 latch already sent this process to the CPU.
@@ -314,6 +320,9 @@ class FrameSubmitCoordinator final {
     bool bridgeLogged_ = false;
     std::atomic<bool> bridgeSelected_{false};  // sticky: readers keep image usage
     std::atomic<bool> cpuIngressLatched_{false};
+    // RAW16 CPU compat for this configuration only (pipeline/Raw16CpuCompatPolicy.h). Separate from
+    // cpuIngressLatched_ so a 14 mm geometry cannot strand the RAW10 lenses on the CPU upload.
+    std::atomic<bool> raw16CpuCompatLatched_{false};
     std::atomic<bool> forceCpuIngress_{false};
     std::atomic<bool> cpuIngressActive_{false};
     bool cpuIngressLogged_ = false;
