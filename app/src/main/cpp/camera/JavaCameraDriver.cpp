@@ -310,17 +310,17 @@ void installJavaCameraBackend(JNIEnv* e, jobject backend) {
         return g;
     };
     jclass backendClass = e->GetObjectClass(backend);
-    jclass deviceClass = e->FindClass("com/rawr/basic/integration/JavaCameraDevice");
-    jclass sessionClass = e->FindClass("com/rawr/basic/integration/JavaCameraSession");
+    jclass deviceClass = e->FindClass("com/rawr/camera/integration/JavaCameraDevice");
+    jclass sessionClass = e->FindClass("com/rawr/camera/integration/JavaCameraSession");
     if (!backendClass || !deviceClass || !sessionClass) {
         clearException(e, "install classes");
         return;
     }
-    b.open = e->GetMethodID(backendClass, "open", "(Ljava/lang/String;J)Lcom/rawr/basic/integration/JavaCameraDevice;");
+    b.open = e->GetMethodID(backendClass, "open", "(Ljava/lang/String;J)Lcom/rawr/camera/integration/JavaCameraDevice;");
     b.deviceStatus = e->GetMethodID(deviceClass, "status", "()I");
     b.deviceError = e->GetMethodID(deviceClass, "error", "()Ljava/lang/String;");
     b.deviceConfigure = e->GetMethodID(deviceClass, "configure",
-                                       "([Landroid/view/Surface;[Ljava/lang/String;[JI[BJ)Lcom/rawr/basic/integration/JavaCameraSession;");
+                                       "([Landroid/view/Surface;[Ljava/lang/String;[JI[BJ)Lcom/rawr/camera/integration/JavaCameraSession;");
     b.deviceClose = e->GetMethodID(deviceClass, "close", "()V");
     b.setRepeating = e->GetMethodID(sessionClass, "setRepeating", "([B)I");
     b.capture = e->GetMethodID(sessionClass, "capture", "([[B)I");
@@ -375,7 +375,7 @@ std::unique_ptr<CameraDeviceDriver> openJavaCamera(const std::string& cameraId, 
 using rawrcam::camera::CameraCallbacks;
 using rawrcam::camera::CameraDeviceCallbackContext;
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_JavaCameraBackend_nativeOnDeviceError(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_JavaCameraBackend_nativeOnDeviceError(
     JNIEnv*, jclass, jlong device, jint error, jboolean disconnected) {
     auto* context = reinterpret_cast<CameraDeviceCallbackContext*>(device);
     if (!context) return;
@@ -383,13 +383,13 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_JavaCameraBack
     else CameraCallbacks::deviceError(context, error);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_JavaCameraBackend_nativeOnSessionClosed(JNIEnv*, jclass,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_JavaCameraBackend_nativeOnSessionClosed(JNIEnv*, jclass,
                                                                                                          jlong session) {
     auto* s = rawrcam::camera::sessionOf(session);
     if (s) CameraCallbacks::sessionClosed(s->context(), s);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_JavaCameraBackend_nativeOnCaptureStarted(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_JavaCameraBackend_nativeOnCaptureStarted(
     JNIEnv*, jclass, jlong session, jlong requestId, jlong timestamp) {
     auto* s = rawrcam::camera::sessionOf(session);
     if (!s) return;
@@ -397,7 +397,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_JavaCameraBack
     CameraCallbacks::captureStarted(s->context(), request.get(), timestamp);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_JavaCameraBackend_nativeOnCaptureCompleted(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_JavaCameraBackend_nativeOnCaptureCompleted(
     JNIEnv* env, jclass, jlong session, jlong requestId, jobject result) {
     auto* s = rawrcam::camera::sessionOf(session);
     if (!s || !result) return;
@@ -408,7 +408,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_JavaCameraBack
     ACameraMetadata_free(metadata);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_JavaCameraBackend_nativeOnCaptureFailed(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_JavaCameraBackend_nativeOnCaptureFailed(
     JNIEnv*, jclass, jlong session, jlong requestId, jlong frameNumber, jint reason, jint sequenceId,
     jboolean bufferLost, jint targetIndex) {
     auto* s = rawrcam::camera::sessionOf(session);
@@ -420,7 +420,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_JavaCameraBack
                                                                   : nullptr);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_JavaCameraBackend_nativeOnSequenceEnded(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_JavaCameraBackend_nativeOnSequenceEnded(
     JNIEnv*, jclass, jlong session, jint sequenceId, jboolean aborted) {
     auto* s = rawrcam::camera::sessionOf(session);
     if (s) CameraCallbacks::sequenceEnded(s->context(), sequenceId, aborted);

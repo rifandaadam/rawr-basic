@@ -243,7 +243,7 @@ rawrcam::renderer::RenderOptions options(JNIEnv* env, jstring recipe, int workin
     return o;
 }
 }  // namespace
-extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_basic_renderer_RendererNative_open(JNIEnv* e, jobject, jstring path,
+extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_renderer_RendererNative_open(JNIEnv* e, jobject, jstring path,
                                                                                      jstring files, jstring lib,
                                                                                      jobject assets, jint cfaLayout,
                                                                                      jint cfaOrder) {
@@ -261,7 +261,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_basic_renderer_RendererNative_o
         return 0;
     }
 }
-extern "C" JNIEXPORT jintArray JNICALL Java_com_rawr_basic_renderer_RendererNative_waveform(JNIEnv* e, jobject, jlong id) {
+extern "C" JNIEXPORT jintArray JNICALL Java_com_rawr_camera_renderer_RendererNative_waveform(JNIEnv* e, jobject, jlong id) {
     try {
         auto session = get(id);
         if (!session->engine || session->engine->waveform().empty()) return nullptr;
@@ -272,7 +272,7 @@ extern "C" JNIEXPORT jintArray JNICALL Java_com_rawr_basic_renderer_RendererNati
     } catch (const std::exception& error) { fail(e, error); return nullptr; }
 }
 
-extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_renderer_RendererNative_metadata(JNIEnv* e, jobject,
+extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_renderer_RendererNative_metadata(JNIEnv* e, jobject,
                                                                                            jlong id) {
     try {
         auto session = get(id);
@@ -297,7 +297,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_renderer_RendererNative
     }
 }
 
-extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_renderer_RendererNative_inspect(JNIEnv* e, jobject,
+extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_renderer_RendererNative_inspect(JNIEnv* e, jobject,
                                                                                           jlong id) {
     try {
         auto s = get(id);
@@ -315,7 +315,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_renderer_RendererNative
     }
 }
 extern "C" JNIEXPORT jintArray JNICALL
-Java_com_rawr_basic_renderer_RendererNative_render(JNIEnv* e, jobject, jlong id, jstring recipe, jint w, jint h,
+Java_com_rawr_camera_renderer_RendererNative_render(JNIEnv* e, jobject, jlong id, jstring recipe, jint w, jint h,
                                                     jint fd, jintArray crop, jint fullWidth, jint fullHeight) {
     try {
         auto s = get(id);
@@ -651,29 +651,29 @@ Java_com_rawr_basic_renderer_RendererNative_render(JNIEnv* e, jobject, jlong id,
 // These UI-facing operations borrow the engine only while holding the registry
 // lock. They must not become the last shared_ptr owner and destroy a GPU session
 // on the caller's thread if close() runs concurrently.
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_renderer_RendererNative_resetProgress(JNIEnv*, jobject, jlong id) {
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_renderer_RendererNative_resetProgress(JNIEnv*, jobject, jlong id) {
     std::lock_guard<std::mutex> lock(handlesMutex);
     auto it = handles.find(id);
     if (it != handles.end()) if (auto* engine = it->second->activeEngine.load()) engine->progress = 0;
 }
-extern "C" JNIEXPORT jint JNICALL Java_com_rawr_basic_renderer_RendererNative_stage(JNIEnv*, jobject, jlong id) {
+extern "C" JNIEXPORT jint JNICALL Java_com_rawr_camera_renderer_RendererNative_stage(JNIEnv*, jobject, jlong id) {
     std::lock_guard<std::mutex> lock(handlesMutex);
     auto it = handles.find(id);
     if (it != handles.end()) if (auto* engine = it->second->activeEngine.load()) return engine->stage.load();
     return 0;
 }
-extern "C" JNIEXPORT jint JNICALL Java_com_rawr_basic_renderer_RendererNative_progress(JNIEnv*, jobject, jlong id) {
+extern "C" JNIEXPORT jint JNICALL Java_com_rawr_camera_renderer_RendererNative_progress(JNIEnv*, jobject, jlong id) {
     std::lock_guard<std::mutex> lock(handlesMutex);
     auto it = handles.find(id);
     if (it != handles.end()) if (auto* engine = it->second->activeEngine.load()) return engine->progress.load();
     return 0;
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_renderer_RendererNative_cancel(JNIEnv*, jobject, jlong id) {
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_renderer_RendererNative_cancel(JNIEnv*, jobject, jlong id) {
     std::lock_guard<std::mutex> lock(handlesMutex);
     auto it = handles.find(id);
     if (it != handles.end()) if (auto* engine = it->second->activeEngine.load()) engine->cancelled = true;
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_renderer_RendererNative_close(JNIEnv* e, jobject, jlong id) {
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_renderer_RendererNative_close(JNIEnv* e, jobject, jlong id) {
     std::shared_ptr<Session> retired;
     {
         std::lock_guard<std::mutex> lock(handlesMutex);
@@ -688,7 +688,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_renderer_RendererNative_cl
     if (retired) e->DeleteGlobalRef(retired->assets);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_renderer_RendererNative_materialize(JNIEnv* e, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_renderer_RendererNative_materialize(JNIEnv* e, jobject,
                                                                                            jstring path, jint fd,
                                                                                            jstring files, jstring lib,
                                                                                            jobject assets) {

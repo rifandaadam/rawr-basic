@@ -58,7 +58,7 @@ AImageReader* makeReader(int w, int h, int format, int maxImages, AImageReader_I
 }
 }  // namespace
 
-extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_basic_integration_JavaBackendSpike_nativeCreate(
+extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_integration_JavaBackendSpike_nativeCreate(
     JNIEnv*, jobject, jint rawW, jint rawH, jint rawFormat, jint compW, jint compH) {
     auto* s = new Spike();
     s->width = rawW;
@@ -74,7 +74,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_basic_integration_JavaBackendSp
     return reinterpret_cast<jlong>(s);
 }
 
-extern "C" JNIEXPORT jobject JNICALL Java_com_rawr_basic_integration_JavaBackendSpike_nativeSurface(
+extern "C" JNIEXPORT jobject JNICALL Java_com_rawr_camera_integration_JavaBackendSpike_nativeSurface(
     JNIEnv* env, jobject, jlong handle, jboolean companion) {
     auto* s = reinterpret_cast<Spike*>(handle);
     AImageReader* reader = companion ? s->companion : s->raw;
@@ -83,7 +83,7 @@ extern "C" JNIEXPORT jobject JNICALL Java_com_rawr_basic_integration_JavaBackend
     return ANativeWindow_toSurface(env, window);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_JavaBackendSpike_nativeOnResult(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_JavaBackendSpike_nativeOnResult(
     JNIEnv* env, jobject, jlong handle, jobject result) {
     auto* s = reinterpret_cast<Spike*>(handle);
     ACameraMetadata* metadata = ACameraMetadata_fromCameraMetadata(env, result);
@@ -113,7 +113,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_JavaBackendSpi
     ACameraMetadata_free(metadata);
 }
 
-extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_integration_JavaBackendSpike_nativeReport(JNIEnv* env, jobject,
+extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_integration_JavaBackendSpike_nativeReport(JNIEnv* env, jobject,
                                                                                                  jlong handle) {
     auto* s = reinterpret_cast<Spike*>(handle);
     std::lock_guard<std::mutex> lock(s->mu);
@@ -127,7 +127,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_integration_JavaBackend
     return env->NewStringUTF(text.c_str());
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_JavaBackendSpike_nativeDestroy(JNIEnv*, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_JavaBackendSpike_nativeDestroy(JNIEnv*, jobject,
                                                                                                 jlong handle) {
     auto* s = reinterpret_cast<Spike*>(handle);
     if (!s) return;

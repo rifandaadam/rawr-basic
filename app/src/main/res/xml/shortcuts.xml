@@ -9,6 +9,6 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.rawr.basic"
-            android:targetClass="com.rawr.basic.renderer.RendererActivity" />
+            android:targetClass="com.rawr.camera.renderer.RendererActivity" />
     </shortcut>
 </shortcuts>

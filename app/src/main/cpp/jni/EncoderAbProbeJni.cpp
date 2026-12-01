@@ -737,7 +737,7 @@ class Probe {
 std::string lastError;
 }  // namespace
 
-extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_basic_video_EncoderAbProbe_nativeCreate(
+extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_video_EncoderAbProbe_nativeCreate(
     JNIEnv* env, jobject, jobject surface, jint width, jint height, jboolean p010) {
     try {
         return reinterpret_cast<jlong>(
@@ -749,7 +749,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_basic_video_EncoderAbProbe_nati
     }
 }
 
-extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_basic_video_EncoderAbProbe_nativeRenderSwapchain(
+extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_video_EncoderAbProbe_nativeRenderSwapchain(
     JNIEnv*, jobject, jlong handle, jint frame, jlong ptsNs) {
     try {
         return reinterpret_cast<Probe*>(handle)->renderSwapchain(static_cast<uint32_t>(frame), ptsNs);
@@ -759,7 +759,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_basic_video_EncoderAbProbe_nati
     }
 }
 
-extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_basic_video_EncoderAbProbe_nativeRenderBuffer(
+extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_video_EncoderAbProbe_nativeRenderBuffer(
     JNIEnv* env, jobject, jlong handle, jobject hardwareBuffer, jint frame) {
     try {
         AHardwareBuffer* buffer = AHardwareBuffer_fromHardwareBuffer(env, hardwareBuffer);
@@ -771,17 +771,17 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_basic_video_EncoderAbProbe_nati
     }
 }
 
-extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_video_EncoderAbProbe_nativeInfo(JNIEnv* env, jobject,
+extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_video_EncoderAbProbe_nativeInfo(JNIEnv* env, jobject,
                                                                                          jlong handle) {
     return env->NewStringUTF(handle ? reinterpret_cast<Probe*>(handle)->info().c_str() : "{}");
 }
 
-extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_video_EncoderAbProbe_nativeLastError(JNIEnv* env,
+extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_video_EncoderAbProbe_nativeLastError(JNIEnv* env,
                                                                                               jobject) {
     return env->NewStringUTF(lastError.c_str());
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_video_EncoderAbProbe_nativeDestroy(JNIEnv*, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_video_EncoderAbProbe_nativeDestroy(JNIEnv*, jobject,
                                                                                         jlong handle) {
     delete reinterpret_cast<Probe*>(handle);
 }

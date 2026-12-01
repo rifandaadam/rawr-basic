@@ -18,7 +18,7 @@
 ## Download (Xiaomi 17 Ultra)
 
 - Release (recommended): [latest release](https://github.com/utalpt/rawr/releases/latest), file
-  `rawr17u-<version>.apk`. Installs as `com.rawr.basic` ("Rawr 17U"); versions are named after the Rawr
+  `rawr17u-<version>.apk`. Installs as `com.rawr.camera` ("Rawr 17U"); versions are named after the Rawr
   version they build on, e.g. `0.5.1-17u.1`, and each one installs over the previous.
 - Test build: [rawr-debug.apk](https://github.com/utalpt/rawr/releases/download/debug/rawr-debug.apk)
   ([release page](https://github.com/utalpt/rawr/releases/tag/debug)). Every push to `xiaomi-17u` rebuilds it;
@@ -206,7 +206,8 @@ export ANDROID_HOME=/path/to/android-sdk
 
 Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 Install explicitly with `adb install -r <apk>`. The debug application ID is
-`com.rawr.basic.debug`; release uses `com.rawr.basic`.
+`com.rawr.basic.debug`; release uses `com.rawr.basic`. The code namespace stays
+`com.rawr.camera`, so upstream's Kotlin keeps its paths.
 
 See [build and signing](docs/build.md), [native architecture](app/src/main/cpp/ARCHITECTURE.md),
 and [native modules](native/README.md).

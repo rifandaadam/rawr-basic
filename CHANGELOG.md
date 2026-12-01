@@ -890,7 +890,7 @@ viewfinder quality High, 10-bit unless noted.
 
 - CI "Debug build" workflow: `variant` (debug / benchmark) and
   `skip_tests` inputs; the benchmark variant installs as
-  `com.rawr.basic.benchmark` ("Rawr 17U Benchmark") beside the debug
+  `com.rawr.camera.benchmark` ("Rawr 17U Benchmark") beside the debug
   app. Shader SPIR-V uploaded as an artifact.
 
 ## 0.5.1-17u.2

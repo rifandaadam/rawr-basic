@@ -80,4 +80,4 @@ keytool -genkeypair -keystore /private/path/rawr-debug.jks -alias rawrdebug \
 git-ignored `signing/debug.properties`. The Debug build workflow reads the key from the repository secrets
 `DEBUG_KEYSTORE_BASE64` (the keystore, base64) and `DEBUG_KEYSTORE_PASSWORD` (store and key password, alias
 `rawrdebug`); builds without them (forks' pull requests) use the runner's own key. Only the
-`com.rawr.basic.debug` package and the benchmark build use this key; release signing is above.
+`com.rawr.camera.debug` package and the benchmark build use this key; release signing is above.
