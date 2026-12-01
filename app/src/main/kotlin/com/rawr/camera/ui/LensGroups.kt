@@ -1,5 +1,7 @@
 package com.rawr.camera.ui
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -8,12 +10,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,14 +26,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import com.rawr.camera.settings.model.LensBarGrouping
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -40,15 +40,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
 import com.rawr.camera.architecture.CaptureDispatch
 import com.rawr.camera.architecture.SelectLens
 import com.rawr.camera.model.CaptureUiState
@@ -157,25 +150,11 @@ internal fun LensButtonFace(
     }
 }
 
-/** Places the popup centred above its anchor, kept inside the window. */
-private class AbovePositionProvider(private val gapPx: Int) : PopupPositionProvider {
-    override fun calculatePosition(
-        anchorBounds: IntRect,
-        windowSize: IntSize,
-        layoutDirection: LayoutDirection,
-        popupContentSize: IntSize
-    ): IntOffset {
-        val x = (anchorBounds.center.x - popupContentSize.width / 2)
-            .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
-        val y = (anchorBounds.top - gapPx - popupContentSize.height).coerceAtLeast(0)
-        return IntOffset(x, y)
-    }
-}
-
 /**
  * One button per physical lens (optical group). A group shows its active variant (the selected
  * lens, or the one last used there). Tapping another group switches to that variant; tapping the
- * active group opens its variants above it. Long press opens the shown variant's settings.
+ * active group swaps the row for that group's variants in place (fast crossfade, same slot).
+ * Selecting a variant returns to the lenses. Long press opens the shown variant's settings.
  */
 @Composable
 internal fun LensGroupSelector(
@@ -210,8 +189,8 @@ internal fun LensGroupSelector(
     }
     var expandedGroup by remember { mutableStateOf<String?>(null) }
     // Auto-close 3 s after the last interaction (scrolling the variants counts).
-    var popupTouch by remember { mutableStateOf(0) }
-    LaunchedEffect(expandedGroup, popupTouch) {
+    var variantTouch by remember { mutableStateOf(0) }
+    LaunchedEffect(expandedGroup, variantTouch) {
         if (expandedGroup != null) {
             delay(3000)
             expandedGroup = null
@@ -219,124 +198,113 @@ internal fun LensGroupSelector(
     }
     if (!enabled && expandedGroup != null) expandedGroup = null
 
-    Row(
-        // Scrolls sideways only when the groups don't fit (rare once variants are grouped).
-        modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        groups.forEach { (key, members) ->
-            val isActive = key == selectedGroup
-            val shown = members.firstOrNull { it.id == state.selectedLensId }
-                ?: members.firstOrNull { it.id == prefs.getString(key, null) }
-                ?: members.first()
-            Box {
-                LensButtonFace(
-                    displayName = shown.displayName,
-                    selected = isActive,
-                    enabled = enabled,
-                    state = state,
-                    moreVariants = members.size > 1,
-                    modifier = Modifier
-                        .testTag(CaptureTestTags.lens(shown.id))
-                        .then(
-                            if (enabled) {
-                                Modifier.captureCombinedClickable(
-                                    shape = CapturePalette.shape(),
-                                    onLongClickLabel = "${shown.displayName} lens settings",
-                                    onLongClick = {
-                                        haptics.selection()
-                                        onOpenLensSettings(shown.id)
-                                    }
-                                ) {
-                                    haptics.selection()
-                                    if (isActive) {
-                                        expandedGroup = if (members.size > 1 && expandedGroup != key) key else null
-                                    } else {
-                                        expandedGroup = null
-                                        dispatch(SelectLens(shown.id))
-                                    }
-                                }
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .semantics {
-                            contentDescription = "Lens ${shown.displayName}" +
-                                (if (members.size > 1) ", ${members.size} variants" else "") +
-                                if (enabled) ". Long press for settings." else " (unavailable while recording)"
-                            role = Role.RadioButton
-                            selected = isActive
-                            if (!enabled) disabled()
-                        }
-                )
-                if (expandedGroup == key) {
-                    val gapPx = with(LocalDensity.current) { 10.dp.roundToPx() }
-                    Popup(
-                        popupPositionProvider = remember(gapPx) { AbovePositionProvider(gapPx) },
-                        onDismissRequest = { expandedGroup = null },
-                        properties = PopupProperties(focusable = true)
-                    ) {
-                        val panel = RoundedCornerShape(14.dp)
-                        // Many variants: the panel is capped at the screen width and scrolls sideways,
-                        // starting on the current variant.
-                        val scroll = rememberScrollState()
-                        val maxPanel = LocalConfiguration.current.screenWidthDp.dp - 16.dp
-                        var currentX by remember { mutableStateOf(-1) }
-                        var viewport by remember { mutableStateOf(0) }
-                        LaunchedEffect(currentX, viewport) {
-                            if (currentX >= 0 && viewport > 0) scroll.scrollTo((currentX - viewport / 3).coerceAtLeast(0))
-                        }
-                        LaunchedEffect(scroll.isScrollInProgress) { if (scroll.isScrollInProgress) popupTouch++ }
-                        Row(
-                            Modifier
-                                .widthIn(max = maxPanel)
-                                .background(Color.Black.copy(alpha = .78f), panel)
-                                .border(1.dp, CaptureColors.Outline, panel)
-                                .clip(panel)
-                                .onSizeChanged { viewport = it.width }
-                                .horizontalScroll(scroll)
-                                .padding(6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            members.forEach { variant ->
-                                val current = variant.id == state.selectedLensId
-                                LensButtonFace(
-                                    displayName = variant.displayName,
-                                    selected = current,
-                                    enabled = true,
-                                    state = state,
-                                    outlined = true,
-                                    modifier = Modifier
-                                        .then(
-                                            if (current) {
-                                                Modifier.onGloballyPositioned { currentX = it.positionInParent().x.toInt() }
-                                            } else {
-                                                Modifier
-                                            }
-                                        )
-                                        .testTag(CaptureTestTags.lens(variant.id) + "_variant")
-                                        .captureCombinedClickable(
-                                            shape = CapturePalette.shape(),
-                                            onLongClickLabel = "${variant.displayName} lens settings",
-                                            onLongClick = {
-                                                haptics.selection()
-                                                expandedGroup = null
-                                                onOpenLensSettings(variant.id)
-                                            }
-                                        ) {
+    // The variants take the lens row's place: the lenses fade out, the modes fade in, same slot.
+    Crossfade(targetState = expandedGroup, animationSpec = tween(120), label = "lens-modes") { openKey ->
+        val group = groups.firstOrNull { it.first == openKey }
+        if (group == null) {
+            Row(
+                // Scrolls sideways only when the groups don't fit (rare once variants are grouped).
+                modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                groups.forEach { (key, members) ->
+                    val isActive = key == selectedGroup
+                    val shown = members.firstOrNull { it.id == state.selectedLensId }
+                        ?: members.firstOrNull { it.id == prefs.getString(key, null) }
+                        ?: members.first()
+                    LensButtonFace(
+                        displayName = shown.displayName,
+                        selected = isActive,
+                        enabled = enabled,
+                        state = state,
+                        moreVariants = members.size > 1,
+                        modifier = Modifier
+                            .testTag(CaptureTestTags.lens(shown.id))
+                            .then(
+                                if (enabled) {
+                                    Modifier.captureCombinedClickable(
+                                        shape = CapturePalette.shape(),
+                                        onLongClickLabel = "${shown.displayName} lens settings",
+                                        onLongClick = {
                                             haptics.selection()
+                                            onOpenLensSettings(shown.id)
+                                        }
+                                    ) {
+                                        haptics.selection()
+                                        if (isActive) {
+                                            expandedGroup = if (members.size > 1 && expandedGroup != key) key else null
+                                        } else {
                                             expandedGroup = null
-                                            if (!current) dispatch(SelectLens(variant.id))
+                                            dispatch(SelectLens(shown.id))
                                         }
-                                        .semantics {
-                                            contentDescription = "Lens ${variant.displayName}"
-                                            role = Role.RadioButton
-                                            selected = current
-                                        }
-                                )
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .semantics {
+                                contentDescription = "Lens ${shown.displayName}" +
+                                    (if (members.size > 1) ", ${members.size} variants" else "") +
+                                    if (enabled) ". Long press for settings." else " (unavailable while recording)"
+                                role = Role.RadioButton
+                                selected = isActive
+                                if (!enabled) disabled()
                             }
-                        }
-                    }
+                    )
+                }
+            }
+        } else {
+            // Many variants: the row scrolls sideways, starting on the current variant.
+            val scroll = rememberScrollState()
+            var currentX by remember { mutableStateOf(-1) }
+            var viewport by remember { mutableStateOf(0) }
+            LaunchedEffect(currentX, viewport) {
+                if (currentX >= 0 && viewport > 0) scroll.scrollTo((currentX - viewport / 3).coerceAtLeast(0))
+            }
+            LaunchedEffect(scroll.isScrollInProgress) { if (scroll.isScrollInProgress) variantTouch++ }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { viewport = it.width }
+                    .horizontalScroll(scroll),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                group.second.forEach { variant ->
+                    val current = variant.id == state.selectedLensId
+                    LensButtonFace(
+                        displayName = variant.displayName,
+                        selected = current,
+                        enabled = true,
+                        state = state,
+                        outlined = true,
+                        modifier = Modifier
+                            .then(
+                                if (current) {
+                                    Modifier.onGloballyPositioned { currentX = it.positionInParent().x.toInt() }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .testTag(CaptureTestTags.lens(variant.id) + "_variant")
+                            .captureCombinedClickable(
+                                shape = CapturePalette.shape(),
+                                onLongClickLabel = "${variant.displayName} lens settings",
+                                onLongClick = {
+                                    haptics.selection()
+                                    expandedGroup = null
+                                    onOpenLensSettings(variant.id)
+                                }
+                            ) {
+                                haptics.selection()
+                                expandedGroup = null
+                                if (!current) dispatch(SelectLens(variant.id))
+                            }
+                            .semantics {
+                                contentDescription = "Lens ${variant.displayName}"
+                                role = Role.RadioButton
+                                selected = current
+                            }
+                    )
                 }
             }
         }
