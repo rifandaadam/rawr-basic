@@ -52,7 +52,7 @@ Builds come from CI rather than from a release page:
 - **Debug build** runs on every push to `main`. Grab `rawr-debug-<sha>` from the run's artifacts
   (Actions > Debug build > Artifacts). The APK installs as `com.rawr.basic.debug` with the launcher
   name "Rawr Basic Debug".
-- **Release** is built from a `v<Ed's version>-17u.<N>` tag (for example `v0.5.1-17u.1`); it needs the
+- **Release** is built from a `v<Ed's version>-basic.<N>` tag (for example `v0.5.1-basic.1`); it needs the
   signing secrets described in [build and signing](docs/build.md). The APK installs as `com.rawr.basic`
   with the launcher name "Rawr Basic".
 - Lens setup (50 MP, vendor keys, merge limits) ships inside the APK. After restoring an older backup or

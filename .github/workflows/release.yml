@@ -1,11 +1,11 @@
 name: Release build
 
-# Push an annotated tag v<Ed's version>-17u.<N> on main (for example v0.5.1-17u.1) to publish a signed
+# Push an annotated tag v<Ed's version>-basic.<N> on main (for example v0.5.1-basic.1) to publish a signed
 # release; the tag message becomes the release notes, followed by .github/release-footer.md.
-# versionName <version>-17u.<N>, versionCode <Ed's code> * 100 + N (see app/build.gradle.kts).
+# versionName <version>-basic.<N>, versionCode <Ed's code> * 100 + N (see app/build.gradle.kts).
 on:
   push:
-    tags: ['v*-17u.*']
+    tags: ['v*-basic.*']
 
 permissions:
   contents: write
@@ -26,8 +26,8 @@ jobs:
         id: version
         run: |
           TAG="$GITHUB_REF_NAME"
-          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-17u\.([0-9]+)$ ]]; then
-            echo "Tag $TAG is not v<x.y.z>-17u.<N>"; exit 1
+          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-basic\.([0-9]+)$ ]]; then
+            echo "Tag $TAG is not v<x.y.z>-basic.<N>"; exit 1
           fi
           BASE="${BASH_REMATCH[1]}"; N="${BASH_REMATCH[2]}"
           GRADLE_BASE=$(sed -n 's/^ *versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
@@ -36,7 +36,7 @@ jobs:
           fi
           if [ "$N" -lt 1 ] || [ "$N" -gt 99 ]; then echo "Release number must be 1-99"; exit 1; fi
           echo "n=$N" >> "$GITHUB_OUTPUT"
-          echo "name=$BASE-17u.$N" >> "$GITHUB_OUTPUT"
+          echo "name=$BASE-basic.$N" >> "$GITHUB_OUTPUT"
 
       # Release key from repo secrets. Without it the build would be unsigned and could not be installed.
       - name: Restore release keystore
@@ -81,7 +81,7 @@ jobs:
           RAWR_SIGNING_STORE_PASSWORD: ${{ secrets.RAWR_SIGNING_STORE_PASSWORD }}
           RAWR_SIGNING_KEY_ALIAS: ${{ secrets.RAWR_SIGNING_KEY_ALIAS }}
           RAWR_SIGNING_KEY_PASSWORD: ${{ secrets.RAWR_SIGNING_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease -Prawr17uRelease=${{ steps.version.outputs.n }}
+        run: ./gradlew :app:assembleRelease -PrawrBasicRelease=${{ steps.version.outputs.n }}
 
       # The annotated tag's message is the "What's new"; a fixed footer follows.
       - name: Publish release

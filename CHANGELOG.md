@@ -1,7 +1,7 @@
 # Rawr Basic changelog
 
 Fork of [Rawr](https://github.com/adityawarmanfw/rawr) for the Xiaomi 17 Ultra.
-Releases follow Ed's version: `0.5.1-17u.N`.
+Releases follow Ed's version: `0.5.1-basic.N`.
 
 ## Unreleased (on the `debug` build, not in a release yet)
 
