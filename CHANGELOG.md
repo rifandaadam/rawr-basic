@@ -16,9 +16,9 @@ Releases follow Ed's version: `0.5.1-17u.N`.
 
 - Shutter Sound (Settings → Photo, off by default): the system's camera sounds, through Android's MediaActionSound -
   the shutter click on a photo, and the start and stop tones of a video recording. The start tone plays before the
-  microphone opens, so it is not recorded into the video. Where the law asks for the shutter sound
-  (MediaActionSound.mustPlayShutterSound, for example Japan and Korea) it plays even when off. Asked for by
-  @iG0Lka_ru in the Telegram group.
+  microphone opens, so it is not recorded into the video. The toggle is authoritative: on plays the sounds, off
+  stays silent, also where the law asks for the shutter sound (MediaActionSound.mustPlayShutterSound, for example
+  Japan and Korea). Asked for by @iG0Lka_ru in the Telegram group.
 
 ## 0.5.1-17u.14
 

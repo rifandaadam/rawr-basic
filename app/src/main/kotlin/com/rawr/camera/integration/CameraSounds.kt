@@ -4,8 +4,9 @@ import android.media.MediaActionSound
 
 /**
  * Rawr 17U fork: the system's camera sounds (Android's MediaActionSound: the shutter click and the video start /
- * stop tones the stock camera apps use). Played only when Settings → Photo → Shutter Sound is on, or always where
- * the law asks for the shutter sound ([MediaActionSound.mustPlayShutterSound], for example Japan and Korea).
+ * stop tones the stock camera apps use). Settings → Photo → Shutter Sound is authoritative: on plays them, off
+ * stays silent - also where the law asks for the shutter sound ([MediaActionSound.mustPlayShutterSound], for
+ * example Japan and Korea), since the toggle is the user's explicit choice.
  */
 object CameraSounds {
     private val sound: MediaActionSound by lazy {
@@ -16,16 +17,14 @@ object CameraSounds {
         }
     }
 
-    private fun required(): Boolean = runCatching { MediaActionSound.mustPlayShutterSound() }.getOrDefault(false)
-
     private fun play(kind: Int, enabled: Boolean) {
-        if (!enabled && !required()) return
+        if (!enabled) return
         runCatching { sound.play(kind) }
     }
 
     /** Loads the sounds ahead of the first press, so the first click is not late. */
     fun prepare(enabled: Boolean) {
-        if (enabled || required()) runCatching { sound }
+        if (enabled) runCatching { sound }
     }
 
     fun shutter(enabled: Boolean) = play(MediaActionSound.SHUTTER_CLICK, enabled)
@@ -34,7 +33,7 @@ object CameraSounds {
      * video. Blocks for [START_TONE_MS]: call it off the main thread, once the recording's own checks have passed.
      */
     fun videoStartBeforeRecording(enabled: Boolean) {
-        if (!enabled && !required()) return
+        if (!enabled) return
         runCatching { sound.play(MediaActionSound.START_VIDEO_RECORDING) }
         Thread.sleep(START_TONE_MS)
     }
