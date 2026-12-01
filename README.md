@@ -8,12 +8,40 @@
 > Based on Rawr 0.5.1 by Fidocia Wima Adityawarman (GPL-3.0-only, see `NOTICE` and `LICENSE`):
 > [github.com/adityawarmanfw/rawr](https://github.com/adityawarmanfw/rawr)
 >
-> Not a fork of any other build and carrying no history from one: it follows Ed's `main` directly.
-> Not affiliated with or endorsed by the original author.
+> Most of what this build adds on top of Ed's Rawr comes from **Rawr 17U by Paulo Goncalves
+> ([@utalpt](https://github.com/utalpt))**, the Xiaomi 17 Ultra fork these sources grew out of. Paulo does not
+> maintain this repository; the credits for that work are below.
+>
+> It follows Ed's `main` directly and carries no history from any other fork. Not affiliated with or endorsed
+> by the original author.
 >
 > The release build installs as `com.rawr.basic` ("Rawr Basic") and the debug build as
 > `com.rawr.basic.debug`, so it sits next to an installed Rawr. The code namespace stays
 > `com.rawr.camera`, which keeps upstream's Kotlin on its own paths and merges clean.
+
+## Credits
+
+This repository is maintained by [@rifandaadam](https://github.com/rifandaadam). The code in it is the work of
+several hands, and most of what makes the 17 Ultra build differ from Ed's Rawr started in Rawr 17U:
+
+- **Fidocia Wima Adityawarman ([@adityawarmanfw](https://github.com/adityawarmanfw))** - Rawr itself, the base
+  this build tracks (`adit/main`).
+- **Paulo Goncalves ([@utalpt](https://github.com/utalpt))** - **Rawr 17U**, the Xiaomi 17 Ultra fork these
+  sources were taken from (GPL-3.0-only, see `NOTICE`). Its work is what this tree still carries apart from
+  Ed's `main`, including the capture screen, the film sheet and the look sheet, the top sheet and the scope
+  cards, settings search with its build-time index, the language pack and its import/export, the Java Camera2
+  backend and the 50 MP stills with `50>25` binning, the 4K60 GPU video path, and the changes from the
+  contributors folded in below.
+- **the-marox** - the Xiaomi 15 work (GLES bridge for RAW16/RAW10, ToF focus, flicker-sensed AE, the
+  Gyroflow log, the HEVC encoder prewarm), and PR #16 for the 14 mm 50 MP on the CPU upload.
+- **apos-fandango** - ideas from the Rawr X14U fork behind the ALL PARAMS film tab and the per-photo look
+  recipe, as credited in those sources.
+- **@agabey_42** and **@arcticstellar** - the Turkish and Bengali translations.
+- **Mateusz**, **PredatorWoah**, **Matthew**, **Pawel Warchol** - further fixes folded in along the way.
+
+Paulo's own fork carries features this tree no longer has, dropped here on purpose: 200 MP stills, the LOFIC
+lens, the Photography Kit grip and Watch Remote. Do not look for them in this build. `legacy/xiaomi-17u`
+keeps the history, and [`CHANGELOG.md`](CHANGELOG.md) records what each change was.
 
 ## Download
 
