@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <iostream>
@@ -6,6 +7,7 @@
 
 #include "capture/single/StillBinnedCorner.h"
 #include "capture/single/StillCfaRemosaic.h"
+#include "imaging/CfaRemosaicFast.h"
 
 namespace {
 using namespace rawrcam;
@@ -77,12 +79,32 @@ void testKnownBinnedLayout() {
     }
 }
 
+// The still path remosaics 4x4 blocks at Standard with the fast block model (16 s -> under 1 s on a
+// 200 MP frame) and every other block with the generic remosaic; the expectation follows the same
+// choice, with the same black level, order and thread count the caller passes.
+std::vector<uint8_t> expectedStillRemosaic(const Shot& s, uint32_t block) {
+    auto expected = s.frame.raw16;
+    const auto& context = *s.photo;
+    const auto& black = context.baselineBlackLevelPhysicalRggb;
+    const float blackMean = 0.25f * (black[0] + black[1] + black[2] + black[3]);
+    const uint32_t threads = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
+    if (block == 4u) {
+        auto* raw = reinterpret_cast<uint16_t*>(expected.data());
+        const auto model = imaging::buildBlockCfaModel(raw, s.frame.width, s.frame.height, block, context.rawPreviewCfa,
+                                                       blackMean, context.baselineWhiteLevel, threads);
+        imaging::remosaicBlockCfaWithModel(raw, model, threads);
+    } else {
+        imaging::remosaicBlockCfa(expected, s.frame.width, s.frame.height, block, context.rawPreviewCfa, threads,
+                                  imaging::CfaRemosaicQuality::Standard, 1.0f, blackMean);
+    }
+    return expected;
+}
+
 void testFullResolutionStillRemosaics() {
     for (uint32_t block : {2u, 4u}) {
         auto s = shot(block, 1, block, kBase * block);
         const auto original = s.frame.raw16;
-        auto expected = original;
-        imaging::remosaicBlockCfa(expected, s.frame.width, s.frame.height, block, 0, 1);
+        const auto expected = expectedStillRemosaic(s, block);
         const auto before = capture::fullSizeFallbacks().binnedStills.load();
         capture::keepBinnedCorner(s.frame);
         assert(s.frame.metadata.cameraContext == s.photo && s.frame.raw16 == original);
