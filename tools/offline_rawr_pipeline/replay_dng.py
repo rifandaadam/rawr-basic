@@ -15,8 +15,8 @@ import time
 from pathlib import Path
 
 
-PKG = "com.rawr.camera.debug"
-ACTIVITY = f"{PKG}/com.rawr.camera.renderer.RendererDngReplayActivity"
+PKG = "com.rawr.basic.debug"
+ACTIVITY = f"{PKG}/com.rawr.basic.renderer.RendererDngReplayActivity"
 
 
 def run(argv, *, capture=True, check=True):

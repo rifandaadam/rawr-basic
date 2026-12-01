@@ -12,13 +12,13 @@
 > Modified by Paulo Gonçalves ([@utalpt](https://github.com/utalpt)), November 2026. Not affiliated with
 > or endorsed by the original author. Changes in this version are listed under
 > [What this fork adds](#what-this-fork-adds-xiaomi-17-ultra).
-> The release build installs as `x17u.rawr.camera` ("Rawr 17U") and the debug build as
-> `x17u.rawr.camera.debug`, next to the official app.
+> The release build installs as `com.rawr.basic` ("Rawr 17U") and the debug build as
+> `com.rawr.basic.debug`, next to the official app.
 
 ## Download (Xiaomi 17 Ultra)
 
 - Release (recommended): [latest release](https://github.com/utalpt/rawr/releases/latest), file
-  `rawr17u-<version>.apk`. Installs as `x17u.rawr.camera` ("Rawr 17U"); versions are named after the Rawr
+  `rawr17u-<version>.apk`. Installs as `com.rawr.basic` ("Rawr 17U"); versions are named after the Rawr
   version they build on, e.g. `0.5.1-17u.1`, and each one installs over the previous.
 - Test build: [rawr-debug.apk](https://github.com/utalpt/rawr/releases/download/debug/rawr-debug.apk)
   ([release page](https://github.com/utalpt/rawr/releases/tag/debug)). Every push to `xiaomi-17u` rebuilds it;
@@ -206,7 +206,7 @@ export ANDROID_HOME=/path/to/android-sdk
 
 Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 Install explicitly with `adb install -r <apk>`. The debug application ID is
-`com.rawr.camera.debug`; release uses `com.rawr.camera`.
+`com.rawr.basic.debug`; release uses `com.rawr.basic`.
 
 See [build and signing](docs/build.md), [native architecture](app/src/main/cpp/ARCHITECTURE.md),
 and [native modules](native/README.md).

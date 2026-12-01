@@ -19,7 +19,7 @@ dump is enough to find, tap and check a control. Commands:
   ui seq "tap a" "wait b"  several commands in one call; stops at the first failure
 
 <sel> is a resource-id, or `text:Foo` / `desc:Foo` (exact match) for untagged controls.
-Env: UI_PKG (default com.rawr.camera.debug), ANDROID_SERIAL for multiple devices.
+Env: UI_PKG (default com.rawr.basic.debug), ANDROID_SERIAL for multiple devices.
 Always `ui stop` when done: an open camera app drains the battery and heats the phone.
 """
 import difflib
@@ -32,7 +32,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-PKG = os.environ.get("UI_PKG", "com.rawr.camera.debug")
+PKG = os.environ.get("UI_PKG", "com.rawr.basic.debug")
 SHOTS = Path(__file__).resolve().parent.parent / "tmp" / "ui"
 BOUNDS = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
 
@@ -203,13 +203,13 @@ def cmd_wait(args):
 def cmd_open(args):
     # Clear task: a Settings already on top would just receive the intent, and it reads extras in onCreate only.
     adb("shell", "am", "start", "-f", "0x10008000",
-        "-n", f"{PKG}/com.rawr.camera.settings.SettingsActivity", "--es", "settings_section", args[0])
+        "-n", f"{PKG}/com.rawr.basic.settings.SettingsActivity", "--es", "settings_section", args[0])
     cmd_wait([f"section:{args[0]}", "-t", "8"])
     time.sleep(1.2)  # the outgoing page is still animating away; dumping now can mix both
 
 
 def cmd_app(_):
-    adb("shell", "am", "start", "-n", f"{PKG}/com.rawr.camera.MainActivity")
+    adb("shell", "am", "start", "-n", f"{PKG}/com.rawr.basic.MainActivity")
     cmd_wait(["capture_viewfinder", "-t", "10"])
 
 

@@ -90,7 +90,7 @@ void fillZonePlate(uint16_t* raw, const std::array<float, 4>& wb, double gain = 
 }
 }  // namespace
 
-extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_video_VideoDownscaleProbe_nativeRun(JNIEnv* env, jobject,
+extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_video_VideoDownscaleProbe_nativeRun(JNIEnv* env, jobject,
                                                                                           jstring outDirJava) {
     const char* outChars = env->GetStringUTFChars(outDirJava, nullptr);
     const std::string outDir = outChars;
@@ -260,7 +260,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_video_VideoDownscalePr
 // `dir` (same descriptor layout as the shipped strip pass) and report each
 // VkResult, to bisect driver compiler rejections without app rebuilds.
 #include <dirent.h>
-extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_video_VideoDownscaleProbe_nativeCompileCheck(JNIEnv* env,
+extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_video_VideoDownscaleProbe_nativeCompileCheck(JNIEnv* env,
                                                                                                    jobject,
                                                                                                    jstring dirJava) {
     const char* dirChars = env->GetStringUTFChars(dirJava, nullptr);
@@ -340,7 +340,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_video_VideoDownscalePr
 // Debug: 1:1 recording RAW stage check. Runs 4K (3840x2160 crop) and Open Gate
 // (full frame) on the zone plate, times them interleaved, and hashes the
 // output and clip-state images so shader refactors can be checked bit-exact.
-extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_video_VideoDownscaleProbe_nativeDemosaicCheck(JNIEnv* env,
+extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_video_VideoDownscaleProbe_nativeDemosaicCheck(JNIEnv* env,
                                                                                                     jobject) {
     std::string report = "{";
     rawrcam::vulkan::VulkanContext context;

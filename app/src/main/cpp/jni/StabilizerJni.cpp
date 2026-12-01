@@ -5,19 +5,19 @@
 #include "geometry/Stabilizer.h"
 
 // Gyro video stabilisation (geometry/Stabilizer.h), driven by video/StabilizerSensor.kt.
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_video_NativeStabilizer_setEnabled(JNIEnv*, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_video_NativeStabilizer_setEnabled(JNIEnv*, jobject,
                                                                                        jboolean enabled) {
     const bool on = enabled == JNI_TRUE;
     if (rawrcam::geometry::stabilizerEnabled().exchange(on, std::memory_order_relaxed) != on)
         rawrcam::geometry::stabilizerTrack().clear();
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_video_NativeStabilizer_setLevelHorizon(JNIEnv*, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_video_NativeStabilizer_setLevelHorizon(JNIEnv*, jobject,
                                                                                             jboolean enabled) {
     rawrcam::geometry::stabilizerLevelHorizon().store(enabled == JNI_TRUE, std::memory_order_relaxed);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_video_NativeStabilizer_push(JNIEnv*, jobject, jlong timeNs,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_video_NativeStabilizer_push(JNIEnv*, jobject, jlong timeNs,
                                                                                  jfloat pitch, jfloat yaw,
                                                                                  jfloat roll, jfloat rawPitch,
                                                                                  jfloat rawYaw, jfloat rawRoll) {
@@ -29,7 +29,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_video_NativeStabilizer_pu
 }
 
 // Room of the current recording as angles {x, y, roll} (radians); zeros when there is none.
-extern "C" JNIEXPORT jfloatArray JNICALL Java_com_rawr_camera_video_NativeStabilizer_room(JNIEnv* env, jobject) {
+extern "C" JNIEXPORT jfloatArray JNICALL Java_com_rawr_basic_video_NativeStabilizer_room(JNIEnv* env, jobject) {
     const jfloat values[3] = {rawrcam::geometry::stabilizerRoomX().load(std::memory_order_relaxed),
                               rawrcam::geometry::stabilizerRoomY().load(std::memory_order_relaxed),
                               rawrcam::geometry::stabilizerRoomRoll().load(std::memory_order_relaxed)};

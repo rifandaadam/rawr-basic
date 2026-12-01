@@ -15,7 +15,7 @@ std::shared_ptr<AudioInput>* holder(jlong handle) noexcept {
 }  // namespace
 
 // Holds a reference to the shared video-mode microphone; 0 if it cannot open.
-extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_video_AudioLevelMonitor_nativeOpen(
+extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_basic_video_AudioLevelMonitor_nativeOpen(
     JNIEnv*, jobject, jint channels, jint preset, jint deviceId) {
     try {
         AudioInput::Config config;
@@ -29,13 +29,13 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_video_AudioLevelMonitor_
     }
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_video_AudioLevelMonitor_nativeSetProcessing(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_video_AudioLevelMonitor_nativeSetProcessing(
     JNIEnv*, jobject, jlong handle, jfloat gainDb, jint lowCutHz) {
     if (auto* input = holder(handle)) (*input)->setProcessing(gainDb, lowCutHz);
 }
 
 // Fills [channels, failed, inputClips, outputClips, peakL, rmsL, peakR, rmsR]; peaks are held since the last call.
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_video_AudioLevelMonitor_nativeLevels(JNIEnv* env, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_video_AudioLevelMonitor_nativeLevels(JNIEnv* env, jobject,
                                                                                           jlong handle,
                                                                                           jfloatArray out) {
     auto* input = holder(handle);
@@ -48,7 +48,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_video_AudioLevelMonitor_n
     env->SetFloatArrayRegion(out, 0, 8, values);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_video_AudioLevelMonitor_nativeClose(JNIEnv*, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_video_AudioLevelMonitor_nativeClose(JNIEnv*, jobject,
                                                                                          jlong handle) {
     delete holder(handle);
 }

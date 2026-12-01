@@ -30,7 +30,7 @@ ConvertJob* job(jlong handle) { return reinterpret_cast<ConvertJob*>(handle); }
 
 // "ok\nwidth\nheight\nbits\ncompression\norientation\nrawr\nconvertible\nmake\nmodel"
 // or "error\n<message>".
-extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_renderer_library_ConvertNative_probe(JNIEnv* e, jobject,
+extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_renderer_library_ConvertNative_probe(JNIEnv* e, jobject,
                                                                                                 jstring path) {
     const auto info = rawrcam::convert::probeDng(str(e, path));
     std::ostringstream out;
@@ -58,7 +58,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_renderer_library_Conve
 
 // [width, height, argb...] unrotated, or null.
 extern "C" JNIEXPORT jintArray JNICALL
-Java_com_rawr_camera_renderer_library_ConvertNative_thumbnail(JNIEnv* e, jobject, jstring path, jint maxSide) {
+Java_com_rawr_basic_renderer_library_ConvertNative_thumbnail(JNIEnv* e, jobject, jstring path, jint maxSide) {
     uint32_t w = 0, h = 0;
     const auto rgb = rawrcam::convert::thumbnailDng(str(e, path), uint32_t(maxSide), &w, &h);
     if (rgb.empty()) return nullptr;
@@ -74,28 +74,28 @@ Java_com_rawr_camera_renderer_library_ConvertNative_thumbnail(JNIEnv* e, jobject
     return result;
 }
 
-extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_renderer_library_ConvertNative_newJob(JNIEnv*, jobject) {
+extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_basic_renderer_library_ConvertNative_newJob(JNIEnv*, jobject) {
     return reinterpret_cast<jlong>(new ConvertJob());
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_renderer_library_ConvertNative_releaseJob(JNIEnv*, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_renderer_library_ConvertNative_releaseJob(JNIEnv*, jobject,
                                                                                                   jlong handle) {
     delete job(handle);
 }
 
-extern "C" JNIEXPORT jint JNICALL Java_com_rawr_camera_renderer_library_ConvertNative_progress(JNIEnv*, jobject,
+extern "C" JNIEXPORT jint JNICALL Java_com_rawr_basic_renderer_library_ConvertNative_progress(JNIEnv*, jobject,
                                                                                                 jlong handle) {
     return jint(job(handle)->permille.load());
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_renderer_library_ConvertNative_cancel(JNIEnv*, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_renderer_library_ConvertNative_cancel(JNIEnv*, jobject,
                                                                                               jlong handle) {
     job(handle)->cancelled = true;
 }
 
 // mode: 0 = 200MP lossless, 1 = 50MP, 2 = 25MP, 3 = 12.5MP (of the source pixel count).
 // Returns "" on success, "cancelled", or an error message.
-extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_renderer_library_ConvertNative_convert(
+extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_renderer_library_ConvertNative_convert(
     JNIEnv* e, jobject, jlong handle, jstring source, jstring destination, jint mode,
     jlong wallClockUnixMillis, jint utcOffsetMinutes) {
     using namespace rawrcam::convert;

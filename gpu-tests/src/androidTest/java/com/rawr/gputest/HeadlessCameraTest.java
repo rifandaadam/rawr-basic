@@ -37,7 +37,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import com.rawr.camera.renderer.RendererNative;
+import com.rawr.basic.renderer.RendererNative;
 import static org.junit.Assert.*;
 
 /** Explicitly opt-in real sensor tests. No Activity or display surface. */

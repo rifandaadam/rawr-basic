@@ -8,7 +8,7 @@
         android:shortcutShortLabel="@string/renderer_shortcut_short">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.rawr.camera"
-            android:targetClass="com.rawr.camera.renderer.RendererActivity" />
+            android:targetPackage="com.rawr.basic"
+            android:targetClass="com.rawr.basic.renderer.RendererActivity" />
     </shortcut>
 </shortcuts>

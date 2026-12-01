@@ -190,30 +190,30 @@ void fillJpegContext(JNIEnv* env, rawrcam::capture::JpegCaptureRequest& jpeg, ji
 }
 }  // namespace
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setPhotoAspect(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setPhotoAspect(
     JNIEnv*, jobject, jint num, jint den) {
     const bool valid = num > 0 && den > 0;
     gPhotoAspectNum.store(valid ? static_cast<uint32_t>(num) : 0u, std::memory_order_relaxed);
     gPhotoAspectDen.store(valid ? static_cast<uint32_t>(den) : 0u, std::memory_order_relaxed);
 }
-extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_create(
+extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_create(
     JNIEnv* env, jobject, jstring filesDir, jstring nativeLibraryDir, jstring customDriverPath) {
     rawrcam::vulkan::dispatch::configure(jString(env, nativeLibraryDir), jString(env, customDriverPath));
     const std::string files = jString(env, filesDir);
     if (!files.empty()) rawrcam::vulkan::dispatch::setPipelineCacheFile(files + "/vk_pipeline_cache.bin");
     return static_cast<jlong>(reinterpret_cast<intptr_t>(rawrcam::session::createEngine(files)));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_destroy(JNIEnv*, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_destroy(JNIEnv*, jobject,
                                                                                                jlong h) {
     rawrcam::session::destroyEngine(handle(h));
 }
-extern "C" JNIEXPORT jboolean JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setSurface(JNIEnv* env,
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setSurface(JNIEnv* env,
                                                                                                       jobject, jlong h,
                                                                                                       jobject surface,
                                                                                                       jint rotation) {
     return rawrcam::session::setSurface(handle(h), env, surface, rotation) ? JNI_TRUE : JNI_FALSE;
 }
-extern "C" JNIEXPORT jboolean JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setVideoSurface(
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setVideoSurface(
     JNIEnv* env, jobject, jlong h, jobject surface, jint width, jint height, jint bitDepth) {
     return rawrcam::session::setVideoSurface(handle(h), env, surface, static_cast<uint32_t>(std::max(width, 0)),
                                              static_cast<uint32_t>(std::max(height, 0)),
@@ -221,7 +221,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_rawr_camera_integration_NativePre
                ? JNI_TRUE
                : JNI_FALSE;
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_prewarmVideo(JNIEnv*, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_prewarmVideo(JNIEnv*, jobject,
                                                                                                     jlong h, jint width,
                                                                                                     jint height,
                                                                                                     jint bitDepth) {
@@ -229,7 +229,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreview
                                           static_cast<uint32_t>(std::max(height, 0)),
                                           static_cast<uint32_t>(std::max(bitDepth, 0)));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_releaseVideoProcessing(JNIEnv*,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_releaseVideoProcessing(JNIEnv*,
                                                                                                               jobject,
                                                                                                               jlong h) {
     rawrcam::session::releaseVideoProcessing(handle(h));
@@ -237,7 +237,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreview
 // The encoder prewarm is process-wide, not per session: it is the same pool the
 // recording start takes from, and the property debug.rawr.video_encoder_prewarm
 // decides whether anything is built at all.
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_prewarmVideoEncoder(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_prewarmVideoEncoder(
     JNIEnv*, jobject, jint width, jint height, jint fps, jint bitrate, jint intraFrames, jint bitrateMode,
     jint maxBFrames, jint bitDepth) {
     rawrcam::video::HevcVideoEncoderSpec spec;
@@ -251,22 +251,22 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreview
     spec.bitDepth = std::max(bitDepth, 0);
     rawrcam::video::VideoEncoderPrewarm::instance().warm(spec);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_releaseVideoEncoderPrewarm(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_releaseVideoEncoderPrewarm(
     JNIEnv*, jobject) {
     rawrcam::video::VideoEncoderPrewarm::instance().release();
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setVideoPreviewCrop(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setVideoPreviewCrop(
     JNIEnv*, jobject, jlong h, jint width, jint height, jint aspectNum, jint aspectDen, jboolean halve) {
     rawrcam::session::setVideoPreviewCropOut(handle(h), static_cast<uint32_t>(std::max(width, 0)),
                                              static_cast<uint32_t>(std::max(height, 0)),
                                              static_cast<uint32_t>(std::max(aspectNum, 0)),
                                              static_cast<uint32_t>(std::max(aspectDen, 0)), halve == JNI_TRUE);
 }
-extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_videoStats(JNIEnv* env,
+extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_videoStats(JNIEnv* env,
                                                                                                      jobject, jlong h) {
     return env->NewStringUTF(rawrcam::session::videoStats(handle(h)).c_str());
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setVideoImageSettings(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setVideoImageSettings(
     JNIEnv*, jobject, jlong h, jboolean lensShadingEnabled, jboolean highlightEnabled, jint highlightMethod,
     jfloat highlightThreshold, jfloat highlightCompression, jint fccSteps, jfloat defringeStrength,
     jfloat waveletDenoiseStrength, jfloat waveletDenoiseDetail,
@@ -289,96 +289,96 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreview
     config.waveletDenoiseScales = std::clamp(static_cast<int>(waveletDenoiseScales), 1, 7);
     rawrcam::session::setVideoImageSettings(handle(h), config);
 }
-extern "C" JNIEXPORT jboolean JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setRecordingFps(JNIEnv*,
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setRecordingFps(JNIEnv*,
                                                                                                            jobject,
                                                                                                            jlong h,
                                                                                                            jint fps) {
     return rawrcam::session::setRecordingFps(handle(h), fps) ? JNI_TRUE : JNI_FALSE;
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setScopeDeviceRotationDegrees(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setScopeDeviceRotationDegrees(
     JNIEnv*, jobject, jlong h, jint rotation) {
     rawrcam::session::setScopeDeviceRotationDegrees(handle(h), rotation);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setCameraActive(JNIEnv*, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setCameraActive(JNIEnv*, jobject,
                                                                                                        jlong h,
                                                                                                        jboolean v) {
     rawrcam::session::setCameraActive(handle(h), v == JNI_TRUE);
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_setPreviewForeground(JNIEnv*, jobject, jlong h, jboolean v) {
+Java_com_rawr_basic_integration_NativePreviewEngine_setPreviewForeground(JNIEnv*, jobject, jlong h, jboolean v) {
     rawrcam::session::setPreviewForeground(handle(h), v == JNI_TRUE);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setInitialConfigReady(JNIEnv*,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setInitialConfigReady(JNIEnv*,
                                                                                                              jobject,
                                                                                                              jlong h) {
     rawrcam::session::setInitialConfigReady(handle(h));
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_setUiPresentationActive(JNIEnv*, jobject, jlong h, jboolean v) {
+Java_com_rawr_basic_integration_NativePreviewEngine_setUiPresentationActive(JNIEnv*, jobject, jlong h, jboolean v) {
     rawrcam::session::setUiPresentationActive(handle(h), v == JNI_TRUE);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setStillCaptureInFlight(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setStillCaptureInFlight(
     JNIEnv*, jobject, jlong h, jboolean begin) {
     rawrcam::session::setStillCaptureInFlight(handle(h), begin == JNI_TRUE);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_flushDiagnostics(JNIEnv*,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_flushDiagnostics(JNIEnv*,
                                                                                                         jobject,
                                                                                                         jlong h) {
     rawrcam::session::flushDiagnostics(handle(h));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_tickCameraSession(JNIEnv*,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_tickCameraSession(JNIEnv*,
                                                                                                          jobject,
                                                                                                          jlong h) {
     rawrcam::session::tickCameraSession(handle(h));
 }
-extern "C" JNIEXPORT jboolean JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_canRecoverStills(JNIEnv*,
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_canRecoverStills(JNIEnv*,
                                                                                                             jobject,
                                                                                                             jlong h) {
     return rawrcam::session::canRecoverStills(handle(h)) ? JNI_TRUE : JNI_FALSE;
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setVideoMode(JNIEnv*, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setVideoMode(JNIEnv*, jobject,
                                                                                                     jlong h,
                                                                                                     jboolean video,
                                                                                                     jint fps) {
     rawrcam::session::setVideoMode(handle(h), video == JNI_TRUE, fps);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setOisEnabled(JNIEnv*, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setOisEnabled(JNIEnv*, jobject,
                                                                                                      jlong h,
                                                                                                      jboolean v) {
     rawrcam::session::setOisEnabled(handle(h), v == JNI_TRUE);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setAntibandingMode(JNIEnv*,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setAntibandingMode(JNIEnv*,
                                                                                                           jobject,
                                                                                                           jlong h,
                                                                                                           jint v) {
     rawrcam::session::setAntibandingMode(handle(h), static_cast<uint8_t>(std::clamp(v, 0, 3)));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setSensedFlickerPeriodNs(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setSensedFlickerPeriodNs(
     JNIEnv*, jobject, jlong h, jlong periodNs) {
     rawrcam::session::setSensedFlickerPeriodNs(handle(h), static_cast<int64_t>(periodNs));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setRawrAutoExposure(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setRawrAutoExposure(
     JNIEnv*, jobject, jlong h, jboolean enabled, jint nightLook, jint isoMin, jint isoMax, jlong shutterStartNs,
     jlong shutterMaxNs, jfloat balanceEv, jfloat maxDigitalGainEv, jint speed, jint metering) {
     rawrcam::session::setRawrAutoExposure(handle(h), enabled == JNI_TRUE, nightLook, isoMin, isoMax, shutterStartNs,
                                           shutterMaxNs, balanceEv, maxDigitalGainEv, speed, metering);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_selectLens(JNIEnv* env, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_selectLens(JNIEnv* env, jobject,
                                                                                                   jlong h, jstring v) {
     rawrcam::session::selectLens(handle(h), jString(env, v));
 }
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_setCameraProfile(JNIEnv* env, jobject, jlong h, jstring json) {
+Java_com_rawr_basic_integration_NativePreviewEngine_setCameraProfile(JNIEnv* env, jobject, jlong h, jstring json) {
     return rawrcam::session::setCameraProfile(handle(h), jString(env, json)) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_builtInCameraProfile(JNIEnv* env, jobject) {
+Java_com_rawr_basic_integration_NativePreviewEngine_builtInCameraProfile(JNIEnv* env, jobject) {
     const auto& profile = rawrcam::camera::deviceBuiltInCameraProfile();
     return env->NewStringUTF(rawrcam::camera::serializeCameraProfile(profile).c_str());
 }
 // Flat records: id, display name, description, default flag, lens document.
 extern "C" JNIEXPORT jobjectArray JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_deviceCameraProfiles(JNIEnv* env, jobject) {
+Java_com_rawr_basic_integration_NativePreviewEngine_deviceCameraProfiles(JNIEnv* env, jobject) {
     const auto profiles = rawrcam::camera::matchingBuiltInProfiles([](const std::string& name) {
         char value[PROP_VALUE_MAX] = {};
         __system_property_get(name.c_str(), value);
@@ -407,7 +407,7 @@ Java_com_rawr_camera_integration_NativePreviewEngine_deviceCameraProfiles(JNIEnv
 // when the app can use it. DCP names are free-form bytes: ASCII only, so
 // NewStringUTF never sees invalid modified UTF-8.
 extern "C" JNIEXPORT jobjectArray JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_inspectCameraProfile(JNIEnv* env, jobject, jstring path) {
+Java_com_rawr_basic_integration_NativePreviewEngine_inspectCameraProfile(JNIEnv* env, jobject, jstring path) {
     std::string error;
     auto profile = rawrcam::color::loadDcp(jString(env, path), &error);
     if (profile && !profile->embeddable()) error = "This profile doesn't allow embedding in DNG files";
@@ -428,112 +428,112 @@ Java_com_rawr_camera_integration_NativePreviewEngine_inspectCameraProfile(JNIEnv
     }
     return out;
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setPreferredCameraId(JNIEnv* env,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setPreferredCameraId(JNIEnv* env,
                                                                                                             jobject,
                                                                                                             jlong h,
                                                                                                             jstring v) {
     rawrcam::session::setPreferredCameraId(handle(h), jString(env, v));
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_setPreferredAccessRoute(JNIEnv* env, jobject, jlong h, jstring v) {
+Java_com_rawr_basic_integration_NativePreviewEngine_setPreferredAccessRoute(JNIEnv* env, jobject, jlong h, jstring v) {
     rawrcam::session::setPreferredAccessRoute(handle(h), jString(env, v));
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_setPreferredColorMode(JNIEnv* env, jobject, jlong h, jstring v) {
+Java_com_rawr_basic_integration_NativePreviewEngine_setPreferredColorMode(JNIEnv* env, jobject, jlong h, jstring v) {
     rawrcam::session::setPreferredColorMode(handle(h), jString(env, v));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setPipelineDiagnostic(JNIEnv*,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setPipelineDiagnostic(JNIEnv*,
                                                                                                              jobject,
                                                                                                              jlong h,
                                                                                                              jint v) {
     rawrcam::session::setPipelineDiagnostic(handle(h), static_cast<uint32_t>(std::max(v, 0)));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setPersistentDiagnosticsEnabled(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setPersistentDiagnosticsEnabled(
     JNIEnv*, jobject, jlong h, jboolean v) {
     rawrcam::session::setPersistentDiagnosticsEnabled(handle(h), v == JNI_TRUE);
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_setPersistZslRingEnabled(JNIEnv*, jobject, jlong h, jboolean v) {
+Java_com_rawr_basic_integration_NativePreviewEngine_setPersistZslRingEnabled(JNIEnv*, jobject, jlong h, jboolean v) {
     rawrcam::session::setPersistZslRingEnabled(handle(h), v == JNI_TRUE);
 }
-extern "C" JNIEXPORT jint JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_prepareExperimentalMultiframe(
+extern "C" JNIEXPORT jint JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_prepareExperimentalMultiframe(
     JNIEnv*, jobject, jlong h, jint maxFrames) {
     return static_cast<jint>(rawrcam::session::prepareExperimentalMultiframe(
         handle(h), static_cast<uint32_t>(std::clamp(maxFrames, 2, 30))));
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_cancelPreparedMultiframeCapture(JNIEnv*, jobject, jlong h) {
+Java_com_rawr_basic_integration_NativePreviewEngine_cancelPreparedMultiframeCapture(JNIEnv*, jobject, jlong h) {
     rawrcam::session::cancelPreparedMultiframeCapture(handle(h));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setInternalTraceCaptureEnabled(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setInternalTraceCaptureEnabled(
     JNIEnv*, jobject, jlong h, jboolean v) {
     rawrcam::session::setInternalTraceCaptureEnabled(handle(h), v == JNI_TRUE);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setDistortionCorrectionEnabled(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setDistortionCorrectionEnabled(
     JNIEnv*, jobject, jlong h, jboolean v) {
     rawrcam::session::setDistortionCorrectionEnabled(handle(h), v == JNI_TRUE);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setLensShadingCorrectionEnabled(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setLensShadingCorrectionEnabled(
     JNIEnv*, jobject, jlong h, jboolean v) {
     rawrcam::session::setLensShadingCorrectionEnabled(handle(h), v == JNI_TRUE);
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_setHighlightReconstructionEnabled(JNIEnv*, jobject, jlong h,
+Java_com_rawr_basic_integration_NativePreviewEngine_setHighlightReconstructionEnabled(JNIEnv*, jobject, jlong h,
                                                                                        jboolean v) {
     rawrcam::session::setHighlightReconstructionEnabled(handle(h), v == JNI_TRUE);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setMaxAePostGain(JNIEnv*,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setMaxAePostGain(JNIEnv*,
                                                                                                         jobject,
                                                                                                         jlong h,
                                                                                                         jfloat v) {
     rawrcam::session::setMaxAePostGain(handle(h), v);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setAePriorityDisabled(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setAePriorityDisabled(
     JNIEnv*, jobject, jlong h, jboolean v) {
     rawrcam::session::setAePriorityDisabled(handle(h), v == JNI_TRUE);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setAutoMinFps(JNIEnv*, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setAutoMinFps(JNIEnv*, jobject,
                                                                                                      jlong h, jint v) {
     rawrcam::session::setAutoMinFps(handle(h), v);
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_setPostGainKneeWidthEv(JNIEnv*, jobject, jlong h, jfloat v) {
+Java_com_rawr_basic_integration_NativePreviewEngine_setPostGainKneeWidthEv(JNIEnv*, jobject, jlong h, jfloat v) {
     rawrcam::session::setPostGainKneeWidthEv(handle(h), v);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setAutoKeyMode(JNIEnv*, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setAutoKeyMode(JNIEnv*, jobject,
                                                                                                       jlong h, jint v) {
     rawrcam::session::setAutoKeyMode(handle(h), v);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setLocalTone(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setLocalTone(
     JNIEnv*, jobject, jlong h, jfloat shadowsEv, jfloat highlightsEv, jfloat sigma, jint coarsestMip, jboolean boostLocalContrast) {
     rawrcam::session::setLocalTone(handle(h), shadowsEv, highlightsEv, sigma, static_cast<unsigned>(coarsestMip), boostLocalContrast == JNI_TRUE);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setExpectedMergeFrames(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setExpectedMergeFrames(
     JNIEnv*, jobject, jlong h, jint frames) {
     rawrcam::session::setExpectedMergeFrames(handle(h), static_cast<uint32_t>(std::clamp(frames, 1, 30)));
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_setExperimentalZeroCopy(JNIEnv*, jobject, jlong h, jboolean v) {
+Java_com_rawr_basic_integration_NativePreviewEngine_setExperimentalZeroCopy(JNIEnv*, jobject, jlong h, jboolean v) {
     rawrcam::session::setExperimentalZeroCopy(handle(h), v == JNI_TRUE);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setExperimentalMultiframeEnabled(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setExperimentalMultiframeEnabled(
     JNIEnv*, jobject, jlong h, jboolean v) {
     rawrcam::session::setExperimentalMultiframeEnabled(handle(h), v == JNI_TRUE);
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_setPersistentEngineEnabled(JNIEnv*, jobject, jlong h, jboolean v) {
+Java_com_rawr_basic_integration_NativePreviewEngine_setPersistentEngineEnabled(JNIEnv*, jobject, jlong h, jboolean v) {
     rawrcam::session::setPersistentEngineEnabled(handle(h), v == JNI_TRUE);
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_setCpuRawCopyProbeFrames(JNIEnv*, jobject, jlong h, jint v) {
+Java_com_rawr_basic_integration_NativePreviewEngine_setCpuRawCopyProbeFrames(JNIEnv*, jobject, jlong h, jint v) {
     rawrcam::session::setCpuRawCopyProbeFrames(handle(h), static_cast<uint32_t>(std::max(v, 0)));
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setMonitoringOverlay(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setMonitoringOverlay(
     JNIEnv*, jobject, jlong h, jint mode, jfloat sensitivity) {
     rawrcam::session::setMonitoringOverlay(handle(h), static_cast<uint32_t>(std::max(mode, 0)), sensitivity);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setScopePresentationState(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setScopePresentationState(
     JNIEnv* env, jobject, jlong h, jintArray types, jintArray modes, jintArray rotations, jfloatArray rects) {
     rawrcam::monitoring::ScopePresentationState state{};
     if (types && modes && rotations && rects && env->GetArrayLength(types) >= 3 && env->GetArrayLength(modes) >= 3 &&
@@ -786,7 +786,7 @@ static std::optional<rawrcam::metadata::CaptureAmbient> captureAmbient(JNIEnv* e
     return rawrcam::metadata::captureAmbientFromValues(v, static_cast<std::size_t>(count));
 }
 
-extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_requestRawStillCapture(
+extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_requestRawStillCapture(
     JNIEnv* env, jobject, jlong h, jint dngFd, jint jpegFd, jint jpegQuality, jint jpegSubsampling,
     jboolean pipelineDiagnosticsEnabled, jint colorRenderProfile, jstring importedLutProfileId,
     jstring rendererDisplayName, jint demosaicAlgorithm, jboolean dualAutoContrast, jfloat dualContrastPercent,
@@ -828,7 +828,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_integration_NativePrevie
     jpeg.output.processingRecipe = dng.processingRecipe;  // Rawr 17U fork: the recipe in the JPEG too.
     return static_cast<jlong>(rawrcam::session::requestRawStillCapture(handle(h), std::move(dng), std::move(jpeg)));
 }
-extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_startPreparedMultiframeCapture(
+extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_startPreparedMultiframeCapture(
     JNIEnv* env, jobject, jlong h, jint baseDngFd, jint mergedDngFd, jint jpegFd, jint jpegQuality,
     jint jpegSubsampling, jboolean pipelineDiagnosticsEnabled, jint colorRenderProfile, jstring importedLutProfileId,
     jstring rendererDisplayName, jint demosaicAlgorithm, jboolean dualAutoContrast, jfloat dualContrastPercent,
@@ -882,57 +882,57 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_integration_NativePrevie
         multiframeTuning(env, tuningValues), baseMode));
 }
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_pollDngWriteCompletion(JNIEnv* env, jobject, jlong h) {
+Java_com_rawr_basic_integration_NativePreviewEngine_pollDngWriteCompletion(JNIEnv* env, jobject, jlong h) {
     auto s = rawrcam::session::pollDngWriteCompletion(handle(h));
     return env->NewStringUTF(s.c_str());
 }
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_stillCaptureHoldsCamera(JNIEnv*, jobject, jlong h) {
+Java_com_rawr_basic_integration_NativePreviewEngine_stillCaptureHoldsCamera(JNIEnv*, jobject, jlong h) {
     return rawrcam::session::stillCaptureHoldsCamera(handle(h)) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_pollJpegWriteCompletion(JNIEnv* env, jobject, jlong h) {
+Java_com_rawr_basic_integration_NativePreviewEngine_pollJpegWriteCompletion(JNIEnv* env, jobject, jlong h) {
     auto s = rawrcam::session::pollJpegWriteCompletion(handle(h));
     return env->NewStringUTF(s.c_str());
 }
-extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_runHighlightReplay(
+extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_runHighlightReplay(
     JNIEnv* env, jobject, jlong h, jstring inputPath) {
     auto r = rawrcam::session::runHighlightReplay(handle(h), jString(env, inputPath));
     return env->NewStringUTF(r.c_str());
 }
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_exportCameraControls(JNIEnv* env, jobject, jlong h) {
+Java_com_rawr_basic_integration_NativePreviewEngine_exportCameraControls(JNIEnv* env, jobject, jlong h) {
     auto s = rawrcam::session::exportCameraControls(handle(h));
     return env->NewStringUTF(s.c_str());
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_importCameraControls(JNIEnv* env, jobject, jlong h, jstring text,
+Java_com_rawr_basic_integration_NativePreviewEngine_importCameraControls(JNIEnv* env, jobject, jlong h, jstring text,
                                                                                 jboolean applyOpen) {
     rawrcam::session::importCameraControls(handle(h), jString(env, text), applyOpen == JNI_TRUE);
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_resetCameraControls(JNIEnv*, jobject, jlong h, jboolean all) {
+Java_com_rawr_basic_integration_NativePreviewEngine_resetCameraControls(JNIEnv*, jobject, jlong h, jboolean all) {
     rawrcam::session::resetCameraControls(handle(h), all == JNI_TRUE);
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_setSharedCameraControls(JNIEnv*, jobject, jlong h, jboolean shared) {
+Java_com_rawr_basic_integration_NativePreviewEngine_setSharedCameraControls(JNIEnv*, jobject, jlong h, jboolean shared) {
     rawrcam::session::setSharedCameraControls(handle(h), shared == JNI_TRUE);
 }
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_cameraControlSnapshot(JNIEnv* env, jobject, jlong h) {
+Java_com_rawr_basic_integration_NativePreviewEngine_cameraControlSnapshot(JNIEnv* env, jobject, jlong h) {
     auto s = rawrcam::session::cameraControlSnapshot(handle(h));
     return env->NewStringUTF(s.c_str());
 }
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_cameraVideoCapabilitiesSnapshot(JNIEnv* env, jobject) {
+Java_com_rawr_basic_integration_NativePreviewEngine_cameraVideoCapabilitiesSnapshot(JNIEnv* env, jobject) {
     const auto snapshot = rawrcam::camera::cameraVideoCapabilitiesSnapshot();
     return env->NewStringUTF(snapshot.c_str());
 }
-extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_probeCameras(JNIEnv* env,
+extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_probeCameras(JNIEnv* env,
                                                                                                      jobject) {
     return env->NewStringUTF(rawrcam::camera::probeCamerasJson().c_str());
 }
-extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_probeCameraKeys(
+extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_probeCameraKeys(
     JNIEnv* env, jobject, jstring cameraId, jobjectArray names) {
     std::vector<std::string> keyNames;
     const jsize count = names ? env->GetArrayLength(names) : 0;
@@ -944,92 +944,92 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_integration_NativePrev
     return env->NewStringUTF(rawrcam::camera::probeCameraKeysJson(jString(env, cameraId), keyNames).c_str());
 }
 extern "C" JNIEXPORT jint JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_videoRotationDegrees(JNIEnv*, jobject, jlong h, jint degrees) {
+Java_com_rawr_basic_integration_NativePreviewEngine_videoRotationDegrees(JNIEnv*, jobject, jlong h, jint degrees) {
     return rawrcam::session::videoRotationDegrees(handle(h), degrees);
 }
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_faceDetectionsSnapshot(JNIEnv* env, jobject, jlong h) {
+Java_com_rawr_basic_integration_NativePreviewEngine_faceDetectionsSnapshot(JNIEnv* env, jobject, jlong h) {
     auto s = rawrcam::session::faceDetectionsSnapshot(handle(h));
     return env->NewStringUTF(s.c_str());
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setExposureMode(JNIEnv*, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setExposureMode(JNIEnv*, jobject,
                                                                                                        jlong h,
                                                                                                        jint v) {
     rawrcam::session::setExposureMode(handle(h), v);
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_setManualExposureTimeNs(JNIEnv*, jobject, jlong h, jlong v) {
+Java_com_rawr_basic_integration_NativePreviewEngine_setManualExposureTimeNs(JNIEnv*, jobject, jlong h, jlong v) {
     rawrcam::session::setManualExposureTimeNs(handle(h), static_cast<int64_t>(v));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setShutterAngleDegrees(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setShutterAngleDegrees(
     JNIEnv*, jobject, jlong h, jdouble degrees) {
     rawrcam::session::setShutterAngleDegrees(handle(h), degrees);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setManualSensitivity(JNIEnv*,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setManualSensitivity(JNIEnv*,
                                                                                                             jobject,
                                                                                                             jlong h,
                                                                                                             jint v) {
     rawrcam::session::setManualSensitivity(handle(h), static_cast<int32_t>(v));
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_setExposureCompensationSteps(JNIEnv*, jobject, jlong h, jint v) {
+Java_com_rawr_basic_integration_NativePreviewEngine_setExposureCompensationSteps(JNIEnv*, jobject, jlong h, jint v) {
     rawrcam::session::setExposureCompensationSteps(handle(h), static_cast<int32_t>(v));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setWhiteBalanceMode(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setWhiteBalanceMode(
     JNIEnv*, jobject, jlong h, jint v, jlong requestId) {
     rawrcam::session::setWhiteBalanceMode(handle(h), v, requestId);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setWhiteBalanceTempTint(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setWhiteBalanceTempTint(
     JNIEnv*, jobject, jlong h, jint temperatureK, jint tint, jint editedAxes, jlong requestId) {
     rawrcam::session::setWhiteBalanceTempTint(handle(h), temperatureK, tint, editedAxes, requestId);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setWhiteBalanceLocked(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setWhiteBalanceLocked(
     JNIEnv*, jobject, jlong h, jint temperatureK, jint tint, jlong requestId) {
     rawrcam::session::setWhiteBalanceLocked(handle(h), temperatureK, tint, requestId);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_pickWhiteBalance(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_pickWhiteBalance(
     JNIEnv*, jobject, jlong h, jfloat x, jfloat y) {
     rawrcam::session::pickWhiteBalance(handle(h), static_cast<float>(x), static_cast<float>(y));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setSpotAeTarget(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setSpotAeTarget(
     JNIEnv*, jobject, jlong h, jboolean active, jfloat x, jfloat y) {
     rawrcam::session::setSpotAeTarget(handle(h), active == JNI_TRUE, static_cast<float>(x), static_cast<float>(y));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setFocusMode(JNIEnv*, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setFocusMode(JNIEnv*, jobject,
                                                                                                     jlong h, jint v,
                                                                                                     jfloat x, jfloat y,
                                                                                                     jlong requestId) {
     rawrcam::session::setFocusMode(handle(h), v, x, y, static_cast<uint64_t>(requestId));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_focusAt(JNIEnv*, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_focusAt(JNIEnv*, jobject,
                                                                                                jlong h, jfloat x,
                                                                                                jfloat y,
                                                                                                jlong requestId) {
     rawrcam::session::focusAt(handle(h), x, y, static_cast<uint64_t>(requestId));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_clearTapAf(JNIEnv*, jobject,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_clearTapAf(JNIEnv*, jobject,
                                                                                                   jlong h,
                                                                                                   jlong requestId) {
     rawrcam::session::clearTapAf(handle(h), static_cast<uint64_t>(requestId));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setManualFocusNormalized(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setManualFocusNormalized(
     JNIEnv*, jobject, jlong h, jfloat v, jlong requestId) {
     rawrcam::session::setManualFocusNormalized(handle(h), v, static_cast<uint64_t>(requestId));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setQuickToneNativeValue(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setQuickToneNativeValue(
     JNIEnv*, jobject, jlong h, jint target, jfloat v) {
     rawrcam::session::setQuickToneNativeValue(handle(h), target, v);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setColorRenderProfile(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setColorRenderProfile(
     JNIEnv* env, jobject, jlong h, jint v, jstring profileId) {
     rawrcam::session::setColorRenderProfile(handle(h), static_cast<uint32_t>(std::max(v, 0)), jString(env, profileId));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setTonemapParameters(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setTonemapParameters(
     JNIEnv*, jobject, jlong h, jfloat a, jfloat b, jfloat c, jfloat d, jfloat e, jfloat f, jfloat g, jfloat i,
     jfloat j) {
     rawrcam::session::setTonemapParameters(handle(h), a, b, c, d, e, f, g, i, j);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setAgxParameters(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setAgxParameters(
     JNIEnv* env, jobject, jlong h, jfloatArray controls) {
     constexpr auto kCount = static_cast<jsize>(rawrcam::tonemap_integration::kAgxControlCount);
     if (!controls || env->GetArrayLength(controls) != kCount) return;
@@ -1087,21 +1087,21 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreview
 // 19 scannerEnabled, 20 scannerWhiteCorrection, 21 scannerBlackCorrection,
 // 22 halationEnabled, 23 cameraDiffusionEnabled, 24 cameraDiffusionFamily,
 // 25 printDiffusionEnabled, 26 printDiffusionFamily.
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setAssetManager(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setAssetManager(
     JNIEnv* env, jobject, jlong h, jobject assetManager) {
     rawrcam::session::setAssetManager(handle(h), AAssetManager_fromJava(env, assetManager));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setFilmSimEnabled(JNIEnv*,
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setFilmSimEnabled(JNIEnv*,
                                                                                                          jobject,
                                                                                                          jlong h,
                                                                                                          jboolean v) {
     rawrcam::session::setFilmSimEnabled(handle(h), v == JNI_TRUE);
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_setViewfinderDivisor(JNIEnv*, jobject, jlong h, jint v) {
+Java_com_rawr_basic_integration_NativePreviewEngine_setViewfinderDivisor(JNIEnv*, jobject, jlong h, jint v) {
     rawrcam::session::setViewfinderDivisor(handle(h), static_cast<uint32_t>(v < 1 ? 1 : (v > 4 ? 4 : v)));
 }
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setFilmSimLook(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setFilmSimLook(
     JNIEnv* env, jobject, jlong h, jfloatArray values, jintArray enums) {
     if (auto look = decodeFilmLook(env, values, enums)) {
         __android_log_print(ANDROID_LOG_INFO, "RawrCamNative",
@@ -1113,7 +1113,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreview
 }
 
 // Rawr 17U fork: split compare while a film-sheet card is held; null arrays end it.
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setFilmCompareLook(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_setFilmCompareLook(
     JNIEnv* env, jobject, jlong h, jfloatArray values, jintArray enums, jint mode) {
     if (!values || !enums) {
         rawrcam::session::setFilmCompareLook(handle(h), nullptr, 0);
@@ -1123,20 +1123,20 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreview
         rawrcam::session::setFilmCompareLook(handle(h), &*look, static_cast<int>(mode));
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_InternalTraceNative_recordZslArtifactPublished(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_integration_InternalTraceNative_recordZslArtifactPublished(
     JNIEnv*, jobject, jboolean success, jlong bytes) {
     rawrcam::diagnostics::RuntimeTraceRecorder::instance().record(
         rawrcam::diagnostics::RuntimeTraceStage::ZslArtifactPublished, 0, 0, -1, 0, 0, success == JNI_TRUE ? 1u : 0u,
         static_cast<int64_t>(bytes));
 }
 
-extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_recoverStill(
+extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_basic_integration_NativePreviewEngine_recoverStill(
     JNIEnv* env, jobject, jlong h, jstring name, jboolean multiframe, jint dng, jint merged, jint jpeg) {
     return static_cast<jlong>(
         rawrcam::session::recoverStill(handle(h), jString(env, name), multiframe == JNI_TRUE, dng, merged, jpeg));
 }
 
-extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_integration_SystemPropertiesUtil_read(
+extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_integration_SystemPropertiesUtil_read(
     JNIEnv* env, jobject, jstring key) {
     char value[PROP_VALUE_MAX]{};
     __system_property_get(jString(env, key).c_str(), value);
@@ -1144,16 +1144,16 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_integration_SystemProp
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_installCameraTagResolver(JNIEnv* env, jobject, jobject resolver) {
+Java_com_rawr_basic_integration_NativePreviewEngine_installCameraTagResolver(JNIEnv* env, jobject, jobject resolver) {
     rawrcam::camera::installCameraTagResolver(env, resolver);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_installVendorCameraGate(JNIEnv* env, jobject, jobject gate) {
+Java_com_rawr_basic_integration_NativePreviewEngine_installVendorCameraGate(JNIEnv* env, jobject, jobject gate) {
     rawrcam::camera::installVendorCameraGate(env, gate);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_installJavaCameraBackend(JNIEnv* env, jobject, jobject backend) {
+Java_com_rawr_basic_integration_NativePreviewEngine_installJavaCameraBackend(JNIEnv* env, jobject, jobject backend) {
     rawrcam::camera::installJavaCameraBackend(env, backend);
 }

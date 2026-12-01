@@ -53,7 +53,7 @@ def main():
     repo = Path(__file__).resolve().parents[2]
     prefs = preferences(args.preferences)
     (args.output/'preferences.json').write_text(json.dumps(prefs, indent=2))
-    model = (repo/'app/src/main/kotlin/com/rawr/camera/settings/model/FilmSimModels.kt').read_text()
+    model = (repo/'app/src/main/kotlin/com/rawr/basic/settings/model/FilmSimModels.kt').read_text()
     keys = []
     for typ in ('Float','Int'):
         block = re.search(typ.lower()+r'ArrayOf\((.*?)\n    \)', model, re.S).group(1)

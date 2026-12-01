@@ -8,7 +8,7 @@ import android.os.Debug;
 import android.os.SystemClock;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
-import com.rawr.camera.integration.NativePreviewEngine;
+import com.rawr.basic.integration.NativePreviewEngine;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.charset.StandardCharsets;

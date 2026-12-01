@@ -48,7 +48,7 @@ void throwJava(JNIEnv* env, const char* message) {
 }
 }  // namespace
 
-extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_video_NativeAvEngine_nativeStart(
+extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_basic_video_NativeAvEngine_nativeStart(
     JNIEnv* env, jobject, jint fd, jint width, jint height, jint fps, jint bitrate, jint intraFrames,
     jint rotationDegrees, jint bitrateMode, jint maxBFrames, jint audioChannels, jint audioBitrate, jint audioPreset,
     jint audioDeviceId, jfloat audioGainDb, jint audioLowCutHz, jint audioPcmBits, jint bitDepth,
@@ -102,7 +102,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_video_NativeAvEngine_nat
 }
 
 extern "C" JNIEXPORT jintArray JNICALL
-Java_com_rawr_camera_video_NativeAvEngine_nativeSupportedTimestampPolicies(JNIEnv* env, jobject) {
+Java_com_rawr_basic_video_NativeAvEngine_nativeSupportedTimestampPolicies(JNIEnv* env, jobject) {
     constexpr auto realTime = NativeAvRecorder::TimestampPolicy::PreserveRealtime;
     constexpr auto repeat = NativeAvRecorder::TimestampPolicy::FixedCadenceRepeat;
     jint values[2]{};
@@ -114,7 +114,7 @@ Java_com_rawr_camera_video_NativeAvEngine_nativeSupportedTimestampPolicies(JNIEn
     return result;
 }
 
-extern "C" JNIEXPORT jobject JNICALL Java_com_rawr_camera_video_NativeAvEngine_nativeSurface(JNIEnv* env, jobject,
+extern "C" JNIEXPORT jobject JNICALL Java_com_rawr_basic_video_NativeAvEngine_nativeSurface(JNIEnv* env, jobject,
                                                                                              jlong handle) {
     NativeAvRecorder* instance = recorder(handle);
     if (!instance || !instance->inputWindow()) {
@@ -124,7 +124,7 @@ extern "C" JNIEXPORT jobject JNICALL Java_com_rawr_camera_video_NativeAvEngine_n
     return ANativeWindow_toSurface(env, instance->inputWindow());
 }
 
-extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_video_NativeAvEngine_nativeStats(JNIEnv* env, jobject,
+extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_video_NativeAvEngine_nativeStats(JNIEnv* env, jobject,
                                                                                            jlong handle) {
     NativeAvRecorder* instance = recorder(handle);
     if (!instance) {
@@ -135,7 +135,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_video_NativeAvEngine_n
     return env->NewStringUTF(stats.c_str());
 }
 
-extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_video_NativeAvEngine_nativeStop(JNIEnv* env, jobject,
+extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_basic_video_NativeAvEngine_nativeStop(JNIEnv* env, jobject,
                                                                                           jlong handle) {
     std::unique_ptr<NativeAvRecorder> instance(recorder(handle));
     if (!instance) {
@@ -150,7 +150,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_video_NativeAvEngine_n
 
 // Finishes a recording interrupted before stop(): rebuilds moov from its sample
 // index, then writes device/LOG metadata as stop() would. Takes ownership of fd.
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_video_NativeAvEngine_nativeRecover(
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_basic_video_NativeAvEngine_nativeRecover(
     JNIEnv* env, jobject, jint fd, jstring indexPath, jstring deviceMake, jstring deviceModel, jstring software,
     jstring renderProfile, jstring gamut, jstring transfer, jint bitDepth, jboolean log) {
     const int indexFd = open(javaString(env, indexPath).c_str(), O_RDONLY | O_CLOEXEC);

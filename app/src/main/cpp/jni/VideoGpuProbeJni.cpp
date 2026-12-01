@@ -14,7 +14,7 @@
 #include "vulkan/VulkanDispatch.h"
 
 extern "C" JNIEXPORT jlongArray JNICALL
-Java_com_rawr_camera_video_VideoGpuProbe_inspectHardwareBuffer(JNIEnv* env, jobject, jobject javaBuffer) {
+Java_com_rawr_basic_video_VideoGpuProbe_inspectHardwareBuffer(JNIEnv* env, jobject, jobject javaBuffer) {
     std::array<jlong, 9> out{};
     out.fill(-1);
     AHardwareBuffer* buffer = AHardwareBuffer_fromHardwareBuffer(env, javaBuffer);
@@ -68,7 +68,7 @@ Java_com_rawr_camera_video_VideoGpuProbe_inspectHardwareBuffer(JNIEnv* env, jobj
 }
 
 extern "C" JNIEXPORT jlongArray JNICALL
-Java_com_rawr_camera_video_VideoGpuProbe_inspectEncoderSurface(JNIEnv* env, jobject, jobject javaSurface) {
+Java_com_rawr_basic_video_VideoGpuProbe_inspectEncoderSurface(JNIEnv* env, jobject, jobject javaSurface) {
     std::vector<jlong> out;
     ANativeWindow* window = ANativeWindow_fromSurface(env, javaSurface);
     if (!window) return nullptr;
@@ -116,7 +116,7 @@ Java_com_rawr_camera_video_VideoGpuProbe_inspectEncoderSurface(JNIEnv* env, jobj
     return result;
 }
 
-extern "C" JNIEXPORT jint JNICALL Java_com_rawr_camera_video_VideoGpuProbe_renderHalfFloatFrames(JNIEnv* env, jobject,
+extern "C" JNIEXPORT jint JNICALL Java_com_rawr_basic_video_VideoGpuProbe_renderHalfFloatFrames(JNIEnv* env, jobject,
                                                                                                  jobject javaSurface) {
     ANativeWindow* window = ANativeWindow_fromSurface(env, javaSurface);
     if (!window) return -1;
@@ -274,7 +274,7 @@ extern "C" JNIEXPORT jint JNICALL Java_com_rawr_camera_video_VideoGpuProbe_rende
 // AHardwareBuffer_lockPlanes (-1 when locking is refused), then desc stride,
 // usage].
 extern "C" JNIEXPORT jlongArray JNICALL
-Java_com_rawr_camera_video_VideoGpuProbe_inspectHardwareBufferAsBuffer(JNIEnv* env, jobject, jobject javaBuffer) {
+Java_com_rawr_basic_video_VideoGpuProbe_inspectHardwareBufferAsBuffer(JNIEnv* env, jobject, jobject javaBuffer) {
     std::array<jlong, 14> out{};
     out.fill(-1);
     AHardwareBuffer* ahb = AHardwareBuffer_fromHardwareBuffer(env, javaBuffer);
