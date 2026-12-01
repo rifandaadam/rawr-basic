@@ -556,14 +556,14 @@ android {
     buildTypes {
         debug {
             // The id itself is set in androidComponents above (debugApplicationId).
-            resValue("string", "app_name", "Rawr 17U Debug")
-            resValue("string", "renderer_launcher_label", "Rawr 17U Debug Renderer")
+            resValue("string", "app_name", "Rawr Basic Debug")
+            resValue("string", "renderer_launcher_label", "Rawr Basic Debug Renderer")
             // Native EXIF Software tag; must match BuildConfig.VERSION_NAME.
             externalNativeBuild { cmake { arguments += "-DRAWR_VERSION_FILE=${debugNativeVersionFile.absolutePath}" } }
         }
         release {
-            resValue("string", "app_name", "Rawr 17U")
-            resValue("string", "renderer_launcher_label", "Rawr 17U Renderer")
+            resValue("string", "app_name", "Rawr Basic")
+            resValue("string", "renderer_launcher_label", "Rawr Basic Renderer")
             versionNameSuffix = "-17u"
             // Native EXIF Software tag; must match BuildConfig.VERSION_NAME (set in androidComponents above).
             externalNativeBuild { cmake { arguments += "-DRAWR_VERSION_NAME=${forkVersionName(requireNotNull(defaultConfig.versionName))}" } }
