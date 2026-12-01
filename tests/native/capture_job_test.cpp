@@ -641,9 +641,16 @@ int main(int argc, char** argv) {
         assert(token);
     }
     std::vector<std::shared_ptr<void>> held;
+    // The transient CPU budget starts around a quarter of a gigabyte and widens while RAM stays
+    // available, up to a quarter of physical memory (CaptureJob.cpp admitLocked). Follow the
+    // machine instead of assuming one size: a 16 GB CI runner admits about twice as many frames
+    // as an 8 GB laptop, and a fixed cap fails there.
+    const long pages = sysconf(_SC_PHYS_PAGES), pageSize = sysconf(_SC_PAGESIZE);
+    const uint64_t physical = pages > 0 && pageSize > 0 ? uint64_t(pages) * uint64_t(pageSize) : 0;
+    const size_t transientCap = physical ? size_t(physical / 4 / (25ull * 1024 * 1024)) + 2 : 100;
     while (auto token = reserve(root, 25 * 1024 * 1024, true)) {
         held.push_back(token);
-        assert(held.size() < 100);
+        assert(held.size() <= transientCap);
     }
     assert(!held.empty());
     held.clear();
