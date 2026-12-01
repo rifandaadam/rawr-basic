@@ -40,7 +40,8 @@ jobs:
           clean: ${{ vars.RUNNER != 'self-hosted' }}
 
       # the-marox's host tests (#7, #8, #9): pure policy code, run before anything is built.
-      # Rawr 17U fork: skipped with a note when the runner has no host C++ compiler (the mini PC's WSL2 may not).
+      # Kept as a fast pre-check: it needs nothing but a C++ compiler, so it answers in seconds. The full
+      # suite runs later (after setup-uv), and includes these three.
       - name: Host policy regression tests
         run: |
           if ! command -v c++ >/dev/null; then
@@ -85,6 +86,43 @@ jobs:
 
       # native/image_scopes embeds its SPIR-V through `uv run`.
       - uses: astral-sh/setup-uv@v6
+
+      # The whole host suite (tests/CMakeLists.txt): data contracts, camera and video policy, the block-CFA
+      # remosaic and the Vulkan shader checks. Every target is compiled before any of them runs, so a test
+      # source that went missing, a stub that drifted from its header, or a target that no longer builds
+      # fails here instead of shipping. Until now only the three policy tests above were built, so
+      # still_binned_fallback_test (registered but unbuildable since 5ac57ef) went unnoticed for releases.
+      #
+      # Tooling: the same runner image and action set as the rest of this workflow (ubuntu-latest,
+      # setup-uv above), plus the packages tests/README.md names - CMake, a C++20 compiler, Vulkan
+      # headers/loader, FFmpeg and glslc. CMake and the compiler come from the image (as Paulo's runners
+      # use them); nothing is pinned to a version the rest of the workflow does not already use.
+      - name: Host test suite
+        run: |
+          if sudo -n true 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ninja-build libvulkan-dev mesa-vulkan-drivers glslc ffmpeg
+          fi
+          missing=""
+          for t in c++ cmake ninja glslc ffmpeg ffprobe; do
+            command -v "$t" >/dev/null || missing="$missing $t"
+          done
+          if [ -n "$missing" ]; then
+            # A self-hosted runner without the toolchain keeps the old behaviour: skip with a warning.
+            # GitHub's runners install the packages above, so there a missing tool is a real failure.
+            if [ "${{ runner.environment }}" = "self-hosted" ]; then
+              echo "::warning::Host suite skipped, missing:$missing"
+              exit 0
+            fi
+            echo "::error::Host suite needs:$missing"
+            exit 1
+          fi
+          # 4 jobs: the documented build line, and what a small runner (the mini PC's 8 GB WSL2) takes
+          # without swapping. The Gradle build below uses its own parallelism.
+          jobs=$(nproc); [ "$jobs" -gt 4 ] && jobs=4
+          cmake -S tests -B tmp/host-tests -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          cmake --build tmp/host-tests --parallel "$jobs"
+          ctest --test-dir tmp/host-tests --output-on-failure
 
       # Saves the Gradle cache from every branch (by default only the default branch, main, saves it, so test
       # builds from yuv-probe started each time with an empty Gradle home).

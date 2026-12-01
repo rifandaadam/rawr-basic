@@ -81,7 +81,9 @@ void modeAndManualFocus() {
     // Scrubbing MF right after a tap: one cancel releases the scan's lens
     // position, then no more (each would be its own frame).
     state.focusMode = FocusControlMode::Continuous;
+    state.capabilities.tapAfSupported = true;  // re-enabled: line 64 turned taps off to test the mode request
     const auto tap = focus.planTap(state, geometry(), {0.5f, 0.5f});
+    assert(tap);
     focus.acceptTap(state, *tap, 100);
     assert(focus.finishTrigger());
     assert(focus.requestManualFocus(state, 0.2f, 7));

@@ -199,7 +199,10 @@ void sensitivityCoordinate() {
     request.requestedSensitivity = 100;
     observedFrame.sensitivity = 101;
     assert(!results.observe(state, observedFrame, echoes(), &request, 1, false)->ownedAxisMismatch);
+    // 2% of 100 is 2, with a floor of 2: the HAL's own gain quantisation is never a mismatch.
     observedFrame.sensitivity = 102;
+    assert(!results.observe(state, observedFrame, echoes(), &request, 1, false)->ownedAxisMismatch);
+    observedFrame.sensitivity = 103;
     assert(results.observe(state, observedFrame, echoes(), &request, 1, false)->ownedAxisMismatch);
     request.exposureMode = ExposureControlMode::Manual;
     request.requestedSensitivity = 0;

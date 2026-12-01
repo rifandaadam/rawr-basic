@@ -396,7 +396,8 @@ void MultiframeOutputAdapter::prepare(VkImageView mergedView, std::uint32_t lscW
     const float unity[4] = {1, 1, 1, 1};
     const VkDeviceSize bytes = hasLsc ? lscGains.size() * sizeof(float) : sizeof(unity);
     // The still demosaicers read their packed CFA input through a sampler.
-    const VkImageUsageFlags sampled = packedCfa ? VK_IMAGE_USAGE_SAMPLED_BIT : 0u;
+    const VkImageUsageFlags sampled = packedCfa
+        ? static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_SAMPLED_BIT) : VkImageUsageFlags{0};
     auto createImage = [&](VkFormat format, uint32_t w, uint32_t h, VkImage& image,
                            VkDeviceMemory& memory, VkImageView& view) {
         VkImageCreateInfo ci{};

@@ -54,8 +54,8 @@ void testOtherGatesBringNothing() {
 }
 
 void testTheVcfGateBringsTheSameStillKeysAndProbes() {
-    const auto& plain = gatePreset("vivoFullSize");
-    const auto& vcf = gatePreset("vivoFullSizeVcf");
+    const GatePreset plain = gatePreset("vivoFullSize");
+    const GatePreset vcf = gatePreset("vivoFullSizeVcf");
     assert(vcf.stillKeys.size() == plain.stillKeys.size() && vcf.stillKeys.size() == 3);
     assert(vcf.resultProbes.size() == plain.resultProbes.size());
 }

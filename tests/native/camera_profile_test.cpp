@@ -280,7 +280,7 @@ void testProfileMatching() {
 // levels, Z* = ISZ crop modes (10-bit) on the tele camera.
 void testProfiles() {
     using namespace rawrcam::camera;
-    const auto& dev = builtInCameraProfile("vivo_x300_ultra");
+    const auto dev = builtInCameraProfile("vivo_x300_ultra");
     struct Expected {
         const char* lens;
         const char* camera;
@@ -318,7 +318,7 @@ void testProfiles() {
         for (float b : r.levels.blackRggb) assert(b == e.black);
     }
 
-    const auto& generic = builtInCameraProfile("generic");
+    const auto generic = builtInCameraProfile("generic");
     assert(generic.lenses.size() == 1);
     const auto only = routeForLens(generic, "1x");
     assert(only && only->cameraId == "0" && only->vendorKeys.empty() && !only->levels.isStatic);
@@ -336,7 +336,7 @@ void testProfileJson() {
     using namespace rawrcam::camera;
     // Round trip keeps every field of the built-in profiles.
     for (const char* id : {"vivo_x300_ultra", "generic"}) {
-        const auto& original = builtInCameraProfile(id);
+        const auto original = builtInCameraProfile(id);
         const auto json = serializeCameraProfile(original);
         std::string error;
         const auto parsed = parseCameraProfile(json, &error);
@@ -398,7 +398,7 @@ void testProfileJson() {
     // vivo ultrawide lenses carry the stock app's distortion calibration (OpenCV rational,
     // 4096x3072); the DNG warp fit reproduces it on the binned and the 50 MP frame.
     {
-        const auto& x300 = builtInCameraProfile("vivo_x300_ultra");
+        const auto x300 = builtInCameraProfile("vivo_x300_ultra");
         for (const char* lensId : {"L14", "D14", "H14"}) {
             const auto r = routeForLens(x300, lensId);
             assert(r && r->distortion && r->distortion->width == 4096 && r->distortion->height == 3072);
@@ -464,7 +464,7 @@ void testProfileJson() {
 
     // vivo 50 MP lenses (seamless route): binned viewfinder stream, full-size capture stream, still-only keys.
     {
-        const auto& x300 = builtInCameraProfile("vivo_x300_ultra");
+        const auto x300 = builtInCameraProfile("vivo_x300_ultra");
         for (const auto& [lensId, cameraId, w, h] :
              {std::tuple{"H14", "4", 4096u, 3072u}, std::tuple{"H35", "3", 4080u, 3064u},
               std::tuple{"H85", "5", 4080u, 3072u}}) {
@@ -679,21 +679,28 @@ int main() {
             assert(rawrcam::geometry::mirroredOrientation(orientation, mirror) == expected[mirror][orientation - 1]);
     }
     assert(!rawrcam::camera::parseCameraProfile(R"({"lenses":[{"id":"a","cameraId":"0","mirror":"invalid"}]})"));
-    // Output capability follows processing resolution, not just capture size.
+    // Output capability follows processing resolution, not just capture size: above 300 MP a still is DNG
+    // only unless a reduced output (4x4 quad, or the Bayer natural bin) also lets a JPEG be written.
     {
-        const auto p = rawrcam::camera::parseCameraProfile(R"({"lenses":[{"id":"r","cameraId":"2","captureStream":{"format":"RAW16","width":16320,"height":12288},"cfa":{"photoBlock":4,"photoOutput":"reduced"}}]})");
+        const auto p = rawrcam::camera::parseCameraProfile(R"({"lenses":[{"id":"r","cameraId":"2","captureStream":{"format":"RAW16","width":16320,"height":20480},"cfa":{"photoBlock":4,"photoOutput":"reduced"}}]})");
         assert(p);
         auto route = p->lenses.front();
-        assert(!rawrcam::camera::photoOutputDngOnly(route));
+        assert(!rawrcam::camera::photoOutputDngOnly(route));  // 4x4 reduced output: a JPEG too
         route.photoReduced = false;
-        assert(rawrcam::camera::photoOutputDngOnly(route));
+        assert(rawrcam::camera::photoOutputDngOnly(route));   // no reduced output: DNG only
         route.photoReduced = true;
-        route.photoSensorLayoutBlock = 2;
+        route.photoSensorLayoutBlock = 2;                     // 2x2 is not a reduced output for this rule
         assert(rawrcam::camera::photoOutputDngOnly(route));
         route.photoSensorLayoutBlock = 1;  // Bayer natural bin
         assert(!rawrcam::camera::photoOutputDngOnly(route));
-        route.photoSensorLayoutBlock = 2;
-        route.photoStream->width = 8160;
+        route.photoSensorLayoutBlock = 4;
+        // 200 MP stills save a JPEG developed from a 50 MP binned copy, so they never reach DNG only.
+        route.photoStream->width = 16320;
+        route.photoStream->height = 12288;
+        assert(!rawrcam::camera::photoOutputDngOnly(route));
+        route.photoReduced = false;
+        assert(!rawrcam::camera::photoOutputDngOnly(route));
+        route.photoStream->width = 8160;   // 50 MP: below the DNG-only size as well
         route.photoStream->height = 6144;
         assert(!rawrcam::camera::photoOutputDngOnly(route));
         route.photoStream.reset();

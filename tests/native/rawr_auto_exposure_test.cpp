@@ -92,7 +92,9 @@ struct Sim {
         for (int i = 0; i < latencyFrames; ++i) inFlight.push_back(sensor);
     }
     void run(const Scene& scene, double seconds, float userEv = 0.0f) {
-        std::normal_distribution<double> noise(0.0, noiseEv);
+        // A standard deviation of 0 is not a valid distribution (libstdc++ asserts on it with
+        // _GLIBCXX_ASSERTIONS); samples are only drawn when noise is on.
+        std::normal_distribution<double> noise(0.0, noiseEv > 0.0 ? noiseEv : 1.0);
         const int frames = int(seconds * fps);
         for (int n = 0; n < frames; ++n, ++frame) {
             // Sensor takes the request submitted latencyFrames ago.

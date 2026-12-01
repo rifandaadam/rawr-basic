@@ -57,6 +57,30 @@ def boxes(data, start=0, end=None):
         yield kind, data[start + header:start + size]
         start += size
 
+def colr_fields(file):
+    """The nclx colour entry the muxer wrote: (primaries, transfer, matrix, full-range flag).
+
+    Read from the file rather than from ffprobe's stream fields: ffmpeg 8 stops deriving
+    color_primaries/transfer/space from the colr box, so -show_streams no longer reports them.
+    """
+    movie = next(body for kind, body in boxes(file.read_bytes()) if kind == b'moov')
+    def follow(body, path):
+        for kind, child in boxes(body):
+            if kind != path[0]:
+                continue
+            if len(path) == 1:
+                yield child
+            else:
+                yield from follow(child, path[1:])
+    for stsd in follow(movie, [b'trak', b'mdia', b'minf', b'stbl', b'stsd']):
+        for _, entry in boxes(stsd[8:]):                  # version/flags, entry_count
+            for kind, child in boxes(entry[78:]):         # VisualSampleEntry fixed fields
+                if kind == b'colr':
+                    assert child[:4] == b'nclx', child[:4]
+                    primaries, transfer, matrix = struct.unpack_from('>HHH', child, 4)
+                    return primaries, transfer, matrix, child[10]
+    raise AssertionError('no colr box in the video sample description')
+
 def gps_metadata(file):
     movie = next(body for kind, body in boxes(file.read_bytes()) if kind == b'moov')
     user, keyed, itemlist = [], {}, []
@@ -223,7 +247,9 @@ with tempfile.TemporaryDirectory(prefix="mov-", dir=build) as directory:
         audio = next(s for s in info['streams'] if s['codec_type'] == 'audio')
         assert video['codec_name'] == 'hevc' and video['codec_tag_string'] == 'hvc1', video
         assert video['r_frame_rate'] == f'{fps}/1', video['r_frame_rate']
-        assert video.get('color_primaries') == 'bt709' and video.get('color_range') == 'tv', video
+        # BT.709 primaries and matrix, SDR (BT.709) transfer, limited range, written as an nclx colr box.
+        assert video.get('color_range') == 'tv', video
+        assert colr_fields(out) == (1, 1, 1, 0), colr_fields(out)
         assert int(video['nb_frames']) == len(units)
         assert audio['codec_name'] == 'aac' and audio['channels'] == 2 and audio['sample_rate'] == '48000'
         assert abs(float(video['start_time']) - 0.26) < 0.002, video['start_time']
