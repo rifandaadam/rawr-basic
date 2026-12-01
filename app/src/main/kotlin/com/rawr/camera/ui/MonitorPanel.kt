@@ -44,7 +44,7 @@ internal fun MonitorPanel(state: CaptureUiState, dispatch: CaptureDispatch, modi
                     color = Color.White.copy(alpha = .35f),
                     fontFamily = CaptureMono,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 8.sp,
+                    fontSize = CaptureType.Label,
                     maxLines = 1
                 )
                 Row(
@@ -97,7 +97,7 @@ internal fun MonitorPanel(state: CaptureUiState, dispatch: CaptureDispatch, modi
                     color = Color.White.copy(alpha = .35f),
                     fontFamily = CaptureMono,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 8.sp
+                    fontSize = CaptureType.Label
                 )
                 ScopeType.entries.forEach { scope ->
                     val label =
@@ -247,7 +247,7 @@ private fun PanelCaption(text: String) {
         color = Color.White.copy(alpha = .35f),
         fontFamily = CaptureMono,
         fontWeight = FontWeight.Bold,
-        fontSize = 8.sp,
+        fontSize = CaptureType.Label,
         maxLines = 1
     )
 }

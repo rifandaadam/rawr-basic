@@ -29,8 +29,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -374,7 +377,24 @@ internal fun WbRail(
                     Modifier
                 }
             )
-            .semantics { contentDescription = semanticsDescription }
+            .semantics {
+                contentDescription = semanticsDescription
+                // The drag has a screen-reader equivalent: adjust moves in the rail's own step.
+                if (enabled) {
+                    progressBarRangeInfo =
+                        ProgressBarRangeInfo(
+                            value.toFloat(),
+                            min.toFloat()..max.toFloat(),
+                            (((max - min) / step) - 1).coerceAtLeast(0)
+                        )
+                    setProgress { target ->
+                        val clamped = target.roundToInt().coerceIn(min, max)
+                        val snapped = min + ((clamped - min) / step) * step
+                        if (snapped != value) onStep(snapped)
+                        true
+                    }
+                }
+            }
     ) {
         ReferenceExposureRail(
             title = title,

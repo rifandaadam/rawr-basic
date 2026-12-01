@@ -113,10 +113,10 @@ internal fun LightMeterOverlay(
             .testTag(CaptureTestTags.LIGHT_METER)
     ) {
         listOf(text.light, text.detail).filter { it.isNotEmpty() }.forEach {
-            Text(it, color = Color.White, fontFamily = CaptureMono, fontSize = 11.sp, style = ViewfinderTextStyle)
+            Text(it, color = Color.White, fontFamily = CaptureMono, fontSize = CaptureType.Value, style = ViewfinderTextStyle)
         }
         text.warning?.let {
-            Text(it, color = LightMeterWarning, fontFamily = CaptureMono, fontSize = 11.sp, style = ViewfinderTextStyle)
+            Text(it, color = LightMeterWarning, fontFamily = CaptureMono, fontSize = CaptureType.Value, style = ViewfinderTextStyle)
         }
     }
 }

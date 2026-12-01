@@ -59,7 +59,10 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -348,7 +351,7 @@ internal fun LensSelector(
                             top,
                             color = (if (lensSelected) Color.White else Color.White.copy(alpha = .9f)).copy(alpha = dim),
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
+                            fontSize = CaptureType.Title,
                             lineHeight = 16.sp,
                             maxLines = 1
                         )
@@ -357,8 +360,8 @@ internal fun LensSelector(
                                 bottom,
                                 color = (if (lensSelected) CaptureColors.OnAccentSoft else Color(0xFF8C8C8C)).copy(alpha = dim),
                                 fontFamily = CaptureMono,
-                                fontSize = 9.sp,
-                                lineHeight = 11.sp,
+                                fontSize = CaptureType.Label,
+                                lineHeight = 12.sp,
                                 letterSpacing = .5.sp,
                                 maxLines = 1
                             )
@@ -377,7 +380,7 @@ internal fun LensSelector(
                         },
                     fontFamily = CaptureMono,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
+                    fontSize = CaptureType.Label,
                     modifier = Modifier.uprightInLandscape(state.orientation)
                 )
                 }
@@ -400,10 +403,21 @@ internal fun ModeSelectorStrip(
 ) {
     val haptics = LocalCaptureHaptics.current
     // Rawr 17U fork: PHOTO / VIDEO as a capsule with the active mode filled in the accent colour (was two text labels).
+    // The capsule carries the chip surface and a hairline, so the switch reads as one control against the black
+    // HUD instead of a loose red pill beside a grey word.
+    val capsule = RoundedCornerShape(50)
+    // Caps-only labels: drop the font's top/bottom padding and pin the line box to the type size, so the
+    // glyphs sit in the middle of the 28dp capsule instead of hanging low.
+    val labelStyle = TextStyle(
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+        lineHeight = CaptureType.Value,
+        textAlign = TextAlign.Center
+    )
     Row(
         modifier
             .testTag(CaptureTestTags.MODE_SELECTOR)
-            .background(Color(0xFF1A1A1A), RoundedCornerShape(50))
+            .background(CaptureColors.Chip, capsule)
+            .border(1.dp, Color.White.copy(alpha = .10f), capsule)
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(0.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
@@ -452,12 +466,13 @@ internal fun ModeSelectorStrip(
                     color = if (isSelected) {
                         Color.White.copy(alpha = if (enabled) 1f else .6f)
                     } else {
-                        Color.White.copy(alpha = if (enabled) .45f else .18f)
+                        Color.White.copy(alpha = if (enabled) .62f else .18f)
                     },
                     fontFamily = CaptureMono,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
-                    letterSpacing = .4.sp
+                    fontSize = CaptureType.Label,
+                    letterSpacing = .4.sp,
+                    style = labelStyle
                 )
             }
         }

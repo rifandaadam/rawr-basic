@@ -142,7 +142,7 @@ private fun CompareLabel(text: String) {
         text,
         color = Color.White,
         fontFamily = CaptureMono,
-        fontSize = 11.sp,
+        fontSize = CaptureType.Value,
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -359,7 +359,7 @@ internal fun FilmStockSheet(
                         .testTag("film_sheet_close"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("✕", color = Color.White.copy(alpha = .85f), fontSize = 11.sp, style = ViewfinderTextStyle)
+                    Text("✕", color = Color.White.copy(alpha = .85f), fontSize = CaptureType.Value, style = ViewfinderTextStyle)
                 }
             }
             item(key = "reset") {
@@ -396,10 +396,10 @@ internal fun FilmStockSheet(
                 ) {
                     Text(
                         tr(if (undo != null) "UNDO" else "RESET"),
-                        color = if (undo != null) CaptureColors.Accent else Color.White.copy(alpha = .8f),
+                        color = if (undo != null) CaptureColors.AccentText else Color.White.copy(alpha = .8f),
                         fontFamily = CaptureMono,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
+                        fontSize = CaptureType.Label,
                         maxLines = 1,
                         style = ViewfinderTextStyle
                     )
@@ -426,10 +426,10 @@ internal fun FilmStockSheet(
                 ) {
                     Text(
                         tr(t.label),
-                        color = if (on) CaptureColors.Accent else Color.White.copy(alpha = .8f),
+                        color = if (on) CaptureColors.AccentText else Color.White.copy(alpha = .8f),
                         fontFamily = CaptureMono,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
+                        fontSize = CaptureType.Label,
                         maxLines = 1,
                         style = ViewfinderTextStyle
                     )
@@ -460,7 +460,7 @@ internal fun FilmStockSheet(
                         color = Color.White.copy(alpha = .8f),
                         fontFamily = CaptureMono,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
+                        fontSize = CaptureType.Label,
                         maxLines = 1,
                         style = ViewfinderTextStyle
                     )
@@ -533,9 +533,9 @@ internal fun FilmStockSheet(
                         .padding(horizontal = 7.dp, vertical = 5.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("+", color = CaptureColors.AccentSoft, fontFamily = CaptureMono, fontSize = 10.sp, maxLines = 1,
+                    Text("+", color = CaptureColors.AccentSoft, fontFamily = CaptureMono, fontSize = CaptureType.Label, maxLines = 1,
                         style = ViewfinderTextStyle)
-                    Text(tr("FROM PHOTO"), color = Color.White.copy(alpha = .85f), fontFamily = CaptureMono, fontSize = 11.sp,
+                    Text(tr("FROM PHOTO"), color = Color.White.copy(alpha = .85f), fontFamily = CaptureMono, fontSize = CaptureType.Value,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, style = ViewfinderTextStyle)
                 }
             }
@@ -589,7 +589,7 @@ private fun CardView(card: Card, onTap: () -> Unit, onHold: (Boolean) -> Unit) {
             card.top,
             color = if (on) CaptureColors.AccentSoft else Color.White.copy(alpha = .5f),
             fontFamily = CaptureMono,
-            fontSize = 8.sp,
+            fontSize = CaptureType.Label,
             maxLines = 1,
             style = ViewfinderTextStyle
         )
@@ -598,7 +598,7 @@ private fun CardView(card: Card, onTap: () -> Unit, onHold: (Boolean) -> Unit) {
             color = if (on) Color.White else Color.White.copy(alpha = .85f),
             fontFamily = CaptureMono,
             fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-            fontSize = 11.sp,
+            fontSize = CaptureType.Value,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = ViewfinderTextStyle

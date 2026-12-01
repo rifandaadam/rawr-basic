@@ -44,10 +44,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +58,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rawr.camera.model.formatFilmStripValue
+import kotlin.math.roundToInt
 
 @Composable
 internal fun StripParamsEntry(onOpen: () -> Unit, modifier: Modifier = Modifier, active: Boolean = false) {
@@ -92,10 +96,10 @@ internal fun StripParamsEntry(onOpen: () -> Unit, modifier: Modifier = Modifier,
         ContrastIcon(Icons.Outlined.Tune, if (active) CaptureColors.Accent else Color.White.copy(alpha = .62f), 14.dp)
         Text(
             tr("PARAMS"),
-            color = if (active) CaptureColors.Accent else Color.White.copy(alpha = .62f),
+            color = if (active) CaptureColors.AccentText else Color.White.copy(alpha = .62f),
             fontFamily = CaptureMono,
             fontWeight = FontWeight.Bold,
-            fontSize = 8.sp,
+            fontSize = CaptureType.Label,
             letterSpacing = .4.sp,
             maxLines = 1,
             style = ViewfinderTextStyle,
@@ -181,8 +185,8 @@ internal fun StripTwoLineItem(
             color = valueColor,
             fontFamily = CaptureMono,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 10.sp,
-            lineHeight = 10.sp,
+            fontSize = CaptureType.Label,
+            lineHeight = 12.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = ViewfinderTextStyle
@@ -192,8 +196,8 @@ internal fun StripTwoLineItem(
             color = Color.White.copy(alpha = .62f),
             fontFamily = CaptureMono,
             fontWeight = FontWeight.Bold,
-            fontSize = 8.sp,
-            lineHeight = 8.sp,
+            fontSize = CaptureType.Label,
+            lineHeight = 12.sp,
             letterSpacing = .4.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -374,9 +378,11 @@ internal fun CompactParamShell(
     semanticsDescription: String,
     modifier: Modifier = Modifier,
     scaleLabels: List<String> = emptyList(),
-    scaleIndex: Int = -1
+    scaleIndex: Int = -1,
+    /** Moves the value by [delta] candidates; null leaves the control pointer-only. */
+    onStep: ((Int) -> Unit)? = null
 ) {
-    val contentColor = if (locked) CaptureColors.Accent else Color.White.copy(alpha = .62f)
+    val contentColor = if (locked) CaptureColors.AccentText else Color.White.copy(alpha = .62f)
     val valueColor = if (locked) CaptureColors.AccentSoft else Color.White.copy(alpha = .95f)
     val scrubbing = ScrubReadout.activeTag == testTag
     if (scrubbing) {
@@ -395,7 +401,23 @@ internal fun CompactParamShell(
             .systemGestureExclusion()
             .observeScrub(testTag)
             .viewfinderChip(active = scrubbing)
-            .semantics { contentDescription = semanticsDescription },
+            .semantics {
+                contentDescription = semanticsDescription
+                // Screen-reader path for the scrub gesture: the same candidates, one step at a time.
+                if (onStep != null && scaleIndex >= 0 && scaleLabels.size > 1) {
+                    progressBarRangeInfo =
+                        ProgressBarRangeInfo(
+                            scaleIndex.toFloat(),
+                            0f..(scaleLabels.size - 1).toFloat(),
+                            (scaleLabels.size - 2).coerceAtLeast(0)
+                        )
+                    setProgress { target ->
+                        val delta = target.roundToInt() - scaleIndex
+                        if (delta != 0) onStep(delta)
+                        true
+                    }
+                }
+            },
         contentAlignment = Alignment.Center
     ) {
         if (LocalCompactParamOneLine.current) {
@@ -410,7 +432,7 @@ internal fun CompactParamShell(
                         color = contentColor,
                         fontFamily = CaptureMono,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 8.sp,
+                        fontSize = CaptureType.Label,
                         maxLines = 1,
                         style = ViewfinderTextStyle
                     )
@@ -420,7 +442,7 @@ internal fun CompactParamShell(
                     color = valueColor,
                     fontFamily = CaptureMono,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 11.sp,
+                    fontSize = CaptureType.Value,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = ViewfinderTextStyle
@@ -447,7 +469,7 @@ internal fun CompactParamShell(
                 color = valueColor,
                 fontFamily = CaptureMono,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 10.sp,
+                fontSize = CaptureType.Label,
                 lineHeight = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -463,8 +485,8 @@ internal fun CompactParamShell(
                     color = contentColor,
                     fontFamily = CaptureMono,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 8.sp,
-                    lineHeight = 10.sp,
+                    fontSize = CaptureType.Label,
+                    lineHeight = 12.sp,
                     letterSpacing = .4.sp,
                     maxLines = 1,
                     style = ViewfinderTextStyle,
@@ -497,8 +519,10 @@ internal fun CompactSidePill(
     onLongClickLabel: String? = null
 ) {
     val haptics = LocalCaptureHaptics.current
-    val contentColor = if (active) CaptureColors.OnAccent else Color.White.copy(alpha = .7f)
-    // Boxed toggle (matches the lens buttons): dark when off, solid Leica red when on.
+    // A module that is on is marked with the accent as type and border, not as a filled block: a filled
+    // accent stays the mark of the current selection (lens, mode) and the primary action.
+    val contentColor = if (active) CaptureColors.AccentText else Color.White.copy(alpha = .7f)
+    // Boxed toggle (matches the lens buttons): dark when off, dark with an accent edge when on.
     val shape = CapturePalette.shape()
     val boxed = active || CapturePalette.valueBackgrounds
     Box(
@@ -507,7 +531,7 @@ internal fun CompactSidePill(
             .height(52.dp)
             .then(
                 if (!boxed) Modifier else Modifier
-                    .background(if (active) CaptureColors.Accent else Color(0xFF141414), shape)
+                    .background(if (active) CaptureColors.Chip else Color(0xFF141414), shape)
                     .border(1.dp, if (active) CaptureColors.Accent else Color(0xFF262626), shape)
             )
             .testTag(testTag)
@@ -549,7 +573,7 @@ internal fun CompactSidePill(
                 color = contentColor,
                 fontFamily = CaptureMono,
                 fontWeight = FontWeight.Bold,
-                fontSize = 8.sp,
+                fontSize = CaptureType.Label,
                 letterSpacing = .5.sp,
                 maxLines = 1
             )

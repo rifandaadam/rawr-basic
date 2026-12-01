@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 // Leica palette (matches Tele Zoom) by default: pure black, neutral greys, Leica red as the only accent.
 // Accent and the main neutrals come from the user theme (CapturePalette, Settings › Control Style).
@@ -14,6 +15,9 @@ internal object CaptureColors {
     val Accent: Color get() = CapturePalette.color(ThemeColor.Accent)
     // Values changed from default / selected: a lighter Leica red that stays readable as small text on black.
     val AccentSoft: Color get() = CapturePalette.color(ThemeColor.AccentSoft)
+    // The accent as type. AccentSoft is the light variant (its own comment: readable as small text on black),
+    // so red labels clear AA while fills, borders and indicators keep the full accent.
+    val AccentText: Color get() = AccentSoft
     val Chip: Color get() = CapturePalette.color(ThemeColor.Chip)
     val Outline = Color(0xFF2A2A2A)
     val TextSecondary: Color get() = CapturePalette.color(ThemeColor.TextSecondary)
@@ -43,7 +47,8 @@ internal object CaptureDimens {
     val CompactVideoControlsMinimumHeight = 170.dp
     val VideoRecordRowHeight = 62.dp
     val VideoMonitorBottomInset = 6.dp
-    val QuickRowHeight = 38.dp
+    // 44dp: a thumb-sized target for the exposure-mode row and the WB rails (was 38dp).
+    val QuickRowHeight = 44.dp
     val ExposureControlHeight = QuickRowHeight
     val ViewfinderHorizontalPadding = 12.dp
     val ViewfinderBottomPadding = 10.dp
@@ -101,3 +106,21 @@ internal object CaptureDimens {
 }
 
 internal val CaptureMono = FontFamily.Monospace
+
+/**
+ * Type roles for the capture HUD. The review measured labels at 6–8sp: unreadable at arm's length and
+ * below legible size at 200% font scale. The floor is 10sp. The HUD is dense, so hierarchy comes from
+ * size plus weight plus colour (labels 62% white, values 95%) rather than a wide size jump.
+ */
+internal object CaptureType {
+    /** Keys and captions: WB/SS/ISO, chip labels, top-bar captions. */
+    val Label = 10.sp
+    /** Readout values and secondary actions. */
+    val Value = 12.sp
+    /** Slider and white-balance values that have room. */
+    val ValueLarge = 13.sp
+    /** Sheet titles and body copy in capture overlays. */
+    val Title = 14.sp
+    /** Lens labels and large symbols. */
+    val Display = 18.sp
+}

@@ -105,7 +105,11 @@ internal fun ControlHelpOverlay(state: ControlHelpState, orientation: Orientatio
                 .padding(horizontal = 32.dp)
                 .widthIn(max = 320.dp)
                 .background(Color.Black.copy(alpha = .62f), RoundedCornerShape(16.dp))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClickLabel = "Dismiss help"
+                ) {
                     state.dismiss()
                 }
                 .semantics { liveRegion = LiveRegionMode.Polite }
@@ -115,7 +119,7 @@ internal fun ControlHelpOverlay(state: ControlHelpState, orientation: Orientatio
                 Text(
                     title.uppercase(),
                     color = CaptureColors.AccentSoft,
-                    fontSize = 11.sp,
+                    fontSize = CaptureType.Value,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = 1.sp,
                     style = ViewfinderTextStyle,
@@ -125,7 +129,7 @@ internal fun ControlHelpOverlay(state: ControlHelpState, orientation: Orientatio
             Text(
                 body,
                 color = Color.White.copy(alpha = .95f),
-                fontSize = 14.sp,
+                fontSize = CaptureType.Title,
                 lineHeight = 19.sp,
                 textAlign = TextAlign.Start,
                 style = ViewfinderTextStyle
@@ -134,7 +138,7 @@ internal fun ControlHelpOverlay(state: ControlHelpState, orientation: Orientatio
                 Text(
                     tr(label),
                     color = CaptureColors.AccentSoft,
-                    fontSize = 13.sp,
+                    fontSize = CaptureType.ValueLarge,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.sp,
                     style = ViewfinderTextStyle,

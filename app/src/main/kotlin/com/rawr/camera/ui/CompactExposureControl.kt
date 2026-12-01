@@ -182,6 +182,20 @@ internal fun CompactExposureButton(
         semanticsDescription = compactExposureDescription(title, valueText, locked, isManualMeter),
         scaleLabels = capability.candidates.map { it.displayLabel },
         scaleIndex = if (dragging) gestureIndex else seedIndex,
+        // TalkBack's adjust gesture walks the same candidates the drag does.
+        onStep =
+            if (interactive) {
+                { delta ->
+                    val target = (latestSeedIndex + delta).coerceIn(0, capability.candidates.lastIndex)
+                    val candidate = capability.candidates.getOrNull(target)
+                    if (candidate != null && target != latestSeedIndex) {
+                        ensureLocked()
+                        dispatch(SetExposureCandidate(parameter, candidate.id))
+                    }
+                }
+            } else {
+                null
+            },
         modifier = modifier
             .then(
                 if (isEv && zeroEvId != null && zeroEvIndex != null && !isManualMeter) {

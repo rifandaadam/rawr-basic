@@ -207,7 +207,7 @@ private fun LookToggleCell(open: Boolean, onToggle: () -> Unit, modifier: Modifi
             text = if (open) "LOOK \u25BE" else "LOOK \u25B4",
             color = if (open) CaptureColors.AccentSoft else Color.White.copy(alpha = 0.85f),
             fontFamily = CaptureMono,
-            fontSize = 9.sp,
+            fontSize = CaptureType.Label,
             maxLines = 1,
             style = ViewfinderTextStyle
         )

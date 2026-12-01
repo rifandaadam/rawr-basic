@@ -104,7 +104,7 @@ internal fun VideoRecordTimer(
             color = CaptureColors.Danger,
             fontFamily = CaptureMono,
             fontWeight = FontWeight.Bold,
-            fontSize = 11.sp,
+            fontSize = CaptureType.Value,
             maxLines = 1,
             style = com.rawr.camera.ui.ViewfinderTextStyle,
             modifier = Modifier.testTag(CaptureTestTags.VIDEO_RECORD_DROPS)
@@ -115,7 +115,7 @@ internal fun VideoRecordTimer(
             color = Color.White,
             fontFamily = CaptureMono,
             fontWeight = FontWeight.Bold,
-            fontSize = 11.sp,
+            fontSize = CaptureType.Value,
             maxLines = 1,
             style = com.rawr.camera.ui.ViewfinderTextStyle
         )

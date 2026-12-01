@@ -51,7 +51,7 @@ internal fun LensAndDcpSelector(
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
                         Text("DCP · $label", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            fontSize = 10.sp, fontFamily = CaptureMono, color = if (enabled) CaptureColors.Accent else CaptureColors.Muted)
+                            fontSize = CaptureType.Label, fontFamily = CaptureMono, color = if (enabled) CaptureColors.AccentText else CaptureColors.Muted)
                     }
                     DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
                         val options = listOf(null to "Camera default") + dcp.profiles.map { it.file to it.name }
@@ -60,11 +60,11 @@ internal fun LensAndDcpSelector(
                                 text = {
                                     Text(
                                         name,
-                                        color = if (file == dcp.selectedFile) CaptureColors.Accent
+                                        color = if (file == dcp.selectedFile) CaptureColors.AccentText
                                             else MaterialTheme.colorScheme.onSurface,
                                         fontFamily = CaptureMono,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp,
+                                        fontSize = CaptureType.Label,
                                         letterSpacing = .4.sp
                                     )
                                 },

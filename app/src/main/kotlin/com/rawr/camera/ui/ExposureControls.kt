@@ -226,8 +226,8 @@ internal fun ReferenceExposureRail(
                 color = Color.White.copy(alpha = .66f),
                 fontFamily = CaptureMono,
                 fontWeight = FontWeight.Medium,
-                fontSize = 7.sp,
-                lineHeight = 7.sp,
+                fontSize = CaptureType.Label,
+                lineHeight = 12.sp,
                 letterSpacing = .35.sp
             )
             Text(
@@ -235,8 +235,8 @@ internal fun ReferenceExposureRail(
                 color = Color.White.copy(alpha = .98f),
                 fontFamily = CaptureMono,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-                lineHeight = 13.sp,
+                fontSize = CaptureType.ValueLarge,
+                lineHeight = 16.sp,
                 maxLines = 1
             )
         }
@@ -245,8 +245,8 @@ internal fun ReferenceExposureRail(
             previous,
             color = Color.White.copy(alpha = .52f),
             fontFamily = CaptureMono,
-            fontSize = 8.sp,
-            lineHeight = 9.sp,
+            fontSize = CaptureType.Label,
+            lineHeight = 12.sp,
             modifier =
                 Modifier
                     .align(Alignment.BottomStart)
@@ -256,8 +256,8 @@ internal fun ReferenceExposureRail(
             next,
             color = Color.White.copy(alpha = .52f),
             fontFamily = CaptureMono,
-            fontSize = 8.sp,
-            lineHeight = 9.sp,
+            fontSize = CaptureType.Label,
+            lineHeight = 12.sp,
             modifier =
                 Modifier
                     .align(Alignment.BottomEnd)

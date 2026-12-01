@@ -88,7 +88,8 @@ internal fun SettingsSearchField(query: String, onQueryChange: (String) -> Unit)
     OutlinedTextField(
         value = query,
         onValueChange = { onQueryChange(it.replace("\n", "")) },
-        placeholder = { Text(tr("Search settings")) },
+        // A real label, not a placeholder: it stays visible (and announced) after the first keystroke.
+        label = { Text(tr("Search settings")) },
         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
         trailingIcon = {
             if (query.isNotEmpty()) {

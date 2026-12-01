@@ -109,8 +109,8 @@ internal fun CaptureTopBar(
                         },
                     contentPadding = PaddingValues(0.dp)
                 ) {
-                    Text("LOG", fontFamily = CaptureMono, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                        color = if (state.videoLogEnabled) CaptureColors.Accent else CaptureColors.Muted,
+                    Text("LOG", fontFamily = CaptureMono, fontSize = CaptureType.Value, fontWeight = FontWeight.Bold,
+                        color = if (state.videoLogEnabled) CaptureColors.AccentText else CaptureColors.Muted,
                         modifier = Modifier.uprightInLandscape(state.orientation))
                 }
             }
@@ -146,10 +146,10 @@ internal fun CaptureTopBar(
                             com.rawr.camera.model.CaptureOutputFormat.Jpeg -> "JPEG"
                         },
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        lineHeight = 13.sp,
-                        color = CaptureColors.Accent,
+                        lineHeight = 16.sp,
+                        color = CaptureColors.AccentText,
                         fontFamily = CaptureMono,
-                        fontSize = 11.sp,
+                        fontSize = CaptureType.Value,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.uprightInLandscape(state.orientation)
                     )
@@ -342,15 +342,15 @@ private fun AspectTopBarChoice(
                                 columnGroups.forEach { group ->
                                     val items = options.filter { it.group == group }
                                     if (items.isEmpty()) return@forEach
-                                    Text(group, color = CaptureColors.Muted, fontSize = 10.sp,
+                                    Text(group, color = CaptureColors.Muted, fontSize = CaptureType.Label,
                                         modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 4.dp))
                                     items.forEach { option ->
                                         val selected = option.id == aspect.id
                                         Text(
                                             option.label,
-                                            color = if (selected) CaptureColors.Accent else androidx.compose.ui.graphics.Color.White,
+                                            color = if (selected) CaptureColors.AccentText else androidx.compose.ui.graphics.Color.White,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                            fontSize = 12.sp,
+                                            fontSize = CaptureType.Value,
                                             maxLines = 1,
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -376,7 +376,7 @@ private fun AspectTopBarChoice(
                 Text(
                     group,
                     color = CaptureColors.Muted,
-                    fontSize = 11.sp,
+                    fontSize = CaptureType.Value,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                 )
                 items.forEach { option ->
@@ -385,7 +385,7 @@ private fun AspectTopBarChoice(
                         text = {
                             Text(
                                 option.label,
-                                color = if (selected) CaptureColors.Accent else androidx.compose.ui.graphics.Color.Unspecified,
+                                color = if (selected) CaptureColors.AccentText else androidx.compose.ui.graphics.Color.Unspecified,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
                             )
                         },
@@ -431,10 +431,10 @@ private fun VideoTopBarChoice(
             )
             Text(
                 label,
-                color = if (enabled) CaptureColors.Accent else CaptureColors.Muted,
+                color = if (enabled) CaptureColors.AccentText else CaptureColors.Muted,
                 fontFamily = CaptureMono,
-                fontSize = 8.sp,
-                lineHeight = 8.sp,
+                fontSize = CaptureType.Label,
+                lineHeight = 12.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 modifier = when {
@@ -490,10 +490,10 @@ private fun SelfTimerTopBarChoice(
             )
             Text(
                 label,
-                color = if (armed) CaptureColors.Accent else CaptureColors.Muted,
+                color = if (armed) CaptureColors.AccentText else CaptureColors.Muted,
                 fontFamily = CaptureMono,
-                fontSize = 8.sp,
-                lineHeight = 8.sp,
+                fontSize = CaptureType.Label,
+                lineHeight = 12.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 modifier = Modifier.uprightInLandscape(orientation)

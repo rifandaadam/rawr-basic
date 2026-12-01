@@ -123,7 +123,7 @@ internal fun SliderBarView(modifier: Modifier = Modifier) {
                 contentAlignment = Alignment.Center
             ) {
                 Text(spec.autoLabel, color = Color.White, fontFamily = CaptureMono, fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp, style = ViewfinderTextStyle)
+                    fontSize = CaptureType.Value, style = ViewfinderTextStyle)
             }
         }
         SliderRuler(spec, Modifier.weight(1f).fillMaxHeight()) { haptics.detent() }
@@ -138,8 +138,8 @@ private fun SliderRuler(spec: SliderBarSpec, modifier: Modifier, onDetent: () ->
     var dragPx by remember(spec.tag) { mutableFloatStateOf(0f) }
     val labelEvery = if (spec.labels.size <= 16) 1 else if (spec.labels.size <= 40) 3 else 5
     val accent = CaptureColors.Accent
-    val labelStyle = TextStyle(color = Color.White.copy(alpha = .55f), fontSize = 9.sp, fontFamily = CaptureMono)
-    val currentStyle = TextStyle(color = accent, fontSize = 13.sp, fontFamily = CaptureMono, fontWeight = FontWeight.Bold)
+    val labelStyle = TextStyle(color = Color.White.copy(alpha = .55f), fontSize = CaptureType.Label, fontFamily = CaptureMono)
+    val currentStyle = TextStyle(color = CaptureColors.AccentText, fontSize = CaptureType.ValueLarge, fontFamily = CaptureMono, fontWeight = FontWeight.Bold)
     BoxWithConstraints(
         modifier.pointerInput(spec.tag) {
             detectHorizontalDragGestures(

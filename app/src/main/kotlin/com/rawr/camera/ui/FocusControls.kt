@@ -106,7 +106,7 @@ internal fun AfTarget(state: CaptureUiState, dispatch: CaptureDispatch) {
                     color = color,
                     fontFamily = CaptureMono,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 8.sp,
+                    fontSize = CaptureType.Label,
                     modifier = Modifier.align(Alignment.TopEnd).padding(2.dp).uprightInLandscape(state.orientation)
                 )
             }
@@ -251,7 +251,7 @@ internal fun SpotAeTarget(state: CaptureUiState, dispatch: CaptureDispatch) {
                     color = color.copy(alpha = alpha),
                     fontFamily = CaptureMono,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 9.sp,
+                    fontSize = CaptureType.Label,
                     modifier = Modifier.uprightInLandscape(state.orientation)
                 )
             }
@@ -386,13 +386,13 @@ private fun FocusModeSelector(
                     if (mode == FocusMode.AfLock) "AF LOCK" else mode.name.uppercase(),
                     color =
                         when {
-                            active -> CaptureColors.Accent
+                            active -> CaptureColors.AccentText
                             enabled -> Color.White.copy(alpha = .48f)
                             else -> Color.White.copy(alpha = .16f)
                         },
                     fontFamily = CaptureMono,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 10.sp,
+                    fontSize = CaptureType.Label,
                     modifier = Modifier.uprightInLandscape(orientation)
                 )
             }
@@ -437,7 +437,7 @@ private fun FocusModeSelector(
                     color = Color.White.copy(alpha = .72f),
                     fontFamily = CaptureMono,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 10.sp,
+                    fontSize = CaptureType.Label,
                     modifier = Modifier.uprightInLandscape(orientation)
                 )
             }

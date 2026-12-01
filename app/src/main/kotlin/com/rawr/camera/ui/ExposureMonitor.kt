@@ -91,8 +91,10 @@ internal fun MonitorMetric(label: String, value: String, valueColor: Color = Col
             softWrap = false,
             color = valueColor,
             fontFamily = CaptureMono,
+            // Fixed-slot strip (weighted columns, fontScale pinned): 10sp overflows into the next
+            // metric. Kept at 8sp until this bar is relaid out; see the design-system exception.
             fontSize = 8.sp,
-            lineHeight = 8.sp,
+            lineHeight = 10.sp,
             fontWeight = FontWeight.Medium,
             style = tight
         )
@@ -105,8 +107,8 @@ internal fun MonitorLabel(label: String) {
         label,
         color = CaptureColors.Muted.copy(alpha = .72f),
         fontFamily = CaptureMono,
-        fontSize = 6.sp,
-        lineHeight = 6.sp,
+        fontSize = 8.sp,
+        lineHeight = 10.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = .4.sp,
         style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))

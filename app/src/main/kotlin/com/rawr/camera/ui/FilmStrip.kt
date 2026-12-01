@@ -393,7 +393,7 @@ internal fun FilmCardTitle(title: String) {
     Text(
         tr(title),
         color = Color.White.copy(alpha = .55f),
-        fontSize = 9.sp,
+        fontSize = CaptureType.Label,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 1.sp,
         style = ViewfinderTextStyle,
@@ -432,10 +432,10 @@ internal fun FilmGridTile(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 label,
-                color = if (selected) CaptureColors.Accent else Color.White.copy(alpha = if (off) .5f else .85f),
+                color = if (selected) CaptureColors.AccentText else Color.White.copy(alpha = if (off) .5f else .85f),
                 fontFamily = CaptureMono,
                 fontWeight = FontWeight.Bold,
-                fontSize = 10.sp,
+                fontSize = CaptureType.Label,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = ViewfinderTextStyle
@@ -445,7 +445,7 @@ internal fun FilmGridTile(
                 color = Color.White.copy(alpha = .45f),
                 fontFamily = CaptureMono,
                 fontWeight = FontWeight.Bold,
-                fontSize = 7.sp,
+                fontSize = CaptureType.Label,
                 maxLines = 1,
                 style = ViewfinderTextStyle
             )
@@ -653,10 +653,10 @@ private fun FilmAdvChip(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 tr(label),
-                color = if (selected) CaptureColors.Accent else Color.White.copy(alpha = if (off) .5f else .8f),
+                color = if (selected) CaptureColors.AccentText else Color.White.copy(alpha = if (off) .5f else .8f),
                 fontFamily = CaptureMono,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 10.sp,
+                fontSize = CaptureType.Label,
                 maxLines = 1,
                 style = ViewfinderTextStyle
             )
@@ -665,7 +665,7 @@ private fun FilmAdvChip(
                 color = Color.White.copy(alpha = .45f),
                 fontFamily = CaptureMono,
                 fontWeight = FontWeight.Bold,
-                fontSize = 7.sp,
+                fontSize = CaptureType.Label,
                 maxLines = 1,
                 style = ViewfinderTextStyle
             )
@@ -847,10 +847,10 @@ internal fun FilmConfigBlock(
                     ) {
                         Text(
                             sub.label,
-                            color = if (active) CaptureColors.Accent else Color.White.copy(alpha = .62f),
+                            color = if (active) CaptureColors.AccentText else Color.White.copy(alpha = .62f),
                             fontFamily = CaptureMono,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 8.sp,
+                            fontSize = CaptureType.Label,
                             letterSpacing = .4.sp,
                             maxLines = 1,
                             style = ViewfinderTextStyle
@@ -901,10 +901,10 @@ internal fun FilmConfigBlock(
                     ) {
                         Text(
                             item.label,
-                            color = if (active) CaptureColors.Accent else Color.White.copy(alpha = .62f),
+                            color = if (active) CaptureColors.AccentText else Color.White.copy(alpha = .62f),
                             fontFamily = CaptureMono,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 8.sp,
+                            fontSize = CaptureType.Label,
                             letterSpacing = .4.sp,
                             maxLines = 1,
                             style = ViewfinderTextStyle
@@ -936,7 +936,7 @@ internal fun FilmConfigBlock(
                     color = if (quick.modified) CaptureColors.AccentSoft else Color.White.copy(alpha = .95f),
                     fontFamily = CaptureMono,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 10.sp,
+                    fontSize = CaptureType.Label,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = ViewfinderTextStyle,
@@ -1003,7 +1003,7 @@ private fun FilmFlagItem(
     ) {
         StripTwoLineItem(
             valueText = if (enabled) "ON" else "OFF",
-            valueColor = if (enabled) CaptureColors.Accent else Color.White.copy(alpha = .62f),
+            valueColor = if (enabled) CaptureColors.AccentText else Color.White.copy(alpha = .62f),
             labelText = shortLabel
         )
     }
@@ -1045,7 +1045,7 @@ private fun FilmDiscreteItem(
     ) {
         StripTwoLineItem(
             valueText = display,
-            valueColor = if (drilled) CaptureColors.Accent else Color.White.copy(alpha = .95f),
+            valueColor = if (drilled) CaptureColors.AccentText else Color.White.copy(alpha = .95f),
             labelText = shortLabel
         )
     }
@@ -1097,10 +1097,10 @@ private fun FilmDiscreteOptionsRow(
                 ) {
                     Text(
                         option,
-                        color = if (isSelected) CaptureColors.Accent else Color.White.copy(alpha = .62f),
+                        color = if (isSelected) CaptureColors.AccentText else Color.White.copy(alpha = .62f),
                         fontFamily = CaptureMono,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
+                        fontSize = CaptureType.Label,
                         maxLines = 1,
                         style = ViewfinderTextStyle
                     )

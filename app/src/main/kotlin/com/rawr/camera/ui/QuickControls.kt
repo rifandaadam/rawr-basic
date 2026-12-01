@@ -123,7 +123,7 @@ private fun ExposureModeSelector(
                         },
                     fontFamily = CaptureMono,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 10.sp
+                    fontSize = CaptureType.Label
                 )
             }
             if (i != ExposureMode.entries.lastIndex) {

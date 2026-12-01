@@ -243,10 +243,10 @@ private fun TonemapFixedRow(
                             ) {
                                 Text(
                                     option.label,
-                                    color = if (isSelected) CaptureColors.Accent else Color.White.copy(alpha = .85f),
+                                    color = if (isSelected) CaptureColors.AccentText else Color.White.copy(alpha = .85f),
                                     fontFamily = CaptureMono,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 10.sp,
+                                    fontSize = CaptureType.Label,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     style = ViewfinderTextStyle
@@ -823,7 +823,7 @@ private fun LookSheetChip(
     ) {
         Text(
             tr(text),
-            color = if (active) CaptureColors.Accent else Color.White.copy(alpha = .8f),
+            color = if (active) CaptureColors.AccentText else Color.White.copy(alpha = .8f),
             fontFamily = CaptureMono,
             fontWeight = FontWeight.SemiBold,
             fontSize = if (text == "✕") 11.sp else 10.sp,
@@ -858,7 +858,7 @@ private fun LookCard(top: String, name: String, selected: Boolean, enabled: Bool
             top,
             color = if (selected) CaptureColors.AccentSoft else Color.White.copy(alpha = .5f),
             fontFamily = CaptureMono,
-            fontSize = 8.sp,
+            fontSize = CaptureType.Label,
             maxLines = 1,
             style = ViewfinderTextStyle
         )
@@ -867,7 +867,7 @@ private fun LookCard(top: String, name: String, selected: Boolean, enabled: Bool
             color = if (selected) Color.White else Color.White.copy(alpha = .85f),
             fontFamily = CaptureMono,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            fontSize = 11.sp,
+            fontSize = CaptureType.Value,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = ViewfinderTextStyle

@@ -131,8 +131,8 @@ private fun LookButtonLine(text: String, color: Color) {
         color = color,
         fontFamily = CaptureMono,
         fontWeight = FontWeight.Bold,
-        fontSize = 8.sp,
-        lineHeight = 9.sp,
+        fontSize = CaptureType.Label,
+        lineHeight = 12.sp,
         letterSpacing = .3.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis

@@ -248,7 +248,7 @@ internal fun LensUnavailableNotice(orientation: Orientation, modifier: Modifier 
     Text(
         "This lens didn't start. Its camera settings may not work on this phone. Switch lens to try again.",
         color = Color.White,
-        fontSize = 13.sp,
+        fontSize = CaptureType.ValueLarge,
         textAlign = TextAlign.Center,
         style = ViewfinderTextStyle,
         modifier = modifier
@@ -266,7 +266,7 @@ internal fun ProfileErrorNotice(error: String, orientation: Orientation, modifie
     Text(
         "Lens settings not applied: $error",
         color = Color.White,
-        fontSize = 13.sp,
+        fontSize = CaptureType.ValueLarge,
         textAlign = TextAlign.Center,
         style = ViewfinderTextStyle,
         modifier = modifier
@@ -370,7 +370,7 @@ internal fun CaptureStatusNotice(
         Text(
             shown,
             color = Color.White,
-            fontSize = 14.sp,
+            fontSize = CaptureType.Title,
             textAlign = TextAlign.Center,
             style = ViewfinderTextStyle,
             modifier = Modifier

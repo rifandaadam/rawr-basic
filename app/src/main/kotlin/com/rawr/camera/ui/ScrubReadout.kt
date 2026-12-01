@@ -132,7 +132,7 @@ internal fun ScrubReadoutOverlay(modifier: Modifier = Modifier) {
                     shownTitle,
                     color = Color.White.copy(alpha = .6f),
                     fontFamily = CaptureMono,
-                    fontSize = 8.sp,
+                    fontSize = CaptureType.Label,
                     letterSpacing = 1.sp,
                     maxLines = 1,
                     style = ViewfinderTextStyle
@@ -141,7 +141,7 @@ internal fun ScrubReadoutOverlay(modifier: Modifier = Modifier) {
                     shownValue,
                     color = Color.White,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
+                    fontSize = CaptureType.Title,
                     lineHeight = 16.sp,
                     maxLines = 1,
                     style = ViewfinderTextStyle

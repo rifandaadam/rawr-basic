@@ -67,10 +67,10 @@ internal fun SmallChoice(
         Box(Modifier.fillMaxSize().padding(horizontal = 3.dp), contentAlignment = Alignment.Center) {
             Text(
                 text = label,
-                color = if (active) CaptureColors.Accent else Color.White.copy(alpha = .46f),
+                color = if (active) CaptureColors.AccentText else Color.White.copy(alpha = .46f),
                 fontFamily = CaptureMono,
                 fontWeight = FontWeight.Bold,
-                fontSize = 10.sp,
+                fontSize = CaptureType.Label,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
@@ -170,7 +170,7 @@ internal fun CaptureTopPanel(
                 title,
                 fontFamily = CaptureMono,
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 10.sp,
+                fontSize = CaptureType.Label,
                 letterSpacing = 1.2.sp
             )
             content()

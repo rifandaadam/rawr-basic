@@ -624,7 +624,7 @@ internal fun SheetTabChip(text: String, active: Boolean, tag: String, modifier: 
     ) {
         Text(
             tr(text),
-            color = if (active) CaptureColors.Accent else Color.White.copy(alpha = .8f),
+            color = if (active) CaptureColors.AccentText else Color.White.copy(alpha = .8f),
             fontFamily = CaptureMono,
             fontWeight = FontWeight.SemiBold,
             fontSize = if (text == "✕") 11.sp else 10.sp,
@@ -725,7 +725,7 @@ private fun FrameStepper(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Text(symbol, color = Color.White.copy(alpha = .9f), fontSize = 16.sp, style = ViewfinderTextStyle)
+                Text(symbol, color = Color.White.copy(alpha = .9f), fontSize = CaptureType.Display, style = ViewfinderTextStyle)
             }
         }
         StepButton("−", frames - 1)

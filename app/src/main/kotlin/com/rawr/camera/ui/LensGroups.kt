@@ -112,7 +112,7 @@ internal fun LensButtonFace(
                     else -> Color.White.copy(alpha = .9f)
                 }.copy(alpha = dim),
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
+                fontSize = CaptureType.Title,
                 lineHeight = 16.sp,
                 maxLines = 1
             )
@@ -126,8 +126,8 @@ internal fun LensButtonFace(
                         else -> Color(0xFF8C8C8C)
                     }.copy(alpha = dim),
                     fontFamily = CaptureMono,
-                    fontSize = 9.sp,
-                    lineHeight = 11.sp,
+                    fontSize = CaptureType.Label,
+                    lineHeight = 12.sp,
                     letterSpacing = .5.sp,
                     maxLines = 1
                 )
