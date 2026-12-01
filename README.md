@@ -16,7 +16,9 @@
 > by the original author.
 >
 > The release build installs as `com.rawr.basic` ("Rawr Basic") and the debug build as
-> `com.rawr.basic.debug`, so it sits next to an installed Rawr. The code namespace stays
+> `com.rawr.basic.debug` ("Rawr Basic Debug"), so it sits next to an installed Rawr and the two builds are easy
+> to tell apart in the launcher. The Renderer is named after its build as well ("Rawr Basic Renderer",
+> "Rawr Basic Debug Renderer") in the share and open-with list. The code namespace stays
 > `com.rawr.camera`, which keeps upstream's Kotlin on its own paths and merges clean.
 
 ## Credits
@@ -48,9 +50,11 @@ keeps the history, and [`CHANGELOG.md`](CHANGELOG.md) records what each change w
 Builds come from CI rather than from a release page:
 
 - **Debug build** runs on every push to `main`. Grab `rawr-debug-<sha>` from the run's artifacts
-  (Actions > Debug build > Artifacts). The APK installs as `com.rawr.basic.debug`.
+  (Actions > Debug build > Artifacts). The APK installs as `com.rawr.basic.debug` with the launcher
+  name "Rawr Basic Debug".
 - **Release** is built from a `v<Ed's version>-17u.<N>` tag (for example `v0.5.1-17u.1`); it needs the
-  signing secrets described in [build and signing](docs/build.md). The APK installs as `com.rawr.basic`.
+  signing secrets described in [build and signing](docs/build.md). The APK installs as `com.rawr.basic`
+  with the launcher name "Rawr Basic".
 - Lens setup (50 MP, vendor keys, merge limits) ships inside the APK. After restoring an older backup or
   editing lenses, use **Settings > Lenses > Reset to device default** (bottom of the list).
 - Optional settings preset: [`presets/Rawr17U-recommended.zip`](presets/Rawr17U-recommended.zip), imported
