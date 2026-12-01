@@ -44,12 +44,7 @@ internal class SliderBarSpec(
     val labels: List<String>,
     val autoLabel: String?,
     val onAuto: (() -> Unit)?,
-    val onSelect: (Int) -> Unit,
-    /** Rawr 17U fork: the indices that get a long tick and a label (the tele zoom's 75/85/90/100 mm); null = every
-     *  Nth by the number of values. */
-    val majors: Set<Int>? = null,
-    /** Rawr 17U fork: finger travel per value (the tele zoom's 26 values use less, so 75 to 100 mm is one swipe). */
-    val spacingDp: Float = 14f
+    val onSelect: (Int) -> Unit
 )
 
 /**
@@ -64,8 +59,6 @@ internal object SliderBar {
     var touchSeq by mutableIntStateOf(0)
         private set
     var dragging = false
-    /** Rawr 17U fork, regrouped capture screen: the bar opens in place of the lens row (CaptureControls), not over the picture. */
-    var inControls by mutableStateOf(false)
 
     fun toggle(next: SliderBarSpec, currentIndex: Int) {
         if (spec?.tag == next.tag) {
@@ -96,7 +89,7 @@ internal object SliderBar {
 }
 
 @Composable
-internal fun SliderBarView(modifier: Modifier = Modifier, inPlace: Boolean = false) {
+internal fun SliderBarView(modifier: Modifier = Modifier) {
     val spec = SliderBar.spec ?: return
     val haptics = LocalCaptureHaptics.current
     LaunchedEffect(SliderBar.touchSeq, spec.tag) {
@@ -105,16 +98,13 @@ internal fun SliderBarView(modifier: Modifier = Modifier, inPlace: Boolean = fal
     }
     val shape = CapturePalette.shape(14.dp)
     Row(
-        (if (inPlace) {
-            modifier.flatPanel(CaptureFlat.Fill, shape)
-        } else {
-            modifier
-                .fillMaxWidth()
-                .padding(horizontal = CaptureDimens.CompactParamRowEdgeInset)
-                .padding(bottom = CaptureDimens.ControlGap)
-                .height(56.dp)
-                .flatSheet(shape)
-        }).testTag("slider_bar_${spec.tag}"),
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = CaptureDimens.CompactParamRowEdgeInset)
+            .padding(bottom = CaptureDimens.ControlGap)
+            .height(56.dp)
+            .background(Color.Black.copy(alpha = .62f), shape)
+            .testTag("slider_bar_${spec.tag}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -123,8 +113,8 @@ internal fun SliderBarView(modifier: Modifier = Modifier, inPlace: Boolean = fal
                 Modifier
                     .padding(start = 6.dp)
                     .width(56.dp)
-                    .height(if (inPlace) 34.dp else 40.dp)
-                    .then(if (inPlace) Modifier.background(CaptureFlat.Ground, CapturePalette.shape()) else Modifier.viewfinderChip())
+                    .height(40.dp)
+                    .viewfinderChip()
                     .captureClickable(shape = CaptureTextRippleShape) {
                         haptics.selection()
                         SliderBar.touch()
@@ -136,15 +126,15 @@ internal fun SliderBarView(modifier: Modifier = Modifier, inPlace: Boolean = fal
                     fontSize = 11.sp, style = ViewfinderTextStyle)
             }
         }
-        SliderRuler(spec, Modifier.weight(1f).fillMaxHeight(), compact = inPlace) { haptics.detent() }
+        SliderRuler(spec, Modifier.weight(1f).fillMaxHeight()) { haptics.detent() }
     }
 }
 
 @Composable
-private fun SliderRuler(spec: SliderBarSpec, modifier: Modifier, compact: Boolean = false, onDetent: () -> Unit) {
+private fun SliderRuler(spec: SliderBarSpec, modifier: Modifier, onDetent: () -> Unit) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val spacingPx = with(density) { spec.spacingDp.dp.toPx() }
+    val spacingPx = with(density) { 14.dp.toPx() }
     var dragPx by remember(spec.tag) { mutableFloatStateOf(0f) }
     val labelEvery = if (spec.labels.size <= 16) 1 else if (spec.labels.size <= 40) 3 else 5
     val accent = CaptureColors.Accent
@@ -191,8 +181,7 @@ private fun SliderRuler(spec: SliderBarSpec, modifier: Modifier, compact: Boolea
     ) {
         Canvas(Modifier.fillMaxWidth().fillMaxHeight()) {
             val cx = size.width / 2f
-            // In place of the lens row the bar is lower: the value itself is on its tile, so only the scale is drawn.
-            val baseY = size.height * (if (compact) .52f else .70f)
+            val baseY = size.height * .70f
             val index = SliderBar.index
             val range = (size.width / spacingPx / 2f).toInt() + 2
             for (k in -range..range) {
@@ -200,7 +189,7 @@ private fun SliderRuler(spec: SliderBarSpec, modifier: Modifier, compact: Boolea
                 if (i !in spec.labels.indices) continue
                 val x = cx + k * spacingPx + dragPx
                 if (x < 0f || x > size.width) continue
-                val major = spec.majors?.contains(i) ?: (i % labelEvery == 0)
+                val major = i % labelEvery == 0
                 val tickTop = baseY - if (major) 10.dp.toPx() else 5.dp.toPx()
                 drawLine(Color.White.copy(alpha = if (k == 0) 0f else .45f), Offset(x, tickTop), Offset(x, baseY), 1.5f)
                 if (major && k != 0 && abs(k) * spacingPx > 26.dp.toPx()) {
@@ -217,7 +206,7 @@ private fun SliderRuler(spec: SliderBarSpec, modifier: Modifier, compact: Boolea
                 close()
             }
             drawPath(tri, accent)
-            if (!compact && index in spec.labels.indices) {
+            if (index in spec.labels.indices) {
                 val current = measurer.measure(spec.labels[index], currentStyle)
                 drawText(current, topLeft = Offset(cx - current.size.width / 2f, baseY - 20.dp.toPx() - current.size.height))
             }

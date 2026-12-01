@@ -167,7 +167,6 @@ SessionEngine::SessionEngine(std::string filesDir) : filesDir_(std::move(filesDi
                         appendDiagnostic("REDUCED_RAW_FALLBACK full_size reason=" + reason);
                         context->photoReduced = false;
                         context->photoReduced25 = false;
-                        context->photoHalf = false;
                         context->photoPhaseFit = false;
                     } else if (context->photoPhaseFit && context->baselineWhiteLevel > 0.0f &&
                                !capture::reducedRawFitFits(context->baselineWhiteLevel)) {
@@ -337,25 +336,14 @@ void SessionEngine::setVideoHighFps(bool high) {
     applyVideoCropLocked();
 }
 
-void SessionEngine::setVideoRawFrame(bool raw) {
-    std::lock_guard<std::mutex> lock(mu_);
-    if (videoRawFrame_ == raw) return;
-    videoRawFrame_ = raw;
-    LOGI("VIDEO_RAW_FRAME %d", raw ? 1 : 0);
-    applyVideoCropLocked();
-}
-
 void SessionEngine::videoFrameLocked(uint32_t& width, uint32_t& height) const {
-    // Rawr 17U fork: the RAW codec records Open Gate whatever the resolution and aspect chosen (above 30 fps the
-    // same centred crop to the 30 fps aspect, Kotlin's RawVideoArea): the viewfinder shows that area.
-    if (videoRawFrame_) width = height = 0;
     if (width == 0 || height == 0) {
         // Open Gate: the image area, padded raw edges left out (as VideoSession resolves it).
         const uint32_t rawW = realtime_.rawWidth(), rawH = realtime_.rawHeight();
         const auto kept = lastCameraContext_ ? videoKeptAreaLocked(*lastCameraContext_) : rawrcam::video::VideoKeptArea{};
         width = (kept.valid() ? kept.width : rawW) & ~1u;
         height = (kept.valid() ? kept.height : rawH) & ~1u;
-        if (videoHighFps_ && (videoRawFrame_ || videoAspectNum_ == 0 || videoAspectDen_ == 0) && lastCameraContext_) {
+        if (videoHighFps_ && (videoAspectNum_ == 0 || videoAspectDen_ == 0) && lastCameraContext_) {
             // Above 30 fps keep the 30 fps Open Gate aspect (centred crop), as
             // Kotlin's VideoResolutionMode.openGateSize does for the recording.
             const auto& m = *lastCameraContext_;
@@ -365,7 +353,6 @@ void SessionEngine::videoFrameLocked(uint32_t& width, uint32_t& height) const {
             rawrcam::video::videoAspectFit(width, height, nw, nh);
         }
     }
-    if (videoRawFrame_) return;
     rawrcam::video::videoAspectFit(width, height, videoAspectNum_, videoAspectDen_);
     // Same as Kotlin's VideoCropRequest.resolve: halved, each side a multiple of 16.
     if (videoCropHalve_) {
@@ -377,7 +364,7 @@ void SessionEngine::videoFrameLocked(uint32_t& width, uint32_t& height) const {
 void SessionEngine::applyVideoCropLocked() {
     uint32_t width = videoCropBaseWidth_, height = videoCropBaseHeight_;
     const bool aspect = videoAspectNum_ != 0 && videoAspectDen_ != 0;
-    if (!videoRawFrame_ && ((width != 0 && height != 0) || aspect)) {
+    if ((width != 0 && height != 0) || aspect) {
         videoFrameLocked(width, height);
     } else {
         // Open Gate: crop the viewfinder to the image area when padded edges
@@ -1102,7 +1089,6 @@ uint32_t SessionEngine::prepareFullSizeBurst(uint32_t maxFrames) {
     pending->referenceColor = pending->colors[pending->referenceIndex];
     const auto prepared = static_cast<uint32_t>(pending->frames.size());
     std::lock_guard<std::mutex> lock(mu_);
-    bracketSkippedForPending_ = true;  // no binned long frames for a full-size burst
     return capture_.multiframe().adoptPreparedCapture(std::move(pending)) ? prepared : UINT32_MAX;
 }
 bool SessionEngine::fullSizeStillClaimed(uint64_t timestampNs) {

@@ -33,7 +33,7 @@ class StillProcessingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(com.rawr.camera.R.drawable.ic_notification)
-            .setContentTitle("Taking photos")  // Rawr 17U fork: shown from the press, through a long exposure
+            .setContentTitle("Saving photos")
             .setContentText(getString(com.rawr.camera.R.string.notif_photo_processing_desc))
             .setOngoing(true)
             .setOnlyAlertOnce(true)

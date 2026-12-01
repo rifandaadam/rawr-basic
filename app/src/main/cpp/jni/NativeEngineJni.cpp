@@ -1,9 +1,7 @@
 #include <android/asset_manager_jni.h>
 #include <android/log.h>
-#include <android/native_window_jni.h>
 #include <sys/system_properties.h>
 #include <tonemap/TonemapMath.h>
-#include "camera/DigitalZoom.h"
 
 #include <algorithm>
 #include <atomic>
@@ -13,7 +11,6 @@
 #include <string>
 #include <vector>
 
-#include "camera/TapFocusHold.h"
 #include "camera/CameraProbe.h"
 #include "camera/CameraMetadataTags.h"
 #include "camera/VendorCameraGate.h"
@@ -30,7 +27,6 @@
 #include "jni/DevelopSettingsReader.h"
 #include "jni/SessionEngineApi.h"
 #include "tonemap/ColorRenderProfile.h"
-#include "video/HevcEncoderSetup.h"
 #include "video/VideoEncoderPrewarm.h"
 #include "vulkan/VulkanDispatch.h"
 
@@ -46,7 +42,7 @@ std::string jString(JNIEnv* env, jstring value) {
 }
 bool multiframeChromaDenoise(JNIEnv* env, jfloatArray values) {
     const jsize count = values ? env->GetArrayLength(values) : 0;
-    if (count != 23 && count != 25 && count != 26 && count != 28 && count != 29 && count != 30 && count != 32) return false;
+    if (count != 23 && count != 25 && count != 26 && count != 28 && count != 29 && count != 30) return false;
     jfloat flag = 0.0f;
     env->GetFloatArrayRegion(values, 22, 1, &flag);
     return flag > 0.5f;
@@ -61,8 +57,7 @@ rawrcam::capture::multiframe::MultiframeTuning multiframeTuning(JNIEnv* env, jfl
     // the bracket EV (headroom limit), long-frame count and (optionally) the
     // long-frame EV, then (optionally) the Rexture detail-restoration flag (index 29).
     // A length not listed here falls back to every default, so each appended value needs its own entry.
-    if (count != 22 && count != 23 && count != 25 && count != 26 && count != 28 && count != 29 && count != 30 && count != 32)
-        return out;
+    if (count != 22 && count != 23 && count != 25 && count != 26 && count != 28 && count != 29 && count != 30) return out;
     std::array<jfloat, 22> v{};
     env->GetFloatArrayRegion(values, 0, 22, v.data());
     out.outputScale = v[0];
@@ -108,9 +103,9 @@ rawrcam::capture::multiframe::MultiframeTuning multiframeTuning(JNIEnv* env, jfl
     if (count >= 25) {
         std::array<jfloat, 6> merge{4.0f, 13.0f, 32.0f, -2.0f, 2.0f, 0.0f};
         env->GetFloatArrayRegion(values, 23, std::min<jsize>(count - 23, jsize(merge.size())), merge.data());
-        if (!(merge[0] == 2.0f || merge[0] == 3.0f || merge[0] == 4.0f) ||
+        if (!(merge[0] == 2.0f || merge[0] == 4.0f) ||
             !inRange(merge[1], 1.0f, 22.0f) || !(merge[2] == 16.0f || merge[2] == 32.0f) ||
-            !inRange(merge[3], -4.0f, 0.0f) || !inRange(merge[4], 0.0f, 16.0f) || !inRange(merge[5], 0.0f, 3.0f))
+            !inRange(merge[3], -4.0f, -1.0f) || !inRange(merge[4], 0.0f, 16.0f) || !inRange(merge[5], 0.0f, 3.0f))
             return {};
         out.longFrameEv = merge[5];
         out.mergeAlgorithm = static_cast<std::uint32_t>(merge[0]);
@@ -125,13 +120,6 @@ rawrcam::capture::multiframe::MultiframeTuning multiframeTuning(JNIEnv* env, jfl
         if (!(detail == 0.0f || detail == 1.0f)) return {};
         out.rextureDetailRestore = detail > 0.5f ? 1u : 0u;
     }
-    if (count >= 32) {
-        std::array<jfloat, 2> under{0.0f, -3.0f};
-        env->GetFloatArrayRegion(values, 30, 2, under.data());
-        if (!inRange(under[0], 0.0f, 2.0f) || !inRange(under[1], -4.0f, -1.0f)) return {};
-        out.underFrames = static_cast<std::uint32_t>(std::lround(under[0]));
-        out.underEv = under[1];
-    }
     return out;
 }
 
@@ -145,7 +133,6 @@ rawrcam::encoding::dng::DngCaptureContext makeDngContext(jint fd, jint rotation,
     rawrcam::encoding::dng::DngCaptureContext out{};
     out.outputFd = rawrcam::encoding::OutputFd(fd);
     out.deviceRotationDegrees = rotation;
-    out.digitalZoom = rawrcam::camera::currentDigitalZoom();
     out.wallClockUnixMillis = wallClockMillis;
     out.utcOffsetMinutes = utcOffsetMinutes;
     out.deviceMake = std::move(make);
@@ -188,7 +175,6 @@ void fillJpegContext(JNIEnv* env, rawrcam::capture::JpegCaptureRequest& jpeg, ji
     jpeg.output.quality = quality;
     jpeg.output.aspectNum = gPhotoAspectNum.load(std::memory_order_relaxed);
     jpeg.output.aspectDen = gPhotoAspectDen.load(std::memory_order_relaxed);
-    jpeg.output.digitalZoom = rawrcam::camera::currentDigitalZoom();
     jpeg.develop = rawrcam::jni::readCaptureDevelopSettings(
         {pipelineDiagnosticsEnabled, colorRenderProfile, jString(env, importedLutProfileId), dualAutoContrast,
          dualContrastPercent, fccSteps, defringeEnabled, defringeStrength, defringeEdgeThreshold, defringeLumaFloor,
@@ -209,21 +195,6 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreview
     const bool valid = num > 0 && den > 0;
     gPhotoAspectNum.store(valid ? static_cast<uint32_t>(num) : 0u, std::memory_order_relaxed);
     gPhotoAspectDen.store(valid ? static_cast<uint32_t>(den) : 0u, std::memory_order_relaxed);
-}
-// Rawr 17U fork: digital zoom for the viewfinder and the next shutters (camera/DigitalZoom.h). Thread-safe.
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setDigitalZoom(JNIEnv*, jobject,
-                                                                                                     jfloat zoom) {
-    rawrcam::camera::digitalZoomSetting().store(zoom, std::memory_order_relaxed);
-}
-// Rawr 17U fork: recordings follow the digital zoom live (camera/DigitalZoom.h videoLiveZoom). Thread-safe.
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setVideoLiveZoom(JNIEnv*, jobject,
-                                                                                                       jboolean on) {
-    rawrcam::camera::videoLiveZoom().store(on == JNI_TRUE, std::memory_order_relaxed);
-}
-// Rawr 17U fork: Settings > Capture > Tap focus holds for (ms; 0 = until the next tap). From apos-fandango's X14U (dd8556fa).
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setTapFocusHold(JNIEnv*, jobject,
-                                                                                                     jint holdMs) {
-    rawrcam::camera::tapFocusHoldMs().store(holdMs > 0 ? int(holdMs) : 0, std::memory_order_relaxed);
 }
 extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_create(
     JNIEnv* env, jobject, jstring filesDir, jstring nativeLibraryDir, jstring customDriverPath) {
@@ -278,12 +249,6 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreview
     spec.bitrateMode = std::max(bitrateMode, -1);
     spec.maxBFrames = std::max(maxBFrames, -1);
     spec.bitDepth = std::max(bitDepth, 0);
-    // Rawr 17U fork: with APV chosen, the APV encoder is prepared (always, not only with the prewarm property):
-    // starting it at the shutter cost about 10 frames of a 4K60 recording.
-    if (rawrcam::video::apvSelected()) {
-        spec.apv = true;
-        spec.bitrate = static_cast<int>(rawrcam::video::resolvedApvBitrate(spec.width, spec.height, spec.fps));
-    }
     rawrcam::video::VideoEncoderPrewarm::instance().warm(spec);
 }
 extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_releaseVideoEncoderPrewarm(
@@ -329,16 +294,6 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_rawr_camera_integration_NativePre
                                                                                                            jlong h,
                                                                                                            jint fps) {
     return rawrcam::session::setRecordingFps(handle(h), fps) ? JNI_TRUE : JNI_FALSE;
-}
-// Rawr 17U fork: RAW video's monitor surface (the app's SurfaceView, sized to a camera output size); null removes it.
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setRawVideoMonitor(
-    JNIEnv* env, jobject, jlong h, jobject surface) {
-    ANativeWindow* window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
-    rawrcam::session::setRawVideoMonitor(handle(h), window);
-}
-extern "C" JNIEXPORT jboolean JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setRawVideoMonitorActive(
-    JNIEnv*, jobject, jlong h, jboolean on) {
-    return rawrcam::session::setRawVideoMonitorActive(handle(h), on == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setScopeDeviceRotationDegrees(
     JNIEnv*, jobject, jlong h, jint rotation) {
@@ -502,9 +457,9 @@ Java_com_rawr_camera_integration_NativePreviewEngine_setPersistZslRingEnabled(JN
     rawrcam::session::setPersistZslRingEnabled(handle(h), v == JNI_TRUE);
 }
 extern "C" JNIEXPORT jint JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_prepareExperimentalMultiframe(
-    JNIEnv*, jobject, jlong h, jint maxFrames, jint longFrames) {
+    JNIEnv*, jobject, jlong h, jint maxFrames) {
     return static_cast<jint>(rawrcam::session::prepareExperimentalMultiframe(
-        handle(h), static_cast<uint32_t>(std::clamp(maxFrames, 2, 30)), static_cast<uint32_t>(std::clamp(longFrames, 0, 28))));
+        handle(h), static_cast<uint32_t>(std::clamp(maxFrames, 2, 30))));
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_rawr_camera_integration_NativePreviewEngine_cancelPreparedMultiframeCapture(JNIEnv*, jobject, jlong h) {
@@ -550,10 +505,8 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreview
     rawrcam::session::setAutoKeyMode(handle(h), v);
 }
 extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setLocalTone(
-    JNIEnv*, jobject, jlong h, jfloat shadowsEv, jfloat highlightsEv, jfloat sigma, jint coarsestMip, jboolean boostLocalContrast,
-    jfloat shadowDetail) {
-    rawrcam::session::setLocalTone(handle(h), shadowsEv, highlightsEv, sigma, static_cast<unsigned>(coarsestMip), boostLocalContrast == JNI_TRUE,
-                                   shadowDetail);
+    JNIEnv*, jobject, jlong h, jfloat shadowsEv, jfloat highlightsEv, jfloat sigma, jint coarsestMip, jboolean boostLocalContrast) {
+    rawrcam::session::setLocalTone(handle(h), shadowsEv, highlightsEv, sigma, static_cast<unsigned>(coarsestMip), boostLocalContrast == JNI_TRUE);
 }
 extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setExpectedMergeFrames(
     JNIEnv*, jobject, jlong h, jint frames) {
@@ -566,10 +519,6 @@ Java_com_rawr_camera_integration_NativePreviewEngine_setExperimentalZeroCopy(JNI
 extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setExperimentalMultiframeEnabled(
     JNIEnv*, jobject, jlong h, jboolean v) {
     rawrcam::session::setExperimentalMultiframeEnabled(handle(h), v == JNI_TRUE);
-}
-extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setHdrPlusHeadroomMaxEv(
-    JNIEnv*, jobject, jlong h, jfloat v) {
-    rawrcam::session::setHdrPlusHeadroomMaxEv(handle(h), v);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_rawr_camera_integration_NativePreviewEngine_setPersistentEngineEnabled(JNIEnv*, jobject, jlong h, jboolean v) {
@@ -1025,11 +974,6 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreview
 extern "C" JNIEXPORT void JNICALL
 Java_com_rawr_camera_integration_NativePreviewEngine_setExposureCompensationSteps(JNIEnv*, jobject, jlong h, jint v) {
     rawrcam::session::setExposureCompensationSteps(handle(h), static_cast<int32_t>(v));
-}
-// Rawr 17U fork: the tele's optical zoom position (3.2 = 75 mm to 4.3 = 100 mm); <= 0 gives the profile's value back.
-extern "C" JNIEXPORT void JNICALL
-Java_com_rawr_camera_integration_NativePreviewEngine_setOpticalZoomCode(JNIEnv*, jobject, jlong h, jdouble code) {
-    rawrcam::session::setOpticalZoomCode(handle(h), static_cast<double>(code));
 }
 extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setWhiteBalanceMode(
     JNIEnv*, jobject, jlong h, jint v, jlong requestId) {

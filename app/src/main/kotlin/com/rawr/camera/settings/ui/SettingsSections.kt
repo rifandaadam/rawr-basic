@@ -119,10 +119,6 @@ internal fun SettingsSectionContent(
             MultiframeSettings(state, dispatch)
         }
 
-        SettingsSection.PhotographyKit -> {
-            PhotographyKitSettings()
-        }
-
         SettingsSection.FilmSim -> {
             FilmSimSettings(state, dispatch)
         }
@@ -152,11 +148,7 @@ internal fun SettingsSectionContent(
         }
 
         SettingsSection.About -> {
-            AboutSettings()
-        }
-
-        SettingsSection.Backup -> {
-            BackupSettings(onExportBackup, onImportBackup)
+            AboutSettings(onExportBackup, onImportBackup)
         }
 
         SettingsSection.CameraDevice -> {

@@ -41,8 +41,6 @@ void recordPostDemosaic(RenderResources& resources, RenderCommandSession& comman
     denoiseRequest.garrote = rendered.denoiseGarrote;
     denoiseRequest.noiseA = rendered.denoiseNoiseA;
     denoiseRequest.noiseB = rendered.denoiseNoiseB;
-    denoiseRequest.noiseB2 = rendered.denoiseNoiseB2;
-    denoiseRequest.noiseThreshold = rendered.denoiseNoiseThreshold;
     // One submission per wavelet tile: the whole-frame denoise is
     // ~400 ms of GPU work and stalled the viewfinder as one submit.
     resources.postDemosaic().setDenoiseTileBoundary([&] { commands.submitAndRestart("denoise-tile"); });
@@ -185,8 +183,7 @@ void recordLocalTone(RenderResources& resources, RenderCommandSession& commands,
     }
     info.cameraToWorking = rendered.cameraToWorkingColumnMajor;
     info.renderGain = rendered.tonemapParams.aePostGain * std::exp2(rendered.tonemapParams.exposureEV);
-    info.params = rawr::local_tone::fusionParams(lt.shadowsEv, lt.highlightsEv, lt.sigma, lt.coarsestMip, lt.boostLocalContrast != 0,
-                                                   lt.shadowDetail);
+    info.params = rawr::local_tone::fusionParams(lt.shadowsEv, lt.highlightsEv, lt.sigma, lt.coarsestMip, lt.boostLocalContrast != 0);
     const bool recorded = resources.localTone().record(info);
     emit("LOCAL_TONE requestId=" + std::to_string(rendered.requestId) + " shadowsEv=" + std::to_string(lt.shadowsEv) +
          " highlightsEv=" + std::to_string(lt.highlightsEv) + " targets=" + std::to_string(info.targetCount) +

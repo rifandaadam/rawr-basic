@@ -49,13 +49,9 @@ class RawFrameIngress final {
     void onImageAvailable(AImageReader* reader);
     void drainLocked(AImageReader* reader);
     std::mutex drainMutex_;
-    uint32_t rawVideoViewfinderSkip_ = 0;  // Rawr 17U fork: RAW video, viewfinder at half rate
     uint64_t acquiredCount_ = 0, releasedCount_ = 0, slotLimitHits_ = 0;
-    uint32_t loficRowsCounter_ = 0;  // Rawr 17U fork: samples the LOFIC Long's rows every 90th frame
     void logImageDescription(AImage* image);
     // Logs RAW_READER_STATS every 120 frames: reader starvation and sensor drops.
-    // Rawr 17U fork: hands the LOFIC Long of this frame to LoficGrab while a LOFIC photo waits.
-    void offerLoficLong(AImage* image, AHardwareBuffer* ahb, int fenceFd, int64_t timestampNs);
     void recordReaderStats(uint64_t timestampNs);
 
     struct ReaderStats {

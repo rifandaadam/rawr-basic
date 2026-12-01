@@ -1,6 +1,5 @@
 package com.rawr.camera.video
 
-import com.rawr.camera.model.effectiveVideoFps
 import android.app.Application
 import com.rawr.camera.architecture.CaptureScreenController
 import com.rawr.camera.integration.RawPreviewCoordinator
@@ -26,8 +25,7 @@ internal class CaptureRecordingBackend(
     suspend fun start(options: RecordingOptions, gps: CaptureGps?): VideoRecording {
         val captureSnapshot = controller.state.value
         val selectedMode = captureSnapshot.videoResolution
-        // Rawr 17U fork: the rate this lens runs (60 chosen on the tele's DCG / ISZ records at 30).
-        val selectedFps = captureSnapshot.effectiveVideoFps()
+        val selectedFps = captureSnapshot.videoFps
         val imageSettings = settingsSnapshot()
         val encoder = imageSettings.videoEncoder.sanitized()
         val log = imageSettings.videoLogEnabled
@@ -37,20 +35,6 @@ internal class CaptureRecordingBackend(
         preview.setAgxParameters(imageSettings.activeAgxValues())
         // The Activity stays portrait-locked; freeze the physical posture at shutter press.
         val deviceRotationDegrees = preview.captureDeviceRotationDegrees
-        // Rawr 17U fork: RAW video (Settings > Video > Codec: RAW) records the sensor's frames, no encoder.
-        if (VideoCodecSettings.codec == VideoCodecSettings.Codec.Raw) {
-            val raw = RawVideoRecorder(application, preview)
-            return withContext(Dispatchers.IO) {
-                try {
-                    raw.start(selectedFps, deviceRotationDegrees, selectedMode.label,
-                        captureSnapshot.videoAspect.toString(), imageSettings.shutterSound)
-                    raw
-                } catch (e: Exception) {
-                    runCatching { raw.close() }
-                    throw e
-                }
-            }
-        }
         val recorder = NativeVideoRecorder(application, preview)
         return withContext(Dispatchers.IO) {
             try {

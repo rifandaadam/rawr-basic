@@ -32,9 +32,7 @@ class StillCaptureCoordinator(
     private val onDngPublished: () -> Unit = {},
     private val gpsSnapshot: () -> com.rawr.camera.location.CaptureGps?,
     private val levelSnapshot: () -> CaptureLevel? = { null },
-    private val ambientSnapshot: () -> AuxSensorReading? = { null },
-    // Rawr 17U fork: Auto exposure in effect; the LOFIC lens then picks its own exposure at the shutter (LoficSaver).
-    private val autoExposure: () -> Boolean = { false }
+    private val ambientSnapshot: () -> AuxSensorReading? = { null }
 ) {
     data class CompletionEvent(val requestId: Long, val artifact: Artifact, val success: Boolean, val jpegRequested: Boolean = false,
                                 val filmFallbackMemory: Boolean = false, val dngFailed: Boolean = false) {
@@ -156,17 +154,6 @@ class StillCaptureCoordinator(
         CameraSounds.shutter(input.settings.shutterSound)  // Rawr 17U fork: Settings > Photo > Shutter Sound
         var accepted = false
         try {
-            // Rawr 17U fork: the "1x LOFIC" lens takes its photo from the viewfinder's Long/Short pair (L2); the
-            // app's own still path is left out (it would read the packed Long as RAW16).
-            if (com.rawr.camera.lofic.LoficSaver.handles()) {
-                com.rawr.camera.lofic.LoficSaver.capture(application, autoExposure()) { message ->
-                    Log.i(TAG, message)
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        android.widget.Toast.makeText(application, message, android.widget.Toast.LENGTH_LONG).show()
-                    }
-                }
-                return 0L
-            }
             val id = captureInternal(format.jpeg, input)
             accepted = id != 0L
             return id
@@ -198,9 +185,7 @@ class StillCaptureCoordinator(
         if (BuildConfig.DEBUG) Log.i(TAG, "CAPTURE_TIMING stage=acquire event=begin token=${input.requestedAtNs} monoMs=${System.nanoTime() / 1e6}")
         val multiframeFrames =
             if (current.experimentalMultiframeEnabled) {
-                preview.prepareExperimentalMultiframe(
-                    current.activeMultiframeTuning.zslFrames(), current.activeMultiframeTuning.allPostShutterFrames()
-                ).also { frames ->
+                preview.prepareExperimentalMultiframe(current.activeMultiframeTuning.maxFrames).also { frames ->
                     check(frames >= 0) { "Full-resolution acquisition failed; no replacement capture was submitted" }
                 }.coerceAtMost(30)
             } else {
@@ -209,11 +194,7 @@ class StillCaptureCoordinator(
         if (BuildConfig.DEBUG) Log.i(TAG, "CAPTURE_TIMING stage=acquire event=end token=${input.requestedAtNs} frames=$multiframeFrames " +
             "wallMs=${(android.os.SystemClock.elapsedRealtimeNanos() - acquireStartedNs) / 1e6}")
         val multiframe = multiframeFrames >= 2
-        // File names count every merged frame, including HDR+ Bracketed's post-shutter dark frames.
-        // A burst longer than requested already holds the long frames' slots (skipped).
-        val postShutterFrames =
-            if (multiframeFrames > current.activeMultiframeTuning.zslFrames()) 0 else current.activeMultiframeTuning.allPostShutterFrames()
-        val namedFrames = multiframeFrames + postShutterFrames
+        val namedFrames = multiframeFrames
         if (current.experimentalMultiframeEnabled && !multiframe) {
             Log.i(TAG, "Multiframe ring unavailable; capturing a fresh single frame")
         }

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -35,8 +34,6 @@ internal fun CaptureSettings(state: SettingsUiState, dispatch: SettingsDispatch)
         locationGranted = granted.values.any { it }
         if (locationGranted) dispatch.invoke(SetLocationTagging(true))
     }
-    // Rawr 17U fork: the LOFIC lens's "JPEG saved" notification.
-    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val lenses = state.values.effectiveLensProfiles(LocalLensHardware.current.deviceDefaults)
     val enabledLenses = lenses.filter { it.enabled }
     SettingsPageContainer {
@@ -76,159 +73,11 @@ internal fun CaptureSettings(state: SettingsUiState, dispatch: SettingsDispatch)
             ) { dispatch.invoke(SetOisPreference(it)) }
             SettingDivider()
             // Rawr 17U fork: the system's camera sounds (asked for by @iG0Lka_ru in the Telegram group).
-            // The system's word on the sound, shown so it is clear why the click can play with the switch off.
-            val systemAsksForSound = androidx.compose.runtime.remember { com.rawr.camera.integration.CameraSounds.requiredBySystem() }
             SettingsSwitchRow(
                 title = "Shutter Sound",
                 checked = state.values.shutterSound,
-                supportingText = when {
-                    !systemAsksForSound -> "This phone's system does not ask for the shutter sound: this switch decides."
-                    state.values.shutterSoundFollowSystem ->
-                        "This phone's system asks for the shutter sound, so it plays even with this off. Turn off Follow System Shutter Rule to let this switch decide."
-                    else -> "This phone's system asks for the shutter sound, but Follow System Shutter Rule is off: this switch decides."
-                },
                 testTag = SettingsTestTags.row("Capture", "shutter_sound")
             ) { dispatch.invoke(SetShutterSound(it)) }
-            if (systemAsksForSound) {
-                SettingDivider()
-                SettingsSwitchRow(
-                    title = "Follow System Shutter Rule",
-                    checked = state.values.shutterSoundFollowSystem,
-                    supportingText = "On: where the system asks for it (some regions require the sound), the click plays even when Shutter Sound is off. Off: Shutter Sound alone decides.",
-                    testTag = SettingsTestTags.row("Capture", "shutter_sound_follow_system")
-                ) { dispatch.invoke(SetShutterSoundFollowSystem(it)) }
-            }
-            SettingDivider()
-            // Rawr 17U fork: take a photo by voice (offline recognizer; the viewfinder does the listening).
-            SettingsSwitchRow(
-                title = "Voice Shutter",
-                checked = state.values.voiceShutter,
-                supportingText = "Say \"Cheese\" or \"Capture\" to take a photo. It listens through the microphone only while the " +
-                    "viewfinder is open in Photo mode (Android shows its microphone indicator), and the speech model runs on this " +
-                    "phone: nothing is recorded or sent. English only. The first start unpacks a 68 MB speech model.",
-                testTag = SettingsTestTags.row("Capture", "voice_shutter")
-            ) { dispatch.invoke(SetVoiceShutter(it)) }
-            SettingDivider()
-            // Rawr 17U fork: the Wear OS companion (the watch app is installed separately).
-            SettingsSwitchRow(
-                title = "Watch Remote",
-                checked = state.values.watchRemote,
-                supportingText = "Lets the Rawr Remote app on your paired Wear OS watch show this viewfinder and take photos. " +
-                    "Open Rawr here first, in Photo mode, then open Rawr Remote on the watch. It streams over Bluetooth only " +
-                    "while both are open.",
-                testTag = SettingsTestTags.row("Capture", "watch_remote")
-            ) { dispatch.invoke(SetWatchRemote(it)) }
-            SettingDivider()
-            // Rawr 17U fork: the tele optical zoom control's look (bar above the exposure row, or a vertical
-            // wheel / dial / rocker on the viewfinder's edge, ported from the Telezoom module).
-            val teleStyle = com.rawr.camera.model.TeleZoomStyle.fromId(state.values.teleZoomStyle)
-            SettingsRow(
-                title = "Tele Zoom Control",
-                value = teleStyle.label,
-                testTag = SettingsTestTags.row("Capture", "tele_zoom_style"),
-                onClick = { dispatch.invoke(SetTeleZoomStyle(teleStyle.next().id)) }
-            )
-            SettingDivider()
-            // Rawr 17U fork: the LOFIC camera (both LOFIC exposures of the main camera as RAW, merged into a float
-            // DNG), from Anton Tretiakov's X17U LOFIC RAW specification; needs his root module. Xiaomi 17 Ultra only.
-            if (android.os.Build.DEVICE == "nezha") {
-                SettingsRow(
-                    title = "LOFIC Camera",
-                    value = "Needs the X17U LOFIC RAW module",
-                    testTag = SettingsTestTags.row("Capture", "lofic_camera"),
-                    onClick = {
-                        context.startActivity(android.content.Intent(context, com.rawr.camera.lofic.LoficActivity::class.java))
-                    }
-                )
-                SettingDivider()
-                // The "1x LOFIC" lens in the lens bar (viewfinder and photos from the LOFIC Long/Short pair).
-                SettingsSwitchRow(
-                    title = "LOFIC Lens (1x LOFIC)",
-                    checked = com.rawr.camera.lofic.LoficLensSwitch.enabled,
-                    testTag = SettingsTestTags.row("Capture", "lofic_lens")
-                ) {
-                    com.rawr.camera.lofic.LoficLensSwitch.set(context, it)
-                    // Its JPEGs arrive later with a "JPEG saved" notification: ask for notifications now (Android 13+).
-                    if (it && android.os.Build.VERSION.SDK_INT >= 33 &&
-                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                    ) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
-                SettingDivider()
-                // Anton's own LOFIC RAW app (comes with the module); the module's post when it is not installed.
-                SettingsRow(
-                    title = "LOFIC RAW app",
-                    value = if (com.rawr.camera.lofic.LoficModule.appInstalled(context)) "Open Anton Tretiakov's app"
-                    else "Not installed - get it with the X17U LOFIC RAW module",
-                    testTag = SettingsTestTags.row("Capture", "lofic_raw_app"),
-                    onClick = { com.rawr.camera.lofic.LoficModule.openApp(context) }
-                )
-                SettingDivider()
-            }
-            SettingsSwitchRow(
-                title = "Tele Zoom Always On",
-                checked = state.values.teleZoomAlwaysOn,
-                testTag = SettingsTestTags.row("Capture", "tele_zoom_always_on")
-            ) { dispatch.invoke(SetTeleZoomAlwaysOn(it)) }
-            SettingDivider()
-            // Rawr 17U fork (asked for by iG0Lka): one tap between ISO priority and shutter priority, each with its value.
-            val priorityStyle = com.rawr.camera.model.PriorityToggleStyle.fromId(state.values.priorityToggleStyle)
-            val presets = com.rawr.camera.model.PriorityTogglePresets
-            SettingsRow(
-                title = "S/I Toggle",
-                value = priorityStyle.label + if (priorityStyle != com.rawr.camera.model.PriorityToggleStyle.OFF &&
-                    !state.values.rawrAe.enabled) " - shows only where the camera has S/I priority itself (else: Auto Exposure Rawr)" else "",
-                supportingText = "One tap switches between ISO priority (static scenes) and shutter priority (motion), each " +
-                    "with the value below. Top bar: a button next to the timer (long press: back to Auto). Exposure cell: " +
-                    "an S or I tab on the fixed cell. Photo mode only. On phones whose camera has no shutter or ISO " +
-                    "priority of its own (the 14 Ultra) it needs Auto Exposure: Rawr.",
-                testTag = SettingsTestTags.row("Capture", "priority_toggle_style"),
-                onClick = { dispatch.invoke(SetPriorityToggleStyle(priorityStyle.next().id)) }
-            )
-            if (priorityStyle != com.rawr.camera.model.PriorityToggleStyle.OFF) {
-                SettingDivider()
-                // Rawr 17U fork: third-stop values from a menu (iG0Lka asked for 1/320).
-                DropdownChoiceRow(
-                    title = "ISO Priority Value",
-                    selected = presets.isoValues.minBy { kotlin.math.abs(kotlin.math.ln(it.toDouble() / state.values.priorityToggleIso.coerceAtLeast(1))) },
-                    values = presets.isoValues,
-                    label = { presets.isoLabel(it) },
-                    testTag = SettingsTestTags.row("Capture", "priority_toggle_iso")
-                ) { dispatch.invoke(SetPriorityToggleIso(it)) }
-                SettingDivider()
-                DropdownChoiceRow(
-                    title = "Shutter Priority Value",
-                    selected = presets.shutterValuesNs.minBy {
-                        kotlin.math.abs(kotlin.math.ln(it.toDouble() / state.values.priorityToggleShutterNs.coerceAtLeast(1L)))
-                    },
-                    values = presets.shutterValuesNs,
-                    label = { presets.shutterLabel(it) },
-                    testTag = SettingsTestTags.row("Capture", "priority_toggle_shutter")
-                ) { dispatch.invoke(SetPriorityToggleShutter(it)) }
-            }
-            SettingDivider()
-            // Rawr 17U fork: from apos-fandango's Rawr X14U (dd8556fa).
-            val context = androidx.compose.ui.platform.LocalContext.current
-            androidx.compose.runtime.LaunchedEffect(Unit) { com.rawr.camera.settings.model.TapFocusSettings.load(context) }
-            val tapHold by com.rawr.camera.settings.model.TapFocusSettings.holdMs.collectAsState()
-            DropdownChoiceRow(
-                title = "Tap focus holds for",
-                selected = tapHold,
-                values = com.rawr.camera.settings.model.TapFocusSettings.HOLDS,
-                label = { if (it == 0) "Until next tap" else "${it / 1000} s" },
-                supportingText = if (tapHold == 0) "Until another tap, or a focus mode or lens change"
-                    else "In continuous AF; then AF goes back to the whole frame",
-                testTag = SettingsTestTags.row("Capture", "tap_focus_hold")
-            ) { com.rawr.camera.settings.model.TapFocusSettings.update(it) }
-            SettingDivider()
-            // Rawr 17U fork: digital zoom, GCam style (DigitalZoomSettings).
-            androidx.compose.runtime.LaunchedEffect(Unit) { com.rawr.camera.settings.model.DigitalZoomSettings.load(context) }
-            val pinchZoom by com.rawr.camera.settings.model.DigitalZoomSettings.enabled.collectAsState()
-            SettingsSwitchRow(
-                title = "Pinch to zoom",
-                checked = pinchZoom,
-                supportingText = "Digital zoom up to 16x on the lens in use: viewfinder, JPEG and HEVC / APV video. The DNG and RAW video stay the whole frame",
-                testTag = SettingsTestTags.row("Capture", "pinch_zoom")
-            ) { com.rawr.camera.settings.model.DigitalZoomSettings.setEnabled(it) }
             SettingDivider()
             SettingsSwitchRow(
                 title = "Location Tagging",

@@ -29,11 +29,9 @@
 #include "metadata/MetadataDiagnostics.h"
 #include "pipeline/FrameSlotPool.h"
 #include "pipeline/RawCpuUploadPool.h"
-#include "pipeline/Raw16CpuCompatPolicy.h"
 #include "pipeline/RawDevelopRecorder.h"
 #include "presentation/SwapchainRenderer.h"
 #include "raw_preview/RawPreview.hpp"
-#include "imaging/LoficViewfinderMerge.h"
 #include "tonemap/TonemapMath.h"
 #include "geometry/Stabilizer.h"
 #include "video/VideoSession.h"
@@ -146,20 +144,9 @@ void FrameSubmitCoordinator::configure(const FrameSubmitConfiguration& config) {
         raw10BridgeLogged_ = false;
         raw10GpuUnpackLogged_ = false;
     }
-    packed14GpuUnpackLogged_ = false;
     cpuUpload_.configure(config_.rawWidth, config_.rawHeight);
     cpuUpload_.configureRemosaic(config_.cfaBlock, config_.cfa, config_.cfaQuality, config_.cfaBlack);
     cpuIngressActive_.store(false, std::memory_order_relaxed);
-    // RAW16 geometries with no usable GPU ingress on this device read on the CPU for this
-    // configuration only (pipeline/Raw16CpuCompatPolicy.h); a lens switch re-evaluates it.
-    {
-        char device[PROP_VALUE_MAX]{};
-        char compat[PROP_VALUE_MAX]{};
-        __system_property_get("ro.product.device", device);
-        const char setting = __system_property_get("debug.rawr.raw16_cpu_compat", compat) > 0 ? compat[0] : '\0';
-        raw16CpuCompatLatched_.store(
-            rawrcam::pipeline::raw16CpuCompat(device, config_.rawWidth, setting), std::memory_order_relaxed);
-    }
     raw16GpuCopyDeferredLogged_ = false;
     pipelineAuditMetadataCount_ = 0;
     capturePort_.configureMultiframe(config_.rawWidth, config_.rawHeight, config_.cfa);
@@ -191,13 +178,7 @@ bool FrameSubmitCoordinator::videoActive() const noexcept {
 void FrameSubmitCoordinator::trimPairer() {
     // While a full-size still is in flight, hold its viewfinder copy (and the
     // frames behind it) until the still's late result pairs it.
-    // Rawr 17U fork: the LOFIC lens (Camera2 Java session) delivers each frame's result about a frame after its
-    // RAW, so with one waiting image the next RAW evicted it before its result came: PAIRER_PRESSURE ~28 drops/s,
-    // a 3-9 fps viewfinder from a 30 fps camera. It keeps up to kMaxPairerImagesLofic waiting (the reader's ingress
-    // queue gives them up, SessionSurfaces createRawReader).
-    const size_t maxImages = capturePort_.fullSizeStillPending() ? kMaxPairerImagesFullSize
-                             : packed14_.load(std::memory_order_relaxed) ? kMaxPairerImagesLofic
-                                                                         : kMaxPairerImages;
+    const size_t maxImages = capturePort_.fullSizeStillPending() ? kMaxPairerImagesFullSize : kMaxPairerImages;
     const uint64_t dropped = framePairer_->trim(maxImages, kMaxPairerMetadata);
     performanceTracker_.recordDropped(dropped);
     if (videoActive()) videoDropReasons_.pairer += dropped;
@@ -429,8 +410,8 @@ rawrcam::vulkan::ImportedRaw& FrameSubmitCoordinator::ingestRaw(const SubmitPara
     const bool raw10 = format == rawrcam::geometry::RawPixelFormat::Raw10;
     // A block-CFA lens skips the zero-copy image import: consumers must read
     // the remosaiced copy, never the camera's block mosaic.
-    if (!raw10 && !cpuIngressRequired() && !raw16CpuCompatRequired() &&
-        !raw16ImageImportLatched_.load(std::memory_order_relaxed) && config_.cfaBlock <= 1u) {
+    if (!raw10 && !cpuIngressRequired() && !raw16ImageImportLatched_.load(std::memory_order_relaxed) &&
+        config_.cfaBlock <= 1u) {
         try {
             rawrcam::vulkan::ImportedRaw& raw =
                 resources_.importer()->import(params.ahb, config_.rawWidth, config_.rawHeight, importedRawUsage(),
@@ -458,7 +439,7 @@ rawrcam::vulkan::ImportedRaw& FrameSubmitCoordinator::ingestRaw(const SubmitPara
     }
     // RAW16 whose image import was rejected: copy the imported camera buffer
     // into the pool's owned R16 image on the GPU.
-    if (!raw10 && !cpuIngressRequired() && !raw16CpuCompatRequired() && config_.diagnosticMode == 0u) {
+    if (!raw10 && !cpuIngressRequired() && config_.diagnosticMode == 0u) {
         auto pack = [&]() -> rawrcam::vulkan::ImportedRaw& {
             auto twin = bridge_.pack(vulkanContext_.device(), vulkanContext_.getAhbProperties(), slotIndex,
                                      params.ahb, params.acquireFenceFd, config_.rawWidth, config_.rawHeight);
@@ -623,52 +604,12 @@ rawrcam::vulkan::ImportedRaw& FrameSubmitCoordinator::ingestRaw(const SubmitPara
             }
         }
     }
-    // Rawr 17U fork: the LOFIC lens's Long is packed MIPI RAW14. The CPU upload read and unpacked 22 MB of camera
-    // memory per frame and the viewfinder lagged far behind the 30 fps the camera delivers; the RAW10 GPU unpack
-    // (Raw10Unpacker, bits 14) reads the camera buffer as a storage buffer instead. A refused import latches back to
-    // the CPU upload for this process. The LOFIC photo's Long is taken in RawFrameIngress, not here.
-    if (packed14_.load(std::memory_order_relaxed) && !packed14GpuUnpackLatched_.load(std::memory_order_relaxed) &&
-        config_.diagnosticMode == 0u && config_.cfaBlock <= 1u) {  // the remosaic would read the source as RAW10
-        try {
-            const uint32_t rowStride = config_.rawWidth / 4u * 7u;
-            const auto& camera =
-                resources_.importer()->importRaw10Buffer(params.ahb, config_.rawWidth, config_.rawHeight, rowStride);
-            // debug.rawr.raw10_parity 1: the RAW14 unpack against the CPU's, and the columns' means (RAW14_PARITY).
-            if (raw10ParityEnabled_) {
-                const std::string report = cpuUpload_.takeRaw10ParityReport(slotIndex);
-                if (!report.empty()) {
-                    LOGI("%s", report.c_str());
-                    lifecyclePort_.postDiagnostic(report);
-                }
-                if (cpuUpload_.raw10ParityIdle() && (++raw10ParityFrame_ % 30u) == 0u)
-                    cpuUpload_.armRaw10Parity(slotIndex, params.lease->image(), params.ahb, params.acquireFenceFd, 14u,
-                                              rowStride);
-            }
-            // The gain of the last viewfinder frame sizes the merged range (LoficViewfinderMerge.h).
-            rawrcam::vulkan::ImportedRaw& raw =
-                cpuUpload_.gpuUnpack(slotIndex, camera, 14u, int64_t(params.timestampNs), lastRepeatingGain_);
-            if (!packed14GpuUnpackLogged_) {
-                packed14GpuUnpackLogged_ = true;
-                const std::string line = "RAW_INGRESS_GPU_UNPACK format=RAW14_PACKED rowStrideBytes=" + std::to_string(rowStride);
-                LOGI("%s", line.c_str());
-                lifecyclePort_.postDiagnostic(line);
-            }
-            return raw;
-        } catch (const std::exception& e) {
-            packed14GpuUnpackLatched_.store(true, std::memory_order_relaxed);
-            const std::string line = std::string("RAW_INGRESS_GPU_UNPACK_FAILED format=RAW14_PACKED reason=") + e.what();
-            LOGE("%s", line.c_str());
-            lifecyclePort_.postDiagnostic(line);
-        }
-    }
     cpuIngressActive_.store(true, std::memory_order_relaxed);
     if (!cpuIngressLogged_) {
         cpuIngressLogged_ = true;
         const std::string line = std::string("RAW_INGRESS_CPU_UPLOAD active=true format=") +
                                  (raw10 ? "RAW10" : "RAW16") +
-                                 " forced=" + (forceCpuIngress_.load(std::memory_order_relaxed) ? "true" : "false") +
-                                 (raw16CpuCompatRequired() ? std::string(" reason=") + rawrcam::pipeline::kRaw16CpuCompatReason
-                                                           : std::string());
+                                 " forced=" + (forceCpuIngress_.load(std::memory_order_relaxed) ? "true" : "false");
         LOGI("%s", line.c_str());
         lifecyclePort_.postDiagnostic(line);
     }
@@ -714,10 +655,9 @@ void FrameSubmitCoordinator::submitSplitVideoAndMonitor(const SubmitParams& para
     frame.rawView = bridgeCopy ? slot->rawCopy.view : acquired.raw->view;
     frame.rawBuffer = directBuffer ? acquired.raw->importBuffer : VK_NULL_HANDLE;
     frame.rawStridePixels = directBuffer ? acquired.raw->importBufferStridePixels : 0u;
-    const LoficView lofic = loficView(params, *acquired.raw);
-    frame.black = lofic.black;
+    frame.black = params.black;
     frame.wb = params.wb;
-    frame.white = lofic.white;
+    frame.white = params.white;
     frame.cfa = config_.cfa;
     frame.cameraToLinearSrgb = params.sensorToSrgb;
     if (config_.lensShadingCorrectionEnabled && !metadata.lensShadingMap.empty()) {
@@ -730,7 +670,6 @@ void FrameSubmitCoordinator::submitSplitVideoAndMonitor(const SubmitParams& para
     auto tone = tonemapParams_;
     tone.aePostGain = previewPostGain(metadata);
     lifecyclePort_.applyAutoKey(tone, metadata);
-    tone.aePostGain = std::min(tonemap::kMaxAePostGain, tone.aePostGain * lofic.headroom);
     const auto cameraToAp1 = RawDevelopRecorder::composeCameraToAp1(params.sensorToSrgb);
 
     // The first submission waits for the camera buffer and the encoder image
@@ -826,7 +765,7 @@ void FrameSubmitCoordinator::submitSplitVideoAndMonitor(const SubmitParams& para
                                      toCrop(diagnosticsPort_.sceneMeteringSpot()),
                                      diagnosticsPort_.sceneMeteringWeighting(),
                                      toCrop(diagnosticsPort_.sceneMeteringFocus()),
-                                     toCrop(diagnosticsPort_.sceneWbSample()), lofic.headroom);
+                                     toCrop(diagnosticsPort_.sceneWbSample()));
                              });
         if (!directBuffer && !bridgeCopy) {
             releaseRawInputImage(current, *acquired.raw, vulkanContext_.queueFamily(),
@@ -965,10 +904,6 @@ FrameSubmitCoordinator::RecordedSubmit FrameSubmitCoordinator::recordSubmitComma
     auto frameTonemapParams = tonemapParams_;
     frameTonemapParams.aePostGain = previewPostGain(metadata);
     lifecyclePort_.applyAutoKey(frameTonemapParams, metadata);
-    // Rawr 17U fork, LOFIC viewfinder: a merged frame is normalised to its own (higher) white, so it is lifted back
-    // by the same factor after the noise-limited key has seen the real gain. Stills keep previewPostGain's value.
-    const LoficView lofic = loficView(params, *acquired.raw);
-    frameTonemapParams.aePostGain = std::min(tonemap::kMaxAePostGain, frameTonemapParams.aePostGain * lofic.headroom);
     trace.record(rawrcam::diagnostics::RuntimeTraceStage::PostGain, params.timestampNs, metadata.frameOrdinal,
                  static_cast<int32_t>(slotIndex), metadata.exposureTimeNs, metadata.sensitivity, 0,
                  static_cast<int64_t>(std::llround(frameTonemapParams.aePostGain * 1000000.0f)));
@@ -994,8 +929,8 @@ FrameSubmitCoordinator::RecordedSubmit FrameSubmitCoordinator::recordSubmitComma
                                                          config_.sensorOrientationDegrees,
                                                          displayRotationDegrees_,
                                                          scopeDeviceRotationDegrees_,
-                                                         lofic.black,
-                                                         lofic.white,
+                                                         params.black,
+                                                         params.white,
                                                          params.wb,
                                                          params.sensorToSrgb,
                                                          metadata,
@@ -1007,7 +942,6 @@ FrameSubmitCoordinator::RecordedSubmit FrameSubmitCoordinator::recordSubmitComma
                                                          2u,
                                                          true,
                                                          {}};
-    recordInput.meterScale = lofic.headroom;
     recordInput.multiframeEnabled = capturePort_.multiframeEnabled();
     recordInput.distortionCorrectionEnabled = distortionCorrectionEnabled_.load(std::memory_order_relaxed);
     recordInput.videoCropOutWidth = videoCropOutWidth_.load(std::memory_order_relaxed);
@@ -1036,9 +970,9 @@ FrameSubmitCoordinator::RecordedSubmit FrameSubmitCoordinator::recordSubmitComma
             videoFrame.rawBuffer = acquired.raw->importBuffer;
             videoFrame.rawStridePixels = acquired.raw->importBufferStridePixels;
         }
-        videoFrame.black = lofic.black;
+        videoFrame.black = params.black;
         videoFrame.wb = params.wb;
-        videoFrame.white = lofic.white;
+        videoFrame.white = params.white;
         videoFrame.cfa = config_.cfa;
         videoFrame.cameraToLinearSrgb = params.sensorToSrgb;
         if (config_.lensShadingCorrectionEnabled && !metadata.lensShadingMap.empty()) {
@@ -1254,14 +1188,6 @@ void FrameSubmitCoordinator::recoverFailedSubmit(uint32_t slotIndex, bool slotSe
     }
 
     performanceTracker_.recordDropped();
-}
-
-FrameSubmitCoordinator::LoficView FrameSubmitCoordinator::loficView(const SubmitParams& params,
-                                                                    const rawrcam::vulkan::ImportedRaw& raw) {
-    if (!(raw.loficHeadroom > 1.0f) || !raw.loficShortBuffer) return {params.black, params.white, 1.0f};
-    const rawrcam::imaging::LoficViewfinderRange range{raw.loficHeadroom, raw.loficOutScale};
-    return {rawrcam::imaging::loficViewfinderBlack(params.black, range),
-            rawrcam::imaging::loficViewfinderWhite(params.white, range), raw.loficHeadroom};
 }
 
 float FrameSubmitCoordinator::previewPostGain(const rawrcam::metadata::FrameMetadataSnapshot& metadata) {

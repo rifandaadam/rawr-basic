@@ -35,16 +35,11 @@ internal fun ScopeLayer(
     val haptics = LocalCaptureHaptics.current
     // Rawr 17U fork: hidden while a film-sheet card is held - the scopes would mix the two halves of the split
     // (or show the grain loupe) and their card covers the right half's name.
-    // Also hidden during a RAW recording: the monitor (camera picture) covers the viewfinder they are drawn in.
-    val activeScopes = if (FilmCompareOverlayState.hold != null || RawVideoMonitor.active) emptyList()
-        else state.activeScopes
+    val activeScopes = if (FilmCompareOverlayState.hold != null) emptyList() else state.activeScopes
     BoxWithConstraints(Modifier.fillMaxSize()) {
         fun geometry(index: Int, expanded: Boolean): ScopeGeometry = calculateScopeGeometry(
             maxWidth, maxHeight, state.orientation == Orientation.Landscape,
-            activeScopes.size, index, expanded, preview.deviceRotationDegrees, topInset, bottomInset,
-            // U6: with the controls beside the picture nothing covers its end: the scope goes into the corner.
-            bottomReserve = if (PanelPlace.below) 0.dp else 80.dp,
-            topCorner = PanelPlace.sideways
+            activeScopes.size, index, expanded, preview.deviceRotationDegrees, topInset, bottomInset
         )
         val geometries = activeScopes.mapIndexed { index, scope -> geometry(index, state.expandedScope == scope) }
         val presentation = activeScopes.take(3).mapIndexed { index, scope ->

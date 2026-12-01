@@ -183,19 +183,8 @@ class FrameSubmitCoordinator final {
     // import (the driver rejects this device's camera AHBs), or forced for
     // testing. Readers must then be CPU-readable; RAW10 streams always are.
     [[nodiscard]] bool cpuIngressRequired() const noexcept {
-        return cpuIngressLatched_.load(std::memory_order_relaxed) || forceCpuIngress_.load(std::memory_order_relaxed) ||
-               packed14_.load(std::memory_order_relaxed);
+        return cpuIngressLatched_.load(std::memory_order_relaxed) || forceCpuIngress_.load(std::memory_order_relaxed);
     }
-    // LOFIC lens (CameraContextMetadata::rawPacked14): the RAW16 buffers hold packed 14-bit samples, so every
-    // frame goes through the CPU upload, which unpacks them. Set before the RAW reader is created.
-    void setPacked14(bool packed) noexcept {
-        // Rawr 17U fork: leaving the LOFIC lens, the CPU ingress it used must not count for the next lens (it is
-        // cleared again with the geometry, but the UI could read the flag in between: "CPU copy path" notice).
-        if (packed14_.exchange(packed, std::memory_order_relaxed) != packed)
-            cpuIngressActive_.store(false, std::memory_order_relaxed);
-        cpuUpload_.setPacked14(packed);
-    }
-    [[nodiscard]] bool packed14() const noexcept { return packed14_.load(std::memory_order_relaxed); }
     // True once this configuration delivered a frame through CPU upload
     // (latched fallback, forced, or a RAW10 stream). Surfaced to the UI.
     // RAW16 readers then need GPU buffer access instead of image usage. A
@@ -204,15 +193,7 @@ class FrameSubmitCoordinator final {
         return !bridgeSelected_.load(std::memory_order_relaxed) &&
                (raw16ImageImportLatched_.load(std::memory_order_relaxed) || config_.cfaBlock > 1u);
     }
-    // This configuration's RAW16 geometry has no usable GPU ingress on this device
-    // (pipeline/Raw16CpuCompatPolicy.h): every RAW16 frame of it uploads on the CPU, while the
-    // other lenses keep the GPU path. Cleared by every configure().
-    [[nodiscard]] bool raw16CpuCompatRequired() const noexcept {
-        return raw16CpuCompatLatched_.load(std::memory_order_relaxed);
-    }
     [[nodiscard]] bool cpuIngressActive() const noexcept { return cpuIngressActive_.load(std::memory_order_relaxed); }
-    // Rawr 17U fork: the LOFIC lens (packed RAW14) goes through the CPU upload by design.
-    [[nodiscard]] bool packed14Active() const noexcept { return packed14_.load(std::memory_order_relaxed); }
     // True while the GLES bridge (GlesRawBridge.h) may still take a RAW10 frame. The reader setup asks
     // this too: the bridge imports the packed plane as a storage buffer, so the camera AHB needs GPU
     // buffer usage even after the RAW16 latch already sent this process to the CPU.
@@ -241,7 +222,6 @@ class FrameSubmitCoordinator final {
     // AImageReader lease free (maxImages=6) during ordinary preview operation.
     static constexpr size_t kMaxPairerImages = imaging::kMaxPairerImages;
     static constexpr size_t kMaxPairerImagesFullSize = 3;  // of the viewfinder reader's 6
-    static constexpr size_t kMaxPairerImagesLofic = 3;     // Rawr 17U fork: late results (trimPairer)
     static constexpr size_t kMaxPairerMetadata = imaging::kMaxPairerMetadata;
     void trimPairer();
 
@@ -273,15 +253,6 @@ class FrameSubmitCoordinator final {
     std::optional<AcquiredSubmit> acquireSubmitSlot(const SubmitParams& params, pipeline::FrameSlot* slot,
                                                     uint32_t slotIndex);
     RecordedSubmit recordSubmitCommands(const SubmitParams& params, const AcquiredSubmit& acquired);
-    // Rawr 17U fork, LOFIC viewfinder (phase 2): the levels a frame is read with. A frame merged with its Short
-    // (imaging/LoficViewfinderMerge.h) has its own black and white and is lifted back by `headroom`; any other
-    // frame keeps the camera's levels (headroom 1).
-    struct LoficView {
-        std::array<float, 4> black{};
-        float white = 0.0f;
-        float headroom = 1.0f;
-    };
-    static LoficView loficView(const SubmitParams& params, const rawrcam::vulkan::ImportedRaw& raw);
     // Live post gain; tagged one-shot frames (HDR+ bracket dark frames) are
     // lifted to the last repeating frame's exposure so the viewfinder does
     // not flash dark while they pass through.
@@ -343,18 +314,11 @@ class FrameSubmitCoordinator final {
     bool bridgeLogged_ = false;
     std::atomic<bool> bridgeSelected_{false};  // sticky: readers keep image usage
     std::atomic<bool> cpuIngressLatched_{false};
-    // RAW16 CPU compat for this configuration only (pipeline/Raw16CpuCompatPolicy.h). Separate from
-    // cpuIngressLatched_ so a 14 mm geometry cannot strand the RAW10 lenses on the CPU upload.
-    std::atomic<bool> raw16CpuCompatLatched_{false};
-    std::atomic<bool> packed14_{false};
     std::atomic<bool> forceCpuIngress_{false};
     std::atomic<bool> cpuIngressActive_{false};
     bool cpuIngressLogged_ = false;
     // Set when the RAW10 GPU unpack failed once; RAW10 then stays on the CPU upload.
     std::atomic<bool> raw10GpuUnpackLatched_{false};
-    // Rawr 17U fork: the LOFIC Long's GPU unpack was refused once; it stays on the CPU upload.
-    std::atomic<bool> packed14GpuUnpackLatched_{false};
-    bool packed14GpuUnpackLogged_ = false;
     bool raw10GpuUnpackLogged_ = false;
     // RAW10 through the same GLES bridge, configured in configure() and dead after one GLES refusal.
     // Its latch is separate from the RAW16 one so a RAW16 fallback cannot strand RAW10 on the CPU.

@@ -1,7 +1,6 @@
 #include "pipeline/RawDevelopRecorder.h"
 
 #include "video/ContextKeptArea.h"
-#include "camera/DigitalZoom.h"
 #include "video/VideoResamplePolicy.h"
 
 #include <vulkan/vulkan.h>
@@ -479,7 +478,7 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
     if (in.sceneExposureEnabled && in.diagnosticMode == 0u) {
         recordSceneExposure(slot.command, in.slotIndex, slot.linear.view, in.previewWidth, in.previewHeight,
                             in.sensorToLinearSrgb, in.whiteBalance, in.sceneSpot, in.sceneWeighting, in.sceneFocus,
-                            in.sceneSample, in.meterScale);
+                            in.sceneSample);
     }
 
     if (in.diagnosticMode == 0u && in.metadata.cameraContext && in.metadata.cameraContext->dcpProfile) {
@@ -514,8 +513,7 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
         }
         lt.cameraToWorking = composeCameraToAp1(in.sensorToLinearSrgb);
         lt.renderGain = in.tonemapParams.aePostGain * std::exp2(in.tonemapParams.exposureEV);
-        lt.params = rawr::local_tone::fusionParams(localTone.shadowsEv, localTone.highlightsEv, localTone.sigma, localTone.coarsestMip, localTone.boostLocalContrast != 0,
-                                                       localTone.shadowDetail);
+        lt.params = rawr::local_tone::fusionParams(localTone.shadowsEv, localTone.highlightsEv, localTone.sigma, localTone.coarsestMip, localTone.boostLocalContrast != 0);
         lt.slot = in.slotIndex;
         localTone_->record(lt);
     }
@@ -772,26 +770,6 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
                                                                in.previewHeight);
         }
     }
-    // Rawr 17U fork: digital zoom (camera/DigitalZoom.h): the centre 1/zoom of whatever the screen would show.
-    if (in.diagnosticMode == 0u && in.previewWidth >= 2 && in.previewHeight >= 2) {
-        const float zoom = rawrcam::camera::currentDigitalZoom();
-        if (zoom > 1.0f) {
-            auto base = previewCrop;
-            if (base.width == 0) {
-                base.x = 0;
-                base.y = 0;
-                base.width = uint32_t(in.previewWidth);
-                base.height = uint32_t(in.previewHeight);
-            }
-            const uint32_t w = std::max(2u, uint32_t(float(base.width) / zoom) & ~1u);
-            const uint32_t h = std::max(2u, uint32_t(float(base.height) / zoom) & ~1u);
-            base.x += ((base.width - w) / 2u) & ~1u;
-            base.y += ((base.height - h) / 2u) & ~1u;
-            base.width = w;
-            base.height = h;
-            previewCrop = base;
-        }
-    }
     // Framing matches the undistorted photo or recording (Kotlin sends the
     // current mode's setting); diagnostics show the sensor image as is. The
     // idle video crop zooms like the recorder, which only demosaics the crop.
@@ -835,7 +813,7 @@ void RawDevelopRecorder::recordSceneExposure(VkCommandBuffer command, uint32_t f
                                              const std::array<float, 4>& wb,
                                              const std::array<float, 4>& spot, uint32_t weighting,
                                              const std::array<float, 4>& focus,
-                                             const std::array<float, 4>& sample, float inputScale) const {
+                                             const std::array<float, 4>& sample) const {
     // Luma row = AP1 luma . camera->AP1 (column-major), the same working
     // space the render applies its gain in. White is the WB ceiling.
     constexpr std::array<float, 3> ap1Luma{0.2722287168f, 0.6740817658f, 0.0536895174f};
@@ -847,7 +825,7 @@ void RawDevelopRecorder::recordSceneExposure(VkCommandBuffer command, uint32_t f
     float whiteLuma = 0.0f;
     for (size_t c = 0; c < 3; ++c) whiteLuma += lumaRow[c] * ceilings[c];
     monitor_.recordSceneExposure(command, frameSlot, view, width, height, lumaRow, 0.9f * whiteLuma, spot, weighting,
-                                 ceilings, focus, sample, inputScale);
+                                 ceilings, focus, sample);
 }
 
 void RawDevelopRecorder::recordVideoScopes(VkCommandBuffer command, uint32_t slot, VkImageView view, VkImage image,

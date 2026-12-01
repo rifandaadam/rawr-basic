@@ -1,5 +1,4 @@
 #include "video/VideoSession.h"
-#include "camera/DigitalZoom.h"
 
 #include <android/log.h>
 #include <android/native_window_jni.h>
@@ -78,8 +77,7 @@ VideoSession::ProcessingKey VideoSession::predictedKey(uint32_t width, uint32_t 
                          output_.preferredFormat(bitDepth),
                          desiredConfig_.fccSteps,
                          desiredConfig_.defringeStrength,
-                         kept_,
-                         rawrcam::camera::recordingZoomKey()};
+                         kept_};
 }
 void VideoSession::setProcessingConfig(const VideoProcessingConfig& config) noexcept {
     desiredConfig_ = config;
@@ -117,8 +115,7 @@ bool VideoSession::start(JNIEnv* env, jobject javaSurface, uint32_t width, uint3
                           output_.format(),
                           activeConfig_.fccSteps,
                           activeConfig_.defringeStrength,
-                          kept_,
-                          rawrcam::camera::recordingZoomKey()};
+                          kept_};
         const bool reused = hasProcessing(key);
         if (!reused) {
             resources_.release();

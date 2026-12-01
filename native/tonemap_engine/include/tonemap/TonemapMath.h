@@ -33,7 +33,6 @@ struct LocalToneParams {
     float sigma = 5.0f;
     unsigned coarsestMip = 6;
     unsigned boostLocalContrast = 0;
-    float shadowDetail = 0.75f;  // Rawr 17U fork: fine detail kept in flat dark areas (FusionParams::shadowDetail), 0..1
 };
 
 struct TonemapParams {
@@ -44,12 +43,8 @@ struct TonemapParams {
     float shadowLiftEV;     // Shadows UI
     float midtoneLiftEV;    // Midtones UI
     float contrast;         // Contrast UI
-    // HDR+ Bracketed highlight layer, render time only (the persisted value is always 0, which keeps the byte layout
-    // CaptureJob persists for pending jobs): the merged output was scaled down by this many EV to hold the layer, so the
-    // reference's clip point sits this far below 1. The SDR render compresses the scene luminance above that clip point into
-    // half this range (tone/tonemap.comp), so the layer's extra highlight range lands under display white instead of on it.
-    // 0 = off.
-    float highlightShoulderEv;
+    // Unused; keeps the byte layout CaptureJob persists for pending jobs.
+    float persistedLayoutSlot;
     float whitePointEV;     // Whites UI
     // Independent tone-shaping control. It never enables, tunes, or re-runs RAW
     // channel reconstruction; negative values compress scene-linear highlights.
@@ -98,7 +93,7 @@ constexpr TonemapPreset NeutralBaseline() noexcept {
          0.0f,   // Shadows UI
          0.0f,   // Midtones UI
          0.0f,   // Contrast UI
-         0.0f,   // highlightShoulderEv
+         0.0f,   // persistedLayoutSlot
          0.0f,   // Whites UI
          0.0f,   // Highlights UI
          0.0f,   // saturation UI

@@ -67,8 +67,6 @@ data class SetCaptureControlLayout(val layout: CaptureControlLayout) : SettingsA
 data class SetGridMode(val value: GridMode) : SettingsApplicationAction
 
 data class SetViewfinderDivisor(val divisor: Int) : SettingsApplicationAction
-/** Rawr 17U fork: the Video viewfinder's resolution. */
-data class SetVideoViewfinderDivisor(val divisor: Int) : SettingsApplicationAction
 
 data class SetLensBarGrouping(val value: LensBarGrouping) : SettingsApplicationAction
 
@@ -126,17 +124,6 @@ data class SetExperimentalMultiframeEnabled(val enabled: Boolean) : SettingsAppl
 data class SetUltraHdrEnabled(val enabled: Boolean) : SettingsApplicationAction
 /** Rawr 17U fork: the camera sounds on or off. */
 data class SetShutterSound(val enabled: Boolean) : SettingsApplicationAction
-data class SetShutterSoundFollowSystem(val enabled: Boolean) : SettingsApplicationAction
-data class SetVoiceShutter(val enabled: Boolean) : SettingsApplicationAction
-data class SetWatchRemote(val enabled: Boolean) : SettingsApplicationAction
-/** Rawr 17U fork: the TELE control's look (TeleZoomStyle id). */
-data class SetTeleZoomStyle(val id: String) : SettingsApplicationAction
-/** Rawr 17U fork: the TELE control always on screen while a tele lens with the optical zoom is selected. */
-data class SetTeleZoomAlwaysOn(val enabled: Boolean) : SettingsApplicationAction
-/** Rawr 17U fork: the S/I priority switch - where it is drawn (PriorityToggleStyle id) and the value of each side. */
-data class SetPriorityToggleStyle(val id: String) : SettingsApplicationAction
-data class SetPriorityToggleIso(val iso: Int) : SettingsApplicationAction
-data class SetPriorityToggleShutter(val ns: Long) : SettingsApplicationAction
 
 data class SetAePriorityDisabled(val disabled: Boolean) : SettingsApplicationAction
 

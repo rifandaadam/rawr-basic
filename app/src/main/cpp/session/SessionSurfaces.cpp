@@ -1,7 +1,6 @@
 #include <android/hardware_buffer.h>
 #include <sys/system_properties.h>
 
-#include <algorithm>
 #include <sstream>
 #include <stdexcept>
 
@@ -100,15 +99,7 @@ ANativeWindow* SessionEngine::createRawReader(uint64_t generation, uint32_t widt
     char deep[PROP_VALUE_MAX] = {};
     if (!profileMaxImages_ && __system_property_get("debug.rawr.deep_ingress", deep) > 0 && deep[0] == '0')
         maxImages = imaging::kRawReaderMaxImages;
-    std::size_t ingressImages = imaging::ingressImageCapacity(maxImages);
-    // Rawr 17U fork: the LOFIC lens's pairer keeps 3 images waiting for their late results (FrameSubmitCoordinator
-    // trimPairer) instead of 1; the ingress queue gives up the 2 extra so the reader keeps its lease of headroom.
-    if (realtime_.coordinator().packed14() && !profileMaxImages_) {
-        const std::size_t reserved = imaging::kRealtimeFramesInFlight + 3u + 1u;
-        ingressImages = maxImages > reserved ? std::max<std::size_t>(1u, maxImages - reserved) : 1u;
-        SESSION_LOGI("RAW_READER_LOFIC_PAIRING maxImages=%zu ingress=%zu pairer=3", maxImages, ingressImages);
-    }
-    ingressQueue_.setMaxImages(ingressImages);
+    ingressQueue_.setMaxImages(imaging::ingressImageCapacity(maxImages));
     return rawFrameIngress_.create(generation, width, height, format, usage, uint32_t(maxImages));
 }
 
@@ -221,21 +212,6 @@ ANativeWindow* SessionEngine::createRawInputWindow(uint64_t generation, uint32_t
                     return createRawReader(generation, width, height, format, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN);
                 }
                 usage |= AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER;
-            }
-            // Rawr 17U fork: the LOFIC lens's packed RAW14 Long is unpacked on the GPU from the camera buffer
-            // (FrameSubmitCoordinator, Raw10Unpacker bits 14), which needs GPU buffer access; CPU read stays for the
-            // photo's Long (RawFrameIngress) and the CPU fallback.
-            if (realtime_.coordinator().packed14() && realtime_.coordinator().diagnosticMode() == 0u) {
-                constexpr uint32_t kHalPixelFormatRaw16 = 0x20;
-                constexpr uint64_t kCameraWrite = 1ull << 17;  // GRALLOC_USAGE_HW_CAMERA_WRITE
-                AHardwareBuffer_Desc desc{};
-                desc.width = width;
-                desc.height = height;
-                desc.layers = 1;
-                desc.format = kHalPixelFormatRaw16;
-                desc.usage = AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER | kCameraWrite;
-                if (AHardwareBuffer_isSupported(&desc) != 0) usage |= AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER;
-                SESSION_LOGI("RAW_READER_LOFIC usage=0x%llx", static_cast<unsigned long long>(usage));
             }
             return createRawReader(generation, width, height, format, usage);
         }

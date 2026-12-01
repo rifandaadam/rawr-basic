@@ -56,10 +56,7 @@ struct CameraContextMetadata {
     // order before anything else reads it. Never persisted: stored frames
     // are already Bayer.
     uint32_t cfaBlock = 1;
-    uint32_t photoCfaBlock = 1;
-    // LensRoute::lofic: the viewfinder RAW16 buffer holds packed 14-bit samples (4 MSB bytes, then 3 bytes of
-    // 6-bit LSBs per 4 pixels); ingress unpacks them on the CPU.
-    bool rawPacked14 = false;  // CFA of the separate photo output before remosaic.
+    uint32_t photoCfaBlock = 1;  // CFA of the separate photo output before remosaic.
     // Raw columns/rows the HAL pads with no image (LensRoute::crop*). All four
     // are multiples of the CFA period, so the kept area keeps the camera's own
     // colour order. Zeroed on a frame whose edges have already been dropped.
@@ -75,7 +72,6 @@ struct CameraContextMetadata {
     // Photo frames are reduced to a quarter of the pixels at ingress (LensRoute::photoReduced); only with
     // photoCfaBlock 4. Reduced frames are Bayer in quarter-DN units: levels are scaled by 4 (reduction x4 sum).
     bool photoReduced = false;
-    bool photoHalf = false;       // Rawr 17U fork: Bayer resampled to half its pixels, codes kept (LensRoute::photoHalf)
     bool photoReduced25 = false;  // smaller reduced size: Bayer 3x bin (22 MP), 4x4 resampled to 25 MP (LensRoute::photoReduced25)
     bool photoPhaseFit = false;
     // Photo contexts pin their original base-stream layout for a HAL binned-corner fallback.

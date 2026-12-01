@@ -57,7 +57,6 @@ class NativeCaptureScreenController(
     private val selfTimer = CaptureSelfTimer(scope, state, ::update, ::enqueueStillCapture, foregroundToken)
     // Once per process: the CPU path is a device/stream property, not a per-frame event.
     private var rawCpuIngressNotified = false
-    private var rawCpuIngressSeen = 0
 
     init {
         // Native starts on the first lens of its profile; the snapshot's
@@ -66,9 +65,7 @@ class NativeCaptureScreenController(
             while (isActive) {
                 val snapshot = NativeCameraUiSnapshot.parse(coordinator.cameraControlSnapshot())
                 if (snapshot != null) {
-                    // Rawr 17U fork: only a lasting CPU ingress (3 snapshots in a row), not a lens switch's moment.
-                    rawCpuIngressSeen = if (snapshot.rawCpuIngress) rawCpuIngressSeen + 1 else 0
-                    if (rawCpuIngressSeen >= 3 && !rawCpuIngressNotified) {
+                    if (snapshot.rawCpuIngress && !rawCpuIngressNotified) {
                         rawCpuIngressNotified = true
                         onRawCpuIngress()
                     }
@@ -148,9 +145,6 @@ class NativeCaptureScreenController(
             is SetExposureCandidate -> {
                 setExposureCandidate(action)
             }
-
-            // Rawr 17U fork: the S/I priority switch.
-            is com.rawr.camera.architecture.TogglePriority -> togglePriority(action)
 
             is SyncToneControls -> {
                 update {
@@ -291,7 +285,7 @@ class NativeCaptureScreenController(
         is ToggleOverlayArmed, is ToggleFalseColor, is ToggleScope -> true
         ToggleFilmSim, ToggleMultiframe -> true
         is SetCaptureLayout -> true
-        is SetCaptureMode, CycleVideoResolution, CycleVideoFps, ToggleVideoLog, is SetVideoAspect, is SetPhotoAspect, is SetTeleZoomMm -> true
+        is SetCaptureMode, CycleVideoResolution, CycleVideoFps, ToggleVideoLog, is SetVideoAspect, is SetPhotoAspect -> true
         CycleSelfTimer, is SetCaptureSelfTimer -> true
         else -> false
     }
@@ -342,37 +336,6 @@ class NativeCaptureScreenController(
         val requestId = whiteBalanceRequestIds.incrementAndGet()
         update { CaptureTransitions.lockWhiteBalance(it, temperatureK, tint) }
         coordinator.setWhiteBalanceLocked(temperatureK, tint, requestId)
-    }
-
-    /**
-     * Rawr 17U fork: the S/I priority switch (model/PriorityToggle.kt). S goes to I, anything else to S, each with the saved
-     * value of that side (Settings > Photo > Capture > S/I Toggle), the nearest this lens offers; toAuto = back to Auto.
-     * The mode request seeds the other axes from the live exposure (native), then the saved value replaces the fixed one.
-     */
-    private fun togglePriority(action: com.rawr.camera.architecture.TogglePriority) {
-        val current = state.value
-        val supported = current.capabilities.supportedExposureModes
-        if (action.toAuto) {
-            if (current.exposureControl.mode != ExposureMode.Auto) setExposureMode(ExposureMode.Auto)
-            return
-        }
-        val target =
-            if (current.exposureControl.mode == ExposureMode.ShutterPriority) ExposureMode.IsoPriority else ExposureMode.ShutterPriority
-        if (target !in supported) return
-        setExposureMode(target)
-        val p = snapshotPresentation.exposureProjectionFor(state.value) ?: return
-        val presets = com.rawr.camera.model.PriorityTogglePresets
-        if (target == ExposureMode.IsoPriority) {
-            presets.nearest(p.isoValues, com.rawr.camera.ui.PriorityToggleState.isoValue.toDouble())?.let { (id, iso) ->
-                coordinator.setManualSensitivity(iso)
-                update { CaptureTransitions.requestExposureCandidate(it, ExposureParameter.Iso, id) }
-            }
-        } else {
-            presets.nearest(p.shutterValuesNs, com.rawr.camera.ui.PriorityToggleState.shutterNs.toDouble())?.let { (id, ns) ->
-                coordinator.setManualExposureTimeNs(ns)
-                update { CaptureTransitions.requestExposureCandidate(it, ExposureParameter.Shutter, id) }
-            }
-        }
     }
 
     private fun setExposureCandidate(action: SetExposureCandidate) {
@@ -485,7 +448,7 @@ class NativeCaptureScreenController(
         val format = CaptureOutputFormat.from(state.value.dngEnabled, state.value.jpegEnabled,
                                               state.value.capabilities.dngOnly)
         // Hold starts at the press; the capture serial hands ownership to native when submission begins.
-        if (state.value.hdrPlusBracketedActive || state.value.fullSizeCapture) update { it.copy(bracketHoldPresses = it.bracketHoldPresses + 1, fullSizePressSerial = it.fullSizeCaptureSerial) }
+        if (state.value.fullSizeCapture) update { it.copy(bracketHoldPresses = it.bracketHoldPresses + 1, fullSizePressSerial = it.fullSizeCaptureSerial) }
         capturePresentation.pressed()
         captureQueue.enqueue(format) { foregroundToken() === token }
     }
@@ -499,8 +462,6 @@ class NativeCaptureScreenController(
         } finally {
             settleBracketHoldPress()
         }
-        // Rawr 17U fork: the LOFIC lens's photo is taken by LoficSaver, not the app's still path.
-        if (nativeRequestId == 0L && com.rawr.camera.lofic.LoficSaver.handles()) return
         if (nativeRequestId == 0L) {
             capturePresentation.rejected(format.jpeg)
             return

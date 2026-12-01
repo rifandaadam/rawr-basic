@@ -95,7 +95,6 @@ class SettingsModelTest {
         assertEquals(ControlSurfaceStyle.Basic, v.controlSurfaceStyle)
         assertEquals(GridMode.Thirds, v.gridMode)
         assertEquals(2, v.viewfinderDivisor)
-        assertEquals(4, v.videoViewfinderDivisor)
         assertTrue(v.showDcpQuickSelect)
         // Output.
         assertEquals("dng.lossless", v.dngCompressionId)
@@ -649,8 +648,7 @@ class SettingsModelTest {
         var persisted: SettingsValues? = null
         val controller = PersistentSettingsController(onValuesChanged = { persisted = it })
         assertEquals(MultiframeMergeAlgorithm.Rexture, controller.state.value.values.multiframeTuning.mergeAlgorithm)
-        // Rawr 17U fork: HDR+ Bracketed (Steve's v26 patch) sits between Ed's two merges.
-        assertEquals(listOf(MultiframeMergeAlgorithm.HdrPlusQuality, MultiframeMergeAlgorithm.HdrPlusBracketed, MultiframeMergeAlgorithm.Rexture), MultiframeMergeAlgorithm.entries)
+        assertEquals(listOf(MultiframeMergeAlgorithm.HdrPlusQuality, MultiframeMergeAlgorithm.Rexture), MultiframeMergeAlgorithm.entries)
 
         controller.dispatch(SetMultiframeMergeAlgorithm(MultiframeMergeAlgorithm.HdrPlusQuality))
 
@@ -688,17 +686,6 @@ class SettingsModelTest {
         assertTrue(v.lookByLens.isEmpty())
     }
 
-    @Test fun teleLensIdsFollowTheProfile() {
-        val base = PersistentSettingsController(onValuesChanged = {}).state.value.values
-        val own = base.copy(lastLensId = "1x 50MP").withLensSelected("4.3x DCG").withOwnLookForActiveLens(true)
-        val v = own.copy(lastLensId = "3.2x 200>50").withTeleLensIds()
-        assertEquals("Tele 200>50", v.lastLensId)
-        assertEquals(setOf("Tele DCG"), v.lookByLens.keys)
-        assertEquals(v, v.withTeleLensIds())
-        val edited = own.copy(lensProfiles = listOf(LensProfile("4.3x DCG", "4")))
-        assertEquals(edited, edited.withTeleLensIds())
-    }
-
     @Test fun multiframeTuningCanBeSetPerLens() {
         val base = PersistentSettingsController(onValuesChanged = {}).state.value
         var state = base.withValues(base.values.copy(lastLensId = "3.2x 200MP"))
@@ -726,11 +713,7 @@ class SettingsModelTest {
         val defaults = MultiframeTuning()
         assertEquals(MultiframeMergeAlgorithm.Rexture, defaults.mergeAlgorithm)
         assertEquals(17, defaults.maxFrames)
-        // Rawr 17U fork: + HDR+ Bracketed's settings (Steve's v26 patch), shown only for that merge.
-        assertEquals(
-            listOf(MultiframeNumericParameter.MaxFrames, MultiframeNumericParameter.BracketEv, MultiframeNumericParameter.BracketFrames,
-                MultiframeNumericParameter.LongFrameEv, MultiframeNumericParameter.UnderFrames, MultiframeNumericParameter.UnderEv),
-            MultiframeSpecs.all.map { it.parameter })
+        assertEquals(listOf(MultiframeNumericParameter.MaxFrames), MultiframeSpecs.all.map { it.parameter })
         assertEquals(17f, MultiframeSpecs.forParameter(MultiframeNumericParameter.MaxFrames).defaultValue)
     }
 

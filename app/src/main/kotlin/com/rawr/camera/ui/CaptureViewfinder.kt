@@ -1,12 +1,7 @@
 package com.rawr.camera.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
@@ -18,7 +13,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -27,7 +21,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.rawr.camera.architecture.ActivateSpotAe
 import com.rawr.camera.architecture.CancelSelfTimer
@@ -55,11 +48,6 @@ internal fun CaptureViewfinder(
      * the viewfinder box itself is taller. Null = this box.
      */
     slotFrame: DpSize? = null,
-    /**
-     * Rawr 17U fork: false when the layout draws the bottom slot itself, under the picture (CaptureLayout,
-     * ValuesBelowPicture); this box then holds no exposure row.
-     */
-    bottomSlotInside: Boolean = true,
     /** Video mode hides the film strip (tonemap strip stays); film engine itself is untouched. */
     forceTonemapStrip: Boolean = false,
     /** Forces the compact strip content (used by the video overlay regardless of layout). */
@@ -98,11 +86,9 @@ internal fun CaptureViewfinder(
         val lookSheetOpen = LookSheetState.open
         androidx.compose.runtime.LaunchedEffect(lookSheetOpen) {
             if (lookSheetOpen && state.whiteBalancePanelOpen) dispatch(ToggleWhiteBalancePanel)
-            if (lookSheetOpen) TeleZoomSheetState.open = false
         }
         androidx.compose.runtime.LaunchedEffect(state.whiteBalancePanelOpen) {
             if (state.whiteBalancePanelOpen) LookSheetState.open = false
-            if (state.whiteBalancePanelOpen) TeleZoomSheetState.open = false
         }
         // The rail shares the right edge with the compact scopes; keep it below them.
         val density = LocalDensity.current
@@ -110,25 +96,11 @@ internal fun CaptureViewfinder(
             val bottom = rightScopeBottom(
                 viewfinderSize.width.toDp(), viewfinderSize.height.toDp(),
                 state.orientation == Orientation.Landscape, state.activeScopes.size,
-                preview.deviceRotationDegrees, topCorner = PanelPlace.sideways
+                preview.deviceRotationDegrees
             )
             if (bottom > 0.dp) bottom + 6.dp else 0.dp
         }
         val popupOpen = focusOnly || modalOpen
-        // Rawr 17U fork: digital zoom, GCam style (settings/model/DigitalZoomSettings.kt): a pinch crops the lens in
-        // use, 1x to 16x. Taps for focus, spot AE and the WB pick map back through the crop.
-        val pinchOn by com.rawr.camera.settings.model.DigitalZoomSettings.enabled.collectAsState()
-        val zooms by com.rawr.camera.settings.model.DigitalZoomSettings.zooms.collectAsState()
-        // Video too (HEVC / APV), not RAW video; set before recording and fixed while it records (the recording reads
-        // it at its start).
-        val rawVideo = state.captureMode == CaptureMode.Video &&
-            com.rawr.camera.video.VideoCodecSettings.codec == com.rawr.camera.video.VideoCodecSettings.Codec.Raw
-        val zoomApplies = pinchOn && !rawVideo
-        val recordingNow = state.captureMode == CaptureMode.Video && quick.locked
-        val pinchActive = zoomApplies && !recordingNow
-        val digitalZoom = if (zoomApplies) zooms[state.selectedLensId] ?: 1f else 1f
-        val latestZoom by rememberUpdatedState(digitalZoom)
-        val latestLens by rememberUpdatedState(state.selectedLensId)
         var quickPanelOpen by remember { mutableStateOf(false) }
         var sheetTab by remember { mutableStateOf(QuickSheetTab.Exposure) }
         var sheetHeightPx by remember { mutableStateOf(0) }
@@ -155,34 +127,7 @@ internal fun CaptureViewfinder(
                 .onSizeChanged { viewfinderSize = it }
                 .then(
                     if (!popupOpen) {
-                        Modifier.pointerInput(pinchActive) {
-                            if (!pinchActive) return@pointerInput
-                            // Two fingers: zoom. Seen before the drag and tap detectors (Initial pass) and consumed,
-                            // so a pinch neither opens the top sheet nor focuses.
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                do {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    if (event.changes.count { it.pressed } >= 2) {
-                                        val factor = event.calculateZoom()
-                                        if (factor != 1f && factor.isFinite()) {
-                                            val max = com.rawr.camera.settings.model.DigitalZoomSettings.MAX
-                                            val before = com.rawr.camera.settings.model.DigitalZoomSettings.zoomOf(latestLens)
-                                            val after = (before * factor).coerceIn(1f, max)
-                                            com.rawr.camera.settings.model.DigitalZoomSettings.set(latestLens, after)
-                                            // A click at each whole step and at both ends.
-                                            if (kotlin.math.floor(before) != kotlin.math.floor(after) ||
-                                                (after == 1f && before > 1f) || (after == max && before < max)
-                                            ) haptics.detent()
-                                        }
-                                        event.changes.forEach { it.consume() }
-                                    }
-                                } while (event.changes.any { it.pressed })
-                                // A pinch that ends under 1.05x goes back to 1x (no "1.0x" chip over a 3% crop).
-                                if (com.rawr.camera.settings.model.DigitalZoomSettings.zoomOf(latestLens) < 1.05f)
-                                    com.rawr.camera.settings.model.DigitalZoomSettings.set(latestLens, 1f)
-                            }
-                        }.pointerInput(swipePx, openSwipePx, state.orientation) {
+                        Modifier.pointerInput(swipePx, openSwipePx, state.orientation) {
                             // Swipe down from the top third opens the top sheet, swipe up closes it. In landscape
                             // "down" as the phone is held runs from the screen's right edge to the left.
                             val landscape = state.orientation == Orientation.Landscape
@@ -223,7 +168,7 @@ internal fun CaptureViewfinder(
                                     }
                                     if (viewfinderSize.width > 0 && viewfinderSize.height > 0) {
                                         haptics.selection()
-                                        val point = offset.toNormalized(viewfinderSize).unzoomed(latestZoom)
+                                        val point = offset.toNormalized(viewfinderSize)
                                         dispatch(if (state.whiteBalancePickArmed) PickWhiteBalanceAt(point) else FocusAt(point))
                                     }
                                 },
@@ -232,7 +177,7 @@ internal fun CaptureViewfinder(
                                         viewfinderSize.width > 0 && viewfinderSize.height > 0
                                     ) {
                                         haptics.longPress()
-                                        dispatch(ActivateSpotAe(offset.toNormalized(viewfinderSize).unzoomed(latestZoom)))
+                                        dispatch(ActivateSpotAe(offset.toNormalized(viewfinderSize)))
                                     }
                                 }
                             )
@@ -251,9 +196,7 @@ internal fun CaptureViewfinder(
         val scopeBottomInset = with(density) {
             val frameHeight = slotFrame?.height ?: viewfinderSize.height.toDp()
             // bottomStackPx already includes the slot's bottom padding.
-            // U6: the controls are beside the picture (PanelPlace): only the corner's margin.
-            if (PanelPlace.below) (viewfinderSize.height.toDp() - frameHeight).coerceAtLeast(0.dp) + 10.dp
-            else (viewfinderSize.height.toDp() - frameHeight).coerceAtLeast(0.dp) + bottomStackPx.toDp() + 6.dp
+            (viewfinderSize.height.toDp() - frameHeight).coerceAtLeast(0.dp) + bottomStackPx.toDp() + 6.dp
         }
         ScopeLayer(state, dispatch, preview, scopeTopInset, scopeBottomInset)
         if (state.whiteBalancePickArmed) {
@@ -268,11 +211,9 @@ internal fun CaptureViewfinder(
             )
         }
         Box(Modifier.matchParentSize().then(if (popupOpen) Modifier else Modifier.zIndex(2f))) {
-            CompositionLocalProvider(LocalViewfinderZoom provides digitalZoom) {
-                if (preview.nativeContent) preview.faceOverlay() else FaceBoxes(state.faceDetections)
-                AfTarget(state, dispatch)
-                SpotAeTarget(state, dispatch)
-            }
+            if (preview.nativeContent) preview.faceOverlay() else FaceBoxes(state.faceDetections)
+            AfTarget(state, dispatch)
+            SpotAeTarget(state, dispatch)
         }
 
         // Wrapper stays a direct child so the focus-only zIndex still lifts the
@@ -280,88 +221,49 @@ internal fun CaptureViewfinder(
         val controlFrameModifier = Modifier
             .align(Alignment.TopCenter)
             .then(if (slotFrame != null) Modifier.size(slotFrame) else Modifier.matchParentSize())
-        // Rawr 17U fork: the digital zoom in use, at the bottom of the picture; a tap goes back to 1x.
-        if (digitalZoom > 1.001f && !state.whiteBalancePanelOpen && !LookSheetState.open) {
-            Box(controlFrameModifier.zIndex(2f), contentAlignment = Alignment.BottomCenter) {
-                val zoomShape = CapturePalette.shape(14.dp)
-                androidx.compose.material3.Text(
-                    if (digitalZoom < 10f) "%.1fx".format(java.util.Locale.ROOT, digitalZoom)
-                    else "%.0fx".format(java.util.Locale.ROOT, digitalZoom),
-                    color = CaptureFlat.text,
-                    fontFamily = CaptureMono,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    modifier = Modifier
-                        .padding(
-                            bottom = if (bottomSlotInside) {
-                                CaptureDimens.ViewfinderBottomPadding + StripDimens.ParamRowHeight + 14.dp
-                            } else {
-                                12.dp
-                            }
-                        )
-                        .flatSheet(zoomShape)
-                        .clickable(enabled = !recordingNow) {
-                            haptics.selection()
-                            com.rawr.camera.settings.model.DigitalZoomSettings.set(state.selectedLensId, 1f)
-                        }
-                        .testTag("digital_zoom_chip")
-                        .padding(horizontal = 12.dp, vertical = 5.dp)
-                        .uprightInLandscape(state.orientation)
-                )
-            }
-        }
-        if (bottomSlotInside) {
-            Box(
-                controlFrameModifier
-                    .then(if (focusOnly) Modifier.zIndex(21f) else Modifier)
-            ) {
-                ViewfinderBottomSlot(
-                    state = state,
-                    dispatch = dispatch,
-                    renderProfiles = renderProfiles,
-                    onSelectRenderProfile = onSelectRenderProfile,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .onSizeChanged { bottomStackPx = it.height }
-                        .padding(
-                            start = CaptureDimens.ViewfinderHorizontalPadding,
-                            end = CaptureDimens.ViewfinderHorizontalPadding,
-                            bottom = CaptureDimens.ViewfinderBottomPadding
-                        ),
-                    forceCompact = forceCompact,
-                    forceTonemapStrip = forceTonemapStrip,
-                    filmQuick = filmQuick,
-                    onFilmEvent = onFilmEvent,
-                    quick = quick,
-                    onQuickEvent = onQuickEvent,
-                    railTopLimit = railTopLimit
-                )
-            }
+        Box(
+            controlFrameModifier
+                .then(if (focusOnly) Modifier.zIndex(21f) else Modifier)
+        ) {
+            ViewfinderBottomSlot(
+                state = state,
+                dispatch = dispatch,
+                renderProfiles = renderProfiles,
+                onSelectRenderProfile = onSelectRenderProfile,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { bottomStackPx = it.height }
+                    .padding(
+                        start = CaptureDimens.ViewfinderHorizontalPadding,
+                        end = CaptureDimens.ViewfinderHorizontalPadding,
+                        bottom = CaptureDimens.ViewfinderBottomPadding
+                    ),
+                forceCompact = forceCompact,
+                forceTonemapStrip = forceTonemapStrip,
+                filmQuick = filmQuick,
+                onFilmEvent = onFilmEvent,
+                quick = quick,
+                onQuickEvent = onQuickEvent,
+                railTopLimit = railTopLimit
+            )
         }
 
         if (popupOpen) {
             // Focus bottom controls sit above the scrim (z21 vs z20) so they stay
             // interactive; taps on the image area still dismiss. Modal palettes
             // keep full coverage.
-            var scrimCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
             Box(
                 Modifier
                     .matchParentSize()
                     .zIndex(20f)
-                    .onGloballyPositioned { scrimCoords = it }
                     .pointerInput(
                         state.focus.selectorOpen,
                         state.monitorPanelOpen,
                         state.whiteBalancePanelOpen
                     ) {
                         detectTapGestures(
-                            onTap = { at ->
-                                // Rawr 17U fork: a tap on the TELE cell under the WB scrim switches to the TELE sheet.
-                                val root = scrimCoords?.takeIf { it.isAttached }?.localToRoot(at)
-                                if (state.whiteBalancePanelOpen && root != null &&
-                                    TeleZoomSheetState.cellBounds?.contains(root) == true
-                                ) TeleZoomSheetState.open = true
+                            onTap = {
                                 if (state.focus.selectorOpen) dispatch(CloseFocusSelector)
                                 if (state.monitorPanelOpen) dispatch(ToggleMonitorPanel)
                                 if (state.whiteBalancePanelOpen) dispatch(ToggleWhiteBalancePanel)
@@ -375,8 +277,7 @@ internal fun CaptureViewfinder(
             // bleeds below it. Keep the wrapper above the full-preview dismiss scrim.
             Box(controlFrameModifier.zIndex(21f)) {
                 val paletteModifier = Modifier.topBarPaletteModifier(state, this)
-                // U6: held sideways with the panel beside the picture, CaptureLayout opens it under the turned top bar.
-                if (state.monitorPanelOpen && !PanelPlace.sideways) {
+                if (state.monitorPanelOpen) {
                     // Scrolls rather than clipping its last row: the stack is taller than a short
                     // control frame once VF CONTROLS carries the lens bar options.
                     Column(
@@ -389,9 +290,7 @@ internal fun CaptureViewfinder(
                         }
                     }
                 }
-                // U5: with the values under the picture the portrait WB strip opens in the controls' room (CompactStripStack).
-                // U6: held sideways the panel beside the picture holds it too (CaptureLayout landscapePanel).
-                if (state.whiteBalancePanelOpen && !PanelPlace.below) {
+                if (state.whiteBalancePanelOpen) {
                     if (state.orientation == Orientation.Landscape) {
                         WhiteBalancePanel(state, dispatch, paletteModifier)
                     } else {
@@ -405,14 +304,8 @@ internal fun CaptureViewfinder(
                                 .padding(
                                     start = CaptureDimens.ViewfinderHorizontalPadding,
                                     end = CaptureDimens.ViewfinderHorizontalPadding,
-                                    // The exposure row under the picture (regrouped screen): the strip sits at
-                                    // the picture's bottom edge, not above a row that is no longer there.
-                                    bottom = if (bottomSlotInside) {
-                                        CaptureDimens.ViewfinderBottomPadding + StripDimens.ParamRowHeight +
-                                            CaptureDimens.ControlGap
-                                    } else {
+                                    bottom = CaptureDimens.ViewfinderBottomPadding + StripDimens.ParamRowHeight +
                                         CaptureDimens.ControlGap
-                                    }
                                 )
                         )
                     }
@@ -420,14 +313,6 @@ internal fun CaptureViewfinder(
             }
         }
         if (state.captureFlash) Box(Modifier.matchParentSize().background(Color.White.copy(alpha = .12f)))
-        // Rawr 17U fork: the TELE control on the right edge (Wheel / Dial / Rocker, Settings > Tele Zoom Control).
-        if (TeleZoomSheetState.edgeShown && !TeleZoomSheetState.style.aboveRow &&
-            state.teleZoomAvailable() && !state.whiteBalancePanelOpen
-        ) {
-            Box(controlFrameModifier.zIndex(4f), contentAlignment = Alignment.CenterEnd) {
-                TeleEdgeControl(state, dispatch, Modifier.padding(end = 6.dp))
-            }
-        }
         Box(controlFrameModifier.zIndex(3f)) {
             androidx.compose.animation.AnimatedVisibility(
                 visible = quickPanelOpen && !popupOpen,
@@ -481,11 +366,6 @@ internal fun CaptureViewfinder(
             } else if (state.capabilities.profileError.isNotEmpty()) {
                 ProfileErrorNotice(state.capabilities.profileError, state.orientation, Modifier.align(Alignment.Center))
             }
-            HdrBracketedNotice(
-                active = state.hdrPlusBracketedActive,
-                orientation = state.orientation,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 16.dp)
-            )
             // One status pill for every capture wait, in one place: moving it
             // while it fades out left an empty pill behind.
             ScrubReadoutOverlay(Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
@@ -579,16 +459,6 @@ internal fun ViewfinderBottomSlot(
 }
 
 private fun Modifier.topBarPaletteModifier(state: CaptureUiState, scope: BoxScope): Modifier = with(scope) { when {
-    // Rawr 17U fork, U6: held sideways with the panel beside the picture, what the top bar opens hangs from the top of
-    // the picture as the phone is held, centred.
-    PanelPlace.sideways && state.orientation == Orientation.Landscape -> {
-        if (DeviceLandscapeSide.turnDegrees > 0f) {
-            this@topBarPaletteModifier.align(Alignment.CenterEnd).padding(end = 12.dp)
-        } else {
-            this@topBarPaletteModifier.align(Alignment.CenterStart).padding(start = 12.dp)
-        }
-    }
-
     // Without scopes the palette hangs from the top of the frame (it used to float mid-frame).
     state.activeScopes.isEmpty() -> {
         this@topBarPaletteModifier.align(Alignment.TopCenter).padding(top = 12.dp)
@@ -616,7 +486,3 @@ private fun Offset.toNormalized(size: androidx.compose.ui.unit.IntSize) = Normal
     x = x / size.width,
     y = y / size.height
 )
-
-/** Rawr 17U fork: a point on the zoomed viewfinder in whole-frame coordinates (the crop is centred). */
-private fun NormalizedPoint.unzoomed(zoom: Float): NormalizedPoint =
-    if (zoom <= 1.001f) this else NormalizedPoint(x = .5f + (x - .5f) / zoom, y = .5f + (y - .5f) / zoom)

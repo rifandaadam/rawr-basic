@@ -1,10 +1,6 @@
 package com.rawr.camera.settings.ui
 
 import androidx.compose.runtime.Composable
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.mutableStateOf
-import com.rawr.camera.storage.launchPicker
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -17,7 +13,6 @@ import com.rawr.camera.settings.model.VideoAudioRoute
 import com.rawr.camera.settings.model.VideoAudioSource
 import com.rawr.camera.settings.model.VideoBitrateMode
 import com.rawr.camera.settings.model.VideoEncoderConfig
-import com.rawr.camera.video.VideoCodecSettings
 import com.rawr.camera.video.VideoEncoderCapabilities
 import com.rawr.camera.video.VideoResolutionMode
 
@@ -33,7 +28,7 @@ internal fun VideoEncoderSettings(state: SettingsUiState, dispatch: SettingsDisp
     SettingsPageContainer(testTag = SettingsTestTags.sectionRoot("VideoEncoder")) {
         SettingsGroup(
             title = "Video",
-            description = "Encoder settings apply to the next recording. Some HEVC encoders ignore B-frame limits; the recording monitor shows the actual GOP."
+            description = "HEVC settings apply to the next recording. Some encoders ignore B-frame limits; the recording monitor shows the actual GOP."
         ) {
             SettingsRow(
                 "Aspect ratio",
@@ -47,107 +42,56 @@ internal fun VideoEncoderSettings(state: SettingsUiState, dispatch: SettingsDisp
             )
             if (state.values.videoLogEnabled) SettingsRow("10-bit", value = "Required by LOG")
             else CompactChoiceRow(listOf(10, 8), encoder.bitDepth, { "$it-bit" }) { set(encoder.copy(bitDepth = it)) }
-            // Rawr 17U fork: HEVC or APV (VideoCodecSettings), on phones with a hardware APV encoder.
-            val apvSupported = remember { com.rawr.camera.video.VideoCodecSettings.hasHardwareApvEncoder() }
-            val codecs = VideoCodecSettings
-            val apvOn = apvSupported && codecs.codec == VideoCodecSettings.Codec.Apv
-            val rawOn = codecs.codec == VideoCodecSettings.Codec.Raw
-            run {
+            SettingDivider()
+            SettingsRow("Bitrate mode")
+            CompactChoiceRow(
+                VideoBitrateMode.entries.filter { it.wireValue in supportedModes || it == encoder.bitrateMode },
+                encoder.bitrateMode,
+                { it.label }
+            ) { set(encoder.copy(bitrateMode = it)) }
+            VideoResolutionMode.entries.forEach { mode ->
                 SettingDivider()
-                SettingsRow(
-                    "Codec",
-                    value = codecs.codec.label,
-                    supportingText = (if (apvSupported) "APV (Advanced Professional Video): 4:2:2 10-bit, every frame " +
-                        "a key frame, on this phone's hardware encoder - for grading and editing. Files are large " +
-                        "(4K60 about 14 GB a minute) and open in DaVinci Resolve, FFmpeg and Klipp.\n" else "") +
-                        "RAW (testing): the sensor's frames as the lens reads them (Open Gate on a 4:3 lens), " +
-                        "losslessly compressed, with the sound, to one .rraw file in Documents/Rawr RAW - about " +
-                        "11 GB a minute at 4096x3072 30 fps. At 60 fps it records 3408x2560 (the 4:3 Open Gate area of the " +
-                        "60 fps sensor mode), about 17 GB a minute: the phone's storage keeps up for about 2 minutes in a row, " +
-                        "then needs a few minutes' pause (BUFFER next to REC warns before frames are lost). 30 fps keeps up: " +
-                        "a 20-minute take (205 GB) lost no frame. " +
-                        "Convert a clip to CinemaDNG (a folder of DNGs and a WAV) below."
-                )
-                CompactChoiceRow(VideoCodecSettings.available(), codecs.codec, { it.label }) { codecs.setCodec(context, it) }
-            }
-            if (rawOn) {
-                SettingDivider()
-                SettingsRow("RAW video", value = "Lossless JPEG (LJ92), no bitrate to set",
-                    supportingText = "The bit depth, bitrate, LOG and look settings below are for HEVC and APV; " +
-                        "RAW keeps the sensor data as it is.")
-                RawVideoConvertRows()
-            } else if (apvOn) {
-                SettingDivider()
-                SettingsRow(
-                    "APV bitrate",
-                    value = "4K30 ${codecs.apvMbps(3840, 2160, 30)} · 4K60 ${codecs.apvMbps(3840, 2160, 60)} Mbps",
-                    supportingText = "In bits per pixel per frame, so it follows the size and frame rate (1080p, 4K, " +
-                        "Open Gate). 3.7 is about the rate APV records at through the camera app's encoder; at most " +
-                        "2.1 Gb/s. The encoder uses less when the picture needs less."
-                )
                 StandaloneNumericSliderRow(
-                    identity = "apv_bpp",
-                    label = "Bits per pixel",
-                    minimum = VideoCodecSettings.MIN_BPP,
-                    maximum = VideoCodecSettings.MAX_BPP,
-                    step = 0.1f,
-                    decimals = 1,
-                    value = codecs.apvBpp,
-                    defaultValue = VideoCodecSettings.DEFAULT_BPP,
-                    unit = " bpp"
-                ) { codecs.setApvBpp(context, it) }
-            } else {
-                SettingDivider()
-                SettingsRow("Bitrate mode")
-                CompactChoiceRow(
-                    VideoBitrateMode.entries.filter { it.wireValue in supportedModes || it == encoder.bitrateMode },
-                    encoder.bitrateMode,
-                    { it.label }
-                ) { set(encoder.copy(bitrateMode = it)) }
-                VideoResolutionMode.entries.forEach { mode ->
-                    SettingDivider()
-                    StandaloneNumericSliderRow(
-                        identity = "video_bitrate_${mode.name}",
-                        label = "${mode.label} bitrate",
-                        minimum = VideoEncoderConfig.MIN_BITRATE_MBPS.toFloat(),
-                        maximum = maxBitrateMbps.toFloat(),
-                        step = 1f,
-                        decimals = 0,
-                        value = encoder.bitrateMbps(mode).toFloat(),
-                        defaultValue = VideoEncoderConfig().bitrateMbps(mode).toFloat(),
-                        unit = " Mbps",
-                        enabled = encoder.bitrateMode != VideoBitrateMode.Cq
-                    ) { set(encoder.withBitrateMbps(mode, it.toInt())) }
-                }
-                SettingDivider()
-                val interval = encoder.keyframeInterval
-                val frames = interval.frames(30)
-                SettingsRow(
-                    "I-frame interval",
-                    value = if (frames <= 1) "Every frame"
-                    else "${if (interval.wireValue == 1) "0.5" else "${interval.wireValue / 2}"} s · ${interval.frames(24)} / $frames frames"
-                )
-                CompactChoiceRow(KeyframeInterval.entries, interval, { it.label }) {
-                    set(encoder.copy(keyframeInterval = it))
-                }
-                SettingDivider()
-                if (frames <= 1) SettingsRow("Max B-frames", value = "Off with All-I")
-                else {
-                    SettingsRow(
-                        "Max B-frames",
-                        value = if (encoder.maxBFrames < 0) "Auto" else "${encoder.maxBFrames}",
-                        supportingText = if (bFramesProduced == false && encoder.maxBFrames != 0)
-                            "This phone's encoder made no B-frames in your last recording; it records I and P frames only." else null
-                    )
-                    CompactChoiceRow(
-                        VideoEncoderConfig.MAX_B_FRAME_CHOICES,
-                        encoder.maxBFrames,
-                        { if (it < 0) "Auto" else "$it" }
-                    ) { set(encoder.copy(maxBFrames = it)) }
-                }
-                SettingDivider()
-                SettingsRow("GOP at 30 fps", value = VideoEncoderConfig.gopPattern(frames, encoder.maxBFrames))
+                    identity = "video_bitrate_${mode.name}",
+                    label = "${mode.label} bitrate",
+                    minimum = VideoEncoderConfig.MIN_BITRATE_MBPS.toFloat(),
+                    maximum = maxBitrateMbps.toFloat(),
+                    step = 1f,
+                    decimals = 0,
+                    value = encoder.bitrateMbps(mode).toFloat(),
+                    defaultValue = VideoEncoderConfig().bitrateMbps(mode).toFloat(),
+                    unit = " Mbps",
+                    enabled = encoder.bitrateMode != VideoBitrateMode.Cq
+                ) { set(encoder.withBitrateMbps(mode, it.toInt())) }
             }
+            SettingDivider()
+            val interval = encoder.keyframeInterval
+            val frames = interval.frames(30)
+            SettingsRow(
+                "I-frame interval",
+                value = if (frames <= 1) "Every frame"
+                else "${if (interval.wireValue == 1) "0.5" else "${interval.wireValue / 2}"} s · ${interval.frames(24)} / $frames frames"
+            )
+            CompactChoiceRow(KeyframeInterval.entries, interval, { it.label }) {
+                set(encoder.copy(keyframeInterval = it))
+            }
+            SettingDivider()
+            if (frames <= 1) SettingsRow("Max B-frames", value = "Off with All-I")
+            else {
+                SettingsRow(
+                    "Max B-frames",
+                    value = if (encoder.maxBFrames < 0) "Auto" else "${encoder.maxBFrames}",
+                    supportingText = if (bFramesProduced == false && encoder.maxBFrames != 0)
+                        "This phone's encoder made no B-frames in your last recording; it records I and P frames only." else null
+                )
+                CompactChoiceRow(
+                    VideoEncoderConfig.MAX_B_FRAME_CHOICES,
+                    encoder.maxBFrames,
+                    { if (it < 0) "Auto" else "$it" }
+                ) { set(encoder.copy(maxBFrames = it)) }
+            }
+            SettingDivider()
+            SettingsRow("GOP at 30 fps", value = VideoEncoderConfig.gopPattern(frames, encoder.maxBFrames))
         }
         RecordingDndGroup()
         StabilisationGroup()
@@ -296,52 +240,4 @@ private fun StabilisationGroup() {
             com.rawr.camera.video.StabilizerSensor.setLevelHorizon(context, it)
         }
     }
-}
-
-/** Rawr 17U fork: RAW video clips to CinemaDNG (RawVideoConversion). */
-@Composable
-private fun RawVideoConvertRows() {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val conversion = com.rawr.camera.video.RawVideoConversion
-    val state by conversion.state.collectAsState()
-    var lj92 by remember { mutableStateOf(conversion.compressed(context)) }
-    // The list is read off the main thread: the MediaStore query can take seconds when the media provider is busy
-    // (after large recordings or deletions), and on the main thread it froze the page until Android offered to
-    // close the app.
-    val clips by androidx.compose.runtime.produceState(
-        initialValue = emptyList<com.rawr.camera.video.RawVideoConversion.Clip>(), state.running
-    ) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { conversion.clips(context).take(12) }
-    }
-    val picker = rememberLauncherForActivityResult(com.rawr.camera.storage.PickFile()) { uri ->
-        if (uri != null) conversion.start(context, conversion.clipFromUri(context, uri))
-    }
-    SettingDivider()
-    SettingsRow("CinemaDNG", value = if (lj92) "Lossless JPEG (as recorded)" else "Uncompressed",
-        supportingText = "Each frame becomes a DNG with its own levels, white balance, ISO and shutter, in " +
-            "Documents/Rawr RAW/<clip>_CinemaDNG, with the sound as a WAV of the same length. Lossless JPEG keeps the " +
-            "recording's size and opens in DaVinci Resolve and Adobe apps; uncompressed (about 2.5x larger) is for " +
-            "apps that do not read compressed DNG.")
-    CompactChoiceRow(listOf(true, false), lj92, { if (it) "Lossless JPEG" else "Uncompressed" }) {
-        lj92 = it
-        conversion.setCompressed(context, it)
-    }
-    if (state.running) {
-        SettingDivider()
-        SettingsRow("Converting ${state.clip}",
-            value = if (state.total > 0) "${state.done} of ${state.total} frames - tap to cancel" else state.message,
-            onClick = { conversion.cancel() })
-    } else if (state.message.isNotEmpty()) {
-        SettingDivider()
-        SettingsRow(state.clip, value = state.message)
-    }
-    clips.forEach { clip ->
-        SettingDivider()
-        SettingsRow(clip.name, value = "%.1f GB - tap to convert".format(clip.bytes / 1e9), enabled = !state.running,
-            onClick = { conversion.start(context, clip) })
-    }
-    SettingDivider()
-    SettingsRow("Convert another .rraw", value = if (clips.isEmpty()) "No clips of this install found" else "Pick a file",
-        enabled = !state.running,
-        onClick = { picker.launchPicker(context, arrayOf("application/octet-stream", "*/*")) })
 }

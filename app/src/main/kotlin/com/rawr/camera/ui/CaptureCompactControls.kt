@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -177,27 +176,9 @@ private fun CompactStripStack(
                 modifier = Modifier.fillMaxWidth()
             )
         }
-        // Rawr 17U fork, U5: with the values under the picture an open sheet takes the tiles' room (PanelPlace).
-        // The portrait WB strip too: in the same room, in place of the tiles.
-        val wbBelow = PanelPlace.below && state.whiteBalancePanelOpen &&
-            state.orientation != com.rawr.camera.model.Orientation.Landscape
-        val panelBelow = (PanelPlace.below && LookSheetState.open && quick.showLook) || wbBelow
-        if (wbBelow) WhiteBalanceSheet(state, dispatch, Modifier.fillMaxWidth().padding(bottom = CaptureDimens.ControlGap))
-        LaunchedEffect(panelBelow) { if (panelBelow) SliderBar.close() }
-        if (quick.showExposure && !panelBelow) {
-            // Rawr 17U fork: the TELE sheet (tele optical zoom), above the row like the WB strip.
-            if (!(SliderBar.inControls && !TeleZoomSheetState.alwaysOn) && TeleZoomSheetState.barShown && TeleZoomSheetState.style.aboveRow &&
-                state.teleZoomAvailable() && !state.whiteBalancePanelOpen && !LookSheetState.open
-            ) {
-                TeleZoomSheet(
-                    state, dispatch,
-                    Modifier.fillMaxWidth()
-                        .padding(horizontal = CaptureDimens.CompactParamRowEdgeInset)
-                        .padding(bottom = CaptureDimens.ControlGap)
-                )
-            }
+        if (quick.showExposure) {
             // Single-tap slider bar (ISO / SS / EV / WB / focus) sits right above the row it edits.
-            if (!SliderBar.inControls) SliderBarView()
+            SliderBarView()
             CompactParamRow(
                 state = state,
                 dispatch = dispatch,
@@ -243,35 +224,6 @@ internal fun CompactParamRow(
     onToggleLook: (() -> Unit)? = null
 ) {
     val weights = CaptureDimens.CompactParamColumnWeights
-    // Rawr 17U fork, U6: in the narrow panel beside the picture the five values take two rows (ISO, shutter, EV /
-    // WB, focus, tele).
-    if (PanelPlace.sideways && oneLine) {
-        androidx.compose.runtime.CompositionLocalProvider(LocalCompactParamOneLine provides true) {
-            Column(
-                modifier.fillMaxWidth().padding(horizontal = CaptureDimens.CompactParamRowEdgeInset)
-                    .testTag(CaptureTestTags.COMPACT_PARAM_ROW),
-                verticalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)
-            ) {
-                Row(Modifier.fillMaxWidth().height(36.dp), horizontalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)) {
-                    Box(Modifier.weight(1f).fillMaxHeight()) {
-                        CompactExposureButton(ExposureParameter.Iso, state, dispatch, Modifier.fillMaxSize())
-                        PriorityToggleBadge(ExposureParameter.Iso, state, dispatch, Modifier.align(Alignment.TopStart))
-                    }
-                    Box(Modifier.weight(1f).fillMaxHeight()) {
-                        CompactExposureButton(ExposureParameter.Shutter, state, dispatch, Modifier.fillMaxSize())
-                        PriorityToggleBadge(ExposureParameter.Shutter, state, dispatch, Modifier.align(Alignment.TopStart))
-                    }
-                    CompactExposureButton(ExposureParameter.Ev, state, dispatch, Modifier.weight(1f).fillMaxHeight())
-                }
-                Row(Modifier.fillMaxWidth().height(36.dp), horizontalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)) {
-                    CompactWbButton(state, dispatch, Modifier.weight(1f).fillMaxHeight())
-                    CompactFocusButton(state, dispatch, Modifier.weight(1f).fillMaxHeight())
-                    if (state.teleZoomAvailable()) CompactTeleZoomButton(state, dispatch, Modifier.weight(1f).fillMaxHeight())
-                }
-            }
-        }
-        return
-    }
     // 17U: one thin line (values only) with the LOOK toggle as the last cell.
     androidx.compose.runtime.CompositionLocalProvider(LocalCompactParamOneLine provides oneLine) {
     Row(
@@ -282,20 +234,11 @@ internal fun CompactParamRow(
             .testTag(CaptureTestTags.COMPACT_PARAM_ROW),
         horizontalArrangement = Arrangement.spacedBy(CaptureDimens.ControlGap)
     ) {
-        // Rawr 17U fork: the S/I priority switch's tab sits on the fixed cell (Settings > Photo > Capture > S/I Toggle).
-        Box(Modifier.weight(weights[0]).fillMaxHeight()) {
-            CompactExposureButton(ExposureParameter.Iso, state, dispatch, Modifier.fillMaxSize())
-            PriorityToggleBadge(ExposureParameter.Iso, state, dispatch, Modifier.align(Alignment.TopStart))
-        }
-        Box(Modifier.weight(weights[1]).fillMaxHeight()) {
-            CompactExposureButton(ExposureParameter.Shutter, state, dispatch, Modifier.fillMaxSize())
-            PriorityToggleBadge(ExposureParameter.Shutter, state, dispatch, Modifier.align(Alignment.TopStart))
-        }
+        CompactExposureButton(ExposureParameter.Iso, state, dispatch, Modifier.weight(weights[0]).fillMaxHeight())
+        CompactExposureButton(ExposureParameter.Shutter, state, dispatch, Modifier.weight(weights[1]).fillMaxHeight())
         CompactExposureButton(ExposureParameter.Ev, state, dispatch, Modifier.weight(weights[2]).fillMaxHeight())
         CompactWbButton(state, dispatch, Modifier.weight(weights[3]).fillMaxHeight())
         CompactFocusButton(state, dispatch, Modifier.weight(weights[4]).fillMaxHeight())
-        // Rawr 17U fork: the tele's optical zoom (75 to 100 mm), only on the lenses that move the optics.
-        if (state.teleZoomAvailable()) CompactTeleZoomButton(state, dispatch, Modifier.weight(weights[2]).fillMaxHeight())
         if (onToggleLook != null) LookToggleCell(lookOpen, onToggleLook, Modifier.weight(0.95f).fillMaxHeight())
     }
     }

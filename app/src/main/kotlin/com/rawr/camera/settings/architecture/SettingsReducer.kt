@@ -108,12 +108,11 @@ object SettingsReducer {
             SettingsDestination.Section(SettingsSection.RawHub)
         }
 
-        SettingsSection.Experimental, SettingsSection.Debug, SettingsSection.Renderer, SettingsSection.About,
-        SettingsSection.Backup -> {
+        SettingsSection.Experimental, SettingsSection.Debug, SettingsSection.Renderer, SettingsSection.About -> {
             SettingsDestination.Section(SettingsSection.SystemHub)
         }
 
-        SettingsSection.Monitoring, SettingsSection.ControlStyle, SettingsSection.PhotographyKit -> {
+        SettingsSection.Monitoring, SettingsSection.ControlStyle -> {
             SettingsDestination.Section(
                 SettingsSection.DisplayControls
             )

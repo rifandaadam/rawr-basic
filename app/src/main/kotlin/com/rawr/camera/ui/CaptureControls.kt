@@ -1,8 +1,5 @@
 package com.rawr.camera.ui
 
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.layout
-
 import com.rawr.camera.i18n.tr
 import android.net.Uri
 import android.util.Size
@@ -97,17 +94,8 @@ internal fun CaptureControls(
     onToggleVideoRecording: () -> Unit = {},
     /** Transparent background for floating over a bleeding viewfinder (16:9 video, 3:2/16:9 photo). */
     overlay: Boolean = false,
-    /**
-     * Rawr 17U fork: smaller gaps around the lens, shutter and mode rows (compact layout), for the layout that keeps
-     * the exposure row under the picture (CaptureLayout, ValuesBelowPicture): 20 dp less in all.
-     */
-    tight: Boolean = false,
-    /** Rawr 17U fork, U5: a FILM / LOOK sheet is open in the lens row's room (PanelPlace): the row gives way. */
-    panelOpen: Boolean = false,
     /** Lens and mode selectors fade out while recording (17U clean recording view). */
-    selectorsAlpha: Float = 1f,
-    /** Rawr 17U fork, U6: video whose picture ends at the panel (Open Gate): the panel holds the recording clock. */
-    openGatePanel: Boolean = false
+    selectorsAlpha: Float = 1f
 ) {
     val isVideo = state.captureMode == CaptureMode.Video
     // Lens switching and mode switching are disabled while a video recording
@@ -121,92 +109,21 @@ internal fun CaptureControls(
         Column(
             modifier
                 .background(if (overlay) Color.Transparent else CaptureColors.Surface)
-                // U6: the panel beside the picture is narrow; its rows keep 4 dp from its sides.
-                .padding(horizontal = if (PanelPlace.sideways) 4.dp else 12.dp),
+                .padding(horizontal = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Rawr 17U fork, regrouped capture screen: the tape of the value in hand opens here, in place of the lens
-            // row (which keeps its room, hidden), so the picture stays whole.
-            androidx.compose.runtime.SideEffect { SliderBar.inControls = tight }
-            val teleTape = tight && SliderBar.spec == null && !TeleZoomSheetState.alwaysOn && TeleZoomSheetState.barShown &&
-                TeleZoomSheetState.style.aboveRow && state.teleZoomAvailable() && !state.whiteBalancePanelOpen &&
-                !LookSheetState.open
-            val tape = ((tight && SliderBar.spec != null) || teleTape) && !panelOpen
-            Box(
-                Modifier.fillMaxWidth()
-                    .onGloballyPositioned { if (tight) PanelPlace.lensRowPx = it.size.height }
-                    .padding(top = if (tight) 4.dp else 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                LensAndDcpSelector(
-                    dcp = dcp,
-                    onSelectDcp = onSelectDcp,
-                    grouped = true,
-                    state = state,
-                    dispatch = dispatch,
-                    onOpenLensSettings = onOpenLensSettings,
-                    enabled = !recordingLock && !tape && !panelOpen,
-                    modifier = Modifier.graphicsLayer { alpha = if (tape || panelOpen) 0f else selectorsAlpha }
-                )
-                if (tape) {
-                    Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { } }) {
-                        if (teleTape) TeleZoomSheet(state, dispatch, Modifier.fillMaxSize(), inPlace = true)
-                        else SliderBarView(Modifier.fillMaxSize(), inPlace = true)
-                    }
-                }
-            }
-            if (PanelPlace.sideways) {
-                // U6, the narrow panel beside the picture. Photo: multiframe, FILM and LOOK in one row, then the
-                // gallery and the shutter. Open Gate video (Paulo's pick, option B): a large time code with the
-                // recording time left, then the sound meter, the record button and LOOK. The PHOTO / VIDEO strip
-                // sits lower, the spare length around the shutter row.
-                val openGateVideo = isVideo && openGatePanel
-                if (!isVideo) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PhotoLookToggles(state, dispatch, onOpenFilmSimSettings, onOpenMultiframeSettings)
-                        LookSheetButton(Modifier.graphicsLayer { alpha = selectorsAlpha })
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                if (openGateVideo) RecordingClock(videoControls)
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (!isVideo) {
-                        Thumbnail(state = state, imageUri = latestImageUri, onClick = onOpenLatestImage,
-                            onLongClick = onOpenRenderer, modifier = Modifier, size = 52.dp)
-                    } else if (openGateVideo) {
-                        Box(Modifier.width(52.dp).height(100.dp), contentAlignment = Alignment.Center) {
-                            AudioMeter(videoControls.audio, recording = videoControls.recording,
-                                modifier = Modifier.uprightMeter())
-                        }
-                    }
-                    if (isVideo) {
-                        VideoRecordButton(state = videoControls, orientation = state.orientation,
-                            onClick = onToggleVideoRecording, countingDown = state.selfTimerRemainingMs != null)
-                    } else {
-                        Shutter(dispatch = dispatch, modifier = Modifier, countingDown = state.selfTimerRemainingMs != null,
-                            longExposure = state.longExposure)
-                    }
-                    if (isVideo) LookSheetButton(Modifier.graphicsLayer { alpha = selectorsAlpha })
-                    else Spacer(Modifier.size(52.dp))
-                }
-                Spacer(Modifier.weight(1f))
-                ModeSelectorStrip(
-                    state = state,
-                    dispatch = dispatch,
-                    enabled = !recordingLock,
-                    modifier = Modifier.padding(bottom = 2.dp).graphicsLayer { alpha = selectorsAlpha }
-                )
-            } else {
+            LensAndDcpSelector(
+                dcp = dcp,
+                onSelectDcp = onSelectDcp,
+                grouped = true,
+                state = state,
+                dispatch = dispatch,
+                onOpenLensSettings = onOpenLensSettings,
+                enabled = !recordingLock,
+                modifier = Modifier.padding(top = 10.dp).graphicsLayer { alpha = selectorsAlpha }
+            )
             Row(
-                Modifier.fillMaxWidth().padding(top = if (tight) 6.dp else 12.dp, bottom = if (tight) 4.dp else 8.dp),
+                Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -254,9 +171,8 @@ internal fun CaptureControls(
                 state = state,
                 dispatch = dispatch,
                 enabled = !recordingLock,
-                modifier = Modifier.padding(bottom = if (tight) 2.dp else 6.dp).graphicsLayer { alpha = selectorsAlpha }
+                modifier = Modifier.padding(bottom = 6.dp).graphicsLayer { alpha = selectorsAlpha }
             )
-            }
         }
         return
     }
@@ -315,7 +231,6 @@ private fun PhotoLookToggles(
             icon = Icons.Outlined.BurstMode,
             label = when (state.multiframeAlgorithm) {
                 com.rawr.camera.settings.model.MultiframeMergeAlgorithm.HdrPlusQuality -> "HDR+ Q"
-                com.rawr.camera.settings.model.MultiframeMergeAlgorithm.HdrPlusBracketed -> "HDR+ B"
                 com.rawr.camera.settings.model.MultiframeMergeAlgorithm.Rexture -> "REXTURE"
             },
             active = state.experimentalMultiframeEnabled,
@@ -364,8 +279,7 @@ internal fun LensSelector(
         modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(if (buttons) 6.dp else 3.dp)
     ) {
-        // Rawr 17U fork: one tele button (TeleOpticalZoom.visibleLenses).
-        com.rawr.camera.model.TeleOpticalZoom.visibleLenses(state.capabilities.lenses).forEach { lens ->
+        state.capabilities.lenses.forEach { lens ->
             val lensSelected = state.selectedLensId == lens.id
             val buttonShape = RoundedCornerShape(10.dp)
             Box(
@@ -375,16 +289,16 @@ internal fun LensSelector(
                     .then(
                         if (buttons) {
                             Modifier
-                                .flatPanel(
+                                .background(
                                     if (lensSelected) {
                                         CaptureColors.Accent.copy(alpha = if (enabled) 1f else .45f)
                                     } else {
-                                        CaptureFlat.fill(Color(0xFF141414))
+                                        Color(0xFF141414)
                                     },
                                     buttonShape
                                 ).border(
                                     1.dp,
-                                    if (lensSelected) Color.Transparent else CaptureFlat.outline(Color(0xFF262626)),
+                                    if (lensSelected) Color.Transparent else Color(0xFF262626),
                                     buttonShape
                                 )
                         } else {
@@ -421,7 +335,7 @@ internal fun LensSelector(
             ) {
                 if (buttons) {
                     // "3.2x 50MP": the zoom on top, the rest below in small mono.
-                    val name = com.rawr.camera.model.TeleOpticalZoom.displayName(lens, state.teleZoomMm).trim()
+                    val name = lens.displayName.trim()
                     val split = name.indexOf(' ')
                     val top = if (split > 0) name.substring(0, split) else name
                     val bottom = if (split > 0) name.substring(split + 1).trim() else ""
@@ -452,7 +366,7 @@ internal fun LensSelector(
                     }
                 } else {
                 Text(
-                    com.rawr.camera.model.TeleOpticalZoom.displayName(lens, state.teleZoomMm),
+                    lens.displayName,
                     color =
                         if (state.selectedLensId ==
                             lens.id
@@ -489,7 +403,7 @@ internal fun ModeSelectorStrip(
     Row(
         modifier
             .testTag(CaptureTestTags.MODE_SELECTOR)
-            .flatPanel(CaptureFlat.fill(Color(0xFF1A1A1A)), RoundedCornerShape(50))
+            .background(Color(0xFF1A1A1A), RoundedCornerShape(50))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(0.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
@@ -535,9 +449,8 @@ internal fun ModeSelectorStrip(
             ) {
                 Text(
                     label,
-                    // On the accent fill: black on a light accent (MONO), white on a dark one.
                     color = if (isSelected) {
-                        CaptureColors.OnAccent.copy(alpha = if (enabled) 1f else .6f)
+                        Color.White.copy(alpha = if (enabled) 1f else .6f)
                     } else {
                         Color.White.copy(alpha = if (enabled) .45f else .18f)
                     },
@@ -873,41 +786,3 @@ private fun ThumbnailSuccessGlow() {
             }
     )
 }
-
-
-/**
- * Rawr 17U fork, U6 (Paulo's option B for Open Gate video): the time code, large, and how long the free storage
- * lasts at this video's data rate (VideoControlState.dataMbps; RAW has none and shows the free space instead).
- */
-@Composable
-internal fun RecordingClock(state: com.rawr.camera.model.VideoControlState) {
-    val figures = rememberRecordingFigures()
-    val time = if (state.recording) state.status.removePrefix("REC ").substringBefore(" ·") else "00:00"
-    val left = figures.freeGb?.let { gb ->
-        if (state.dataMbps > 0) {
-            val minutes = (gb * 8000f / state.dataMbps / 60f).toInt()
-            if (minutes >= 60) "~${minutes / 60}h ${minutes % 60}m left" else "~${minutes}m left"
-        } else "%.0f GB free".format(java.util.Locale.ROOT, gb)
-    } ?: ""
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            time,
-            color = if (state.recording) CaptureColors.Danger else Color.White,
-            fontFamily = CaptureMono,
-            fontWeight = FontWeight.Bold,
-            fontSize = 30.sp,
-            maxLines = 1
-        )
-        if (left.isNotEmpty()) {
-            Text(left, color = CaptureColors.Muted, fontSize = 11.sp, maxLines = 1)
-        }
-    }
-}
-
-/** Rawr 17U fork, U6: the horizontal sound meter stood upright (its box turned with it). */
-private fun Modifier.uprightMeter(): Modifier = this.then(
-    Modifier.layout { measurable, _ ->
-        val p = measurable.measure(androidx.compose.ui.unit.Constraints())
-        layout(p.height, p.width) { p.place((p.height - p.width) / 2, (p.width - p.height) / 2) }
-    }.graphicsLayer { rotationZ = -90f }
-)

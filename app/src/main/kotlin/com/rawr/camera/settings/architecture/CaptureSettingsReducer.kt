@@ -82,9 +82,6 @@ internal fun reduceCaptureSettings(
     is SetViewfinderDivisor -> {
         state.withValues(state.values.copy(viewfinderDivisor = action.divisor.coerceIn(1, 4)))
     }
-    is SetVideoViewfinderDivisor -> {
-        state.withValues(state.values.copy(videoViewfinderDivisor = action.divisor.coerceIn(1, 4)))
-    }
     is SetShowDcpQuickSelect -> {
         state.withValues(state.values.copy(showDcpQuickSelect = action.enabled))
     }

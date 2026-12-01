@@ -7,7 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 
-#include "capture/multiframe/BracketExposure.h"
+#include "capture/multiframe/MergeExposure.h"
 #include "color/AePostGainCurve.h"
 #include "camera/NativeCameraController.h"
 #include "color/AutoKeyExposure.h"
@@ -108,23 +108,6 @@ void SessionFrameCallbacks::updateRawrAe(const image_scopes::SceneExposureStatsD
     settings.lockedShutterNs = context.lockedShutterNs;
     settings.lockedIso = context.lockedIso;
     settings.flickerPeriodNs = context.flickerPeriodNs;
-    // HDR+ Bracketed: Rawr AE already underexposes the sensor by what the highlights need, up to settings.headroomEv
-    // (1 EV by default). The bracket's ZSL Underexposure setting raises that ceiling for stills, so a scene like a
-    // bright window gets the headroom it needs; the viewfinder and photo gain lift it back as usual (residual gain).
-    if (const float bracketFloorEv = engine_->hdrHeadroomMaxEv(); bracketFloorEv < 0.0f && !context.video) {
-        // Low light: every EV of headroom is an EV of shadow noise (the lift amplifies it, and the merge only averages
-        // it down by about 2 EV), so the ceiling eases from the setting to kLowLightCeilingEv over two stops once the
-        // exposure Rawr AE aims for passes 1/50 s at ISO 1600 (the same thresholds the Camera2 AE meter uses).
-        constexpr double kLowLightBegin = 20e6 * 1600.0;  // ns x ISO
-        constexpr float kLowLightCeilingEv = 1.5f;
-        float ceilingEv = -bracketFloorEv;
-        if (ceilingEv > kLowLightCeilingEv) {
-            const double aimLog = rawrAe_.last() ? rawrAe_.last()->targetLogExposure : exposure->logExposure();
-            const float t = std::clamp(float((aimLog - std::log2(kLowLightBegin)) * 0.5), 0.0f, 1.0f);
-            ceilingEv += (kLowLightCeilingEv - ceilingEv) * t;
-        }
-        settings.headroomEv = std::max(settings.headroomEv, ceilingEv);
-    }
     // S: the user's shutter, up to what the sensor can do (not the handheld cap).
     const int64_t shutterMax =
         settings.mode == ae::Mode::ShutterPriority ? std::max(context.shutterMaxNs, context.sensorShutterMaxNs)
@@ -180,11 +163,6 @@ float SessionFrameCallbacks::postGainFor(const rawrcam::metadata::FrameMetadataS
     // Camera2 boost (100 == 1x) shaped by the user cap + HighlightProtection
     // knee width. Both live on SessionEngine so preview/stills share one
     // choke point.
-    // HDR+ Bracketed headroom is lifted back here as a linear gain, so the
-    // viewfinder, AutoKey and frozen still gains all see the scene at Camera2
-    // AE brightness. Highlights above display white are the render's: AgX,
-    // NTRL (DaVinci Intermediate), film and log LUT inputs roll them off;
-    // only direct sRGB/Rec.709 clip, as for any capture.
     const float gain = rawrcam::color::effectiveAePostGain(metadata.postRawSensitivityBoost, engine_->maxAePostGain(),
                                                            engine_->postGainKneeWidthEv());
     // M with a shutter past the viewfinder cap: the viewfinder runs the cap at
@@ -199,41 +177,7 @@ float SessionFrameCallbacks::postGainFor(const rawrcam::metadata::FrameMetadataS
             if (deficit > 1.01) return std::clamp(gain * float(deficit), 1.0f / 16.0f, tonemap::kMaxAePostGain);
         }
     }
-    // HDR+ Bracketed with Camera2 AE: lift by reference / actual exposure so
-    // compensation steps and AE re-convergence never show (ExposureNormalizer).
-    constexpr int32_t kAeModeOff = 0, kAeStateConverged = 2, kAeStateLocked = 3, kAeStateFlashRequired = 4;
-    const bool tagged = metadata.optimizedStillRequestId && *metadata.optimizedStillRequestId != 0;
-    if (engine_->hdrHeadroomMaxEv() < 0.0f && metadata.aeMode != kAeModeOff && !tagged) {
-        const double exposure = rawrcam::capture::multiframe::linearExposure(metadata);
-        if (exposure > 0.0) {
-            const bool settled = metadata.aeState == kAeStateConverged || metadata.aeState == kAeStateLocked ||
-                                 metadata.aeState == kAeStateFlashRequired;
-            float lift;
-            {
-                std::lock_guard<std::mutex> lock(normalizerMutex_);
-                lift = normalizer_.update(metadata.timestampNs, exposure, engine_->reportedHeadroomEvFor(metadata),
-                                          settled);
-            }
-            return std::clamp(gain * std::exp2(lift), 1.0f / 16.0f, tonemap::kMaxAePostGain);
-        }
-    } else if (!tagged) {
-        std::lock_guard<std::mutex> lock(normalizerMutex_);
-        if (normalizer_.primed()) normalizer_.reset();
-    }
-    const float headroomEv = engine_->reportedHeadroomEvFor(metadata);
-    float lifted = headroomEv < 0.0f ? std::min(tonemap::kMaxAePostGain, gain * std::exp2(-headroomEv)) : gain;
-    // Rawr 17U fork: the adaptive LOFIC exposure brightens the Long; the viewfinder takes it back so it keeps the
-    // look AE chose (the LOFIC photo is rendered from its own meter).
-    if (const auto* controller = engine_->cameraControls_.controller()) {
-        const float loficEv = controller->loficBiasEvFor(metadata.aeMode, metadata.aeCompensationSteps);
-        if (loficEv > 0.0f) lifted = std::max(1.0f / 16.0f, lifted * std::exp2(-loficEv));
-    }
-    return lifted;
-}
-
-std::optional<float> SessionFrameCallbacks::normalizedLiftEv(std::uint64_t timestampNs) const {
-    std::lock_guard<std::mutex> lock(normalizerMutex_);
-    return normalizer_.liftFor(timestampNs);
+    return gain;
 }
 
 void SessionFrameCallbacks::applyAutoKey(tonemap::TonemapParams& tone,
@@ -336,54 +280,8 @@ bool SessionFrameCallbacks::sceneKeyMeteringEnabled() {
         std::lock_guard<std::mutex> lock(engine_->wbPickMutex_);
         if (engine_->wbPickPending_) return true;
     }
-    return engine_->hdrHeadroomMaxEv() < 0.0f || rawrAeEngaged() || (engine_->autoKeyMode() != rawrcam::color::AutoKeyMode::Off &&
+    return rawrAeEngaged() || (engine_->autoKeyMode() != rawrcam::color::AutoKeyMode::Off &&
                                                    !engine_->sceneReferredRender_.load(std::memory_order_relaxed));
-}
-
-std::optional<float> SessionFrameCallbacks::rawrHeadroomEv() const {
-    if (!rawrAeEngaged()) return std::nullopt;
-    std::lock_guard<std::mutex> lock(rawrAeMutex_);
-    const auto& last = rawrAe_.last();
-    if (!last) return std::nullopt;
-    return -std::max(0.0f, last->headroomEv);
-}
-
-void SessionFrameCallbacks::updateHdrHeadroom(const image_scopes::SceneExposureStatsData* stats, float clipLuma,
-                                              const rawrcam::metadata::FrameMetadataSnapshot& metadata,
-                                              std::uint64_t timestampNs) {
-    auto* controller = engine_->cameraControls_.controller();
-    const float floorEv = engine_->hdrHeadroomMaxEv();
-    if (!controller) return;
-    if (!(floorEv < 0.0f)) {
-        headroomMeter_.reset();
-        return;
-    }
-    // Manual exposure keeps the user's shutter/ISO; one-shot frames and AE
-    // transitions say nothing about the repeating exposure.
-    constexpr int32_t kAeModeOff = 0, kAeStateSearching = 1;
-    if (!stats || !(clipLuma > 0.0f) || metadata.aeMode == kAeModeOff || metadata.aeState == kAeStateSearching ||
-        !metadata.aeCompensationSteps || (metadata.optimizedStillRequestId && *metadata.optimizedStillRequestId != 0))
-        return;
-    // Low light: once Camera2 AE is adding gain, every EV of headroom is an
-    // EV of shadow noise; lights at night are not worth it. Judge the light
-    // by the exposure Camera2 AE would use without headroom (this frame's
-    // shutter is already shortened by it), and ease the floor from the full
-    // underexposure up to kLowLightFloorEv over two stops, so a scene near
-    // the threshold does not flip between limits.
-    constexpr double kLowLightBegin = 20e6 * 1600.0;  // 1/50 s at ISO 1600, in ns x ISO
-    constexpr float kLowLightFloorEv = -1.5f;
-    const float appliedEv = engine_->hdrHeadroomEvFor(metadata);
-    float meterFloorEv = floorEv;
-    if (metadata.exposureTimeNs > 0 && metadata.sensitivity > 0 && floorEv < kLowLightFloorEv) {
-        const double normal = double(metadata.exposureTimeNs) * double(metadata.sensitivity) *
-                              std::exp2(-double(appliedEv));
-        const float t = std::clamp(float(std::log2(normal / kLowLightBegin)) * 0.5f, 0.0f, 1.0f);
-        meterFloorEv = floorEv + (kLowLightFloorEv - floorEv) * t;
-    }
-    const auto target =
-        headroomMeter_.update(stats->weightedBins, stats->totalWeight, std::log2(clipLuma), appliedEv,
-                              meterFloorEv, timestampNs);
-    if (target) controller->setHdrHeadroomEv(*target);
 }
 
 std::optional<rawrcam::pipeline::FrameDiagnosticsPort::SceneKeyFeedback> SessionFrameCallbacks::updateSceneKey(
@@ -396,8 +294,6 @@ std::optional<rawrcam::pipeline::FrameDiagnosticsPort::SceneKeyFeedback> Session
     updateWbPick(stats ? &*stats : nullptr);
     updateRawrAe(stats ? &*stats : nullptr, engine_->monitoringCoordinator_.scopes().sceneClipLuma(slotIndex), metadata,
                  timestampNs);
-    updateHdrHeadroom(stats ? &*stats : nullptr, engine_->monitoringCoordinator_.scopes().sceneClipLuma(slotIndex),
-                      metadata, timestampNs);
     const auto mode = engine_->autoKeyMode();
     if (mode == rawrcam::color::AutoKeyMode::Off || !sceneKeyMeteringEnabled()) {
         autoKeySmoother_.reset();
@@ -411,7 +307,7 @@ std::optional<rawrcam::pipeline::FrameDiagnosticsPort::SceneKeyFeedback> Session
     if (!stats || (metadata.optimizedStillRequestId && *metadata.optimizedStillRequestId != 0)) return std::nullopt;
     const auto keyEv = rawrcam::color::sceneKeyEv(stats->weightedBins);
     if (!keyEv) return std::nullopt;
-    // Includes the HDR+ headroom lift, like the render gain it predicts.
+    // Like the render gain it predicts.
     const float halGain = postGainFor(metadata);
     const auto highEv = rawrcam::color::scenePercentileEv(stats->weightedBins, 0.95f);
     if (!highEv) return std::nullopt;

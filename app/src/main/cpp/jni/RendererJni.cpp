@@ -164,7 +164,7 @@ rawrcam::renderer::RenderOptions options(JNIEnv* env, jstring recipe, int workin
         t.localTone = {float(localTone.number("shadowsEv", 0)),
                        float(localTone.number("highlightsEv", rawr::local_tone::kDefaultHighlightsEv)),
                        float(localTone.number("sigma", 5)), unsigned(localTone.number("coarsestMip", 6)),
-                       unsigned(localTone.flag("boostLocalContrast", false)), float(localTone.number("shadowDetail", 0.75))};
+                       unsigned(localTone.flag("boostLocalContrast", false))};
     } else {
         t.localTone = localTone.number("strength", 0) > 0
                           ? tonemap::LocalToneParams{rawr::local_tone::kDefaultShadowsEv,
@@ -179,9 +179,8 @@ rawrcam::renderer::RenderOptions options(JNIEnv* env, jstring recipe, int workin
     t.localTone.sigma = float(tuning.number("sigma", t.localTone.sigma));
     t.localTone.coarsestMip = unsigned(tuning.number("coarsestMip", t.localTone.coarsestMip));
     t.localTone.boostLocalContrast = unsigned(tuning.flag("boostLocalContrast", t.localTone.boostLocalContrast != 0));
-    t.localTone.shadowDetail = float(tuning.number("shadowDetail", t.localTone.shadowDetail));
     if (rawr::local_tone::fusionActive(t.localTone.shadowsEv) &&
-        !rawr::local_tone::validParams(rawr::local_tone::fusionParams(t.localTone.shadowsEv, t.localTone.highlightsEv, t.localTone.sigma, t.localTone.coarsestMip, t.localTone.boostLocalContrast != 0, t.localTone.shadowDetail)))
+        !rawr::local_tone::validParams(rawr::local_tone::fusionParams(t.localTone.shadowsEv, t.localTone.highlightsEv, t.localTone.sigma, t.localTone.coarsestMip, t.localTone.boostLocalContrast != 0)))
         throw std::runtime_error("Invalid local tone recipe");
     o.adaptiveToneMode = json.text("adaptiveToneMode");
     if (o.adaptiveToneMode == "null") o.adaptiveToneMode.clear();
@@ -378,56 +377,6 @@ Java_com_rawr_camera_renderer_RendererNative_render(JNIEnv* e, jobject, jlong id
         s->source.wb = {wb[0], (wb[1] + wb[2]) * .5f, wb[3]};
         array("cameraToLinearSrgbRowMajor", s->source.cameraToSrgb.data(), 9);
         s->source.dcpWeight1 = std::clamp(float(frame.number("calibrationWeight1", s->source.dcpWeight1)), 0.0f, 1.0f);
-        // Rawr 17U fork: float DNGs from other apps (LOFIC) leave the Long several
-        // stops under a normal exposure (the phone tone-maps it up). The gain
-        // puts the scene key at the Natural target, 1x..64x (the tonemapper's
-        // limit, the rest as render exposure); the shadow lift then works on top
-        // as on any capture. The import's 2^BaselineExposure stays only when the
-        // meter finds no key: as a floor it overexposed longer exposures.
-        if (!s->source.rawr && s->source.info().sample_format == TINYDNG_SAMPLEFORMAT_IEEEFP) {
-            if (!s->measuredKey || s->measuredKey->shading != o.shading || s->measuredKey->whiteBalance != s->source.wb)
-                s->measuredKey = Session::MeasuredKey{
-                    o.shading, s->source.wb,
-                    rawrcam::renderer::measureSceneKey(
-                        s->source, o.shading, s->source.wb,
-                        rawrcam::color::math::cameraToWorkingColumnMajor(s->source.cameraToSrgb))};
-            auto& tone = o.context.tonemapParams;
-            if (s->measuredKey->key && std::isfinite(s->measuredKey->key->keyEv)) {
-                constexpr float kMaxGain = 64.0f;
-                const float base = std::clamp(float(tone.aePostGain), 1.0e-6f, kMaxGain);
-                const float keyed = std::exp2(std::log2(rawrcam::color::autoKeyPolicy(
-                                                  rawrcam::color::AutoKeyMode::Natural).targetLuma) -
-                                              s->measuredKey->key->keyEv);
-                // The brightest part (P99.5, the window) may land at most 2 EV over white, the local
-                // tone mapping's highlight protection (2 EV, the editor's limit): a LOFIC DNG at +3 EV
-                // keyed to the room put the window 3.9 EV over white, 12% of the JPEG at 255 though
-                // the DNG held it (d1). The room is left darker and the shadow lift brings it up;
-                // at 1.5 EV the window held (0.3% at 255) but the room came out at median 44 (d2).
-                constexpr float kBrightMaxEv = 2.0f;
-                const float brightCap = std::exp2(kBrightMaxEv - s->measuredKey->key->brightEv);
-                const float wanted = std::max(1.0f, std::min(keyed, brightCap));
-                tone.aePostGain = std::clamp(wanted, 1.0f, kMaxGain);
-                // Past the gain limit the rest goes to the render exposure (after
-                // the shadow lift in tonemap.comp), at most 3 EV; with local tone
-                // mapping on (the import's default) at most 1 EV: its shadow lift
-                // does the rest and its highlight protection (2 EV) keeps the
-                // window in range (r8: 0 EV left the AE shots at median 60/255).
-                const float extraEv = std::clamp(std::log2(wanted / float(tone.aePostGain)), 0.0f,
-                                                 rawr::local_tone::fusionActive(tone.localTone.shadowsEv) ? 1.0f : 3.0f);
-                tone.exposureEV += extraEv;
-                if (o.context.ultraHdrEnabled)
-                    o.context.gainmapParams.hdrExposure =
-                        o.context.filmEnabled ? std::exp2(rawrcam::color::filmExposureEv(
-                                                    o.context.filmLook, float(tone.aePostGain), float(tone.exposureEV)))
-                                              : float(tone.aePostGain) * std::exp2(float(tone.exposureEV));
-                __android_log_print(ANDROID_LOG_INFO, "RawrRenderer",
-                                    "FLOAT_DNG_GAIN keyEv=%.2f brightEv=%.2f keyed=%.2f brightCap=%.2f base=%.2f gain=%.2f "
-                                    "extraEv=%.2f",
-                                    double(s->measuredKey->key->keyEv), double(s->measuredKey->key->brightEv),
-                                    double(keyed), double(brightCap), double(base), double(tone.aePostGain),
-                                    double(extraEv));
-            }
-        }
         resolveAdaptiveTone(*s, o);
         const auto proxyPath = path + ".proxy";
         if (o.bayerBin2x) path += "-natural2x-f32-v1";

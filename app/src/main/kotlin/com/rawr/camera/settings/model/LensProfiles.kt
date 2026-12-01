@@ -80,9 +80,7 @@ data class LensExposure(
     val shutterMaxNs: Long = 0L
 )
 
-// Rawr 17U fork: 120 s (Ed's 25 s). The 17U honours 30, 60 and 120 s exposures in full (29 Nov: 120 s took 120.8 s from the
-// request, the photo at 122.3 s); CameraRouting.h matches.
-const val EXTENDED_SHUTTER_MAX_NS = 120_000_000_000L
+const val EXTENDED_SHUTTER_MAX_NS = 25_000_000_000L
 const val EXTENDED_ISO_MAX = 409_600
 
 /**
@@ -289,12 +287,6 @@ data class LensSession(
      * after the photos. For cameras that fail with a full-size output beside the viewfinder (vivo X200 Ultra).
      */
     val separatePhotoSession: Boolean = false,
-    /**
-     * Xiaomi 17 Ultra LOFIC layout ("layout":"lofic"): dummy RAW, preview, video and JPEG outputs before two RAW
-     * outputs, the RECORD template, and the RAW reader carrying the packed 14-bit Long frame. From Anton Tretiakov's
-     * (@designation_zero) X17U LOFIC RAW v1.0 spec.
-     */
-    val lofic: Boolean = false,
     /** Provider behaviours this lens avoids, from [CAMERA_WORKAROUNDS]. */
     val workarounds: List<String> = emptyList()
 )
@@ -382,8 +374,7 @@ data class LensSensorLayout(
      * quarter of the pixels (200 MP to 50 MP Bayer) before storage and merge; 4×4 frames by block sums, Bayer frames
      * by the linear 2× bin. "reduced25": smaller still; 4×4 frames are resampled to half those pixels (25 MP),
      * Bayer frames go through the direct 3× bin (22 MP from 200 MP). The value keeps its name for stored
-     * profiles. Reduced needs photoBlock 1 or 4. "half" (Rawr 17U fork, Bayer only): the full-size Bayer frame
-     * resampled straight to half its pixels (25 MP from 50 MP), codes kept.
+     * profiles. Reduced needs photoBlock 1 or 4.
      */
     val photoOutput: String = "full",
     /**
@@ -395,7 +386,7 @@ data class LensSensorLayout(
     /** Changing the photo CFA also clears options its new layout cannot use. */
     fun withPhotoBlock(value: Int): LensSensorLayout = copy(
         photoBlock = value,
-        photoOutput = if ((value == 4 || value == 1) && !(photoOutput == "half" && value != 1)) photoOutput else "full",
+        photoOutput = if (value == 4 || value == 1) photoOutput else "full",
         photoPhaseFit = photoPhaseFit && when (value) {
             4 -> photoOutput != "full"
             2 -> true
@@ -423,7 +414,7 @@ val SENSOR_LAYOUT_BLOCKS = listOf(1, 2, 4)
 val COLOUR_ORDERS = listOf("RGGB", "GRBG", "GBRG", "BGGR")
 val LIVE_REMOSAIC_QUALITIES = listOf("fast", "standard", "detail")
 val PHOTO_REMOSAIC_QUALITIES = listOf("standard", "high", "detail")
-val PHOTO_OUTPUTS = listOf("full", "reduced", "reduced25", "half")
+val PHOTO_OUTPUTS = listOf("full", "reduced", "reduced25")
 
 /** Problems with one lens, in display order; empty when the lens is valid. */
 fun validateLensProfile(lens: LensProfile, others: List<LensProfile>): List<String> = buildList {
@@ -460,7 +451,6 @@ fun validateLensProfile(lens: LensProfile, others: List<LensProfile>): List<Stri
     if (layout.photoOutput !in PHOTO_OUTPUTS) add("Unknown photo output ${layout.photoOutput}")
     if (layout.photoOutput != "full" && layout.photoBlock != 4 && layout.photoBlock != 1)
         add("Reduced photo output needs a Bayer or 4×4 photo CFA")
-    if (layout.photoOutput == "half" && layout.photoBlock != 1) add("Half photo output needs a Bayer photo CFA")
     validateLevels(lens.image.levels)?.let { add(it) }
     lens.vendorKeys.forEach { key -> validateVendorKey(key)?.let { add(it) } }
     if (session.cameraApi !in CAMERA_API_CHOICES) add("Unknown camera API ${session.cameraApi}")

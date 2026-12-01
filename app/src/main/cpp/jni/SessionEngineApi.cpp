@@ -111,10 +111,10 @@ void setPersistentDiagnosticsEnabled(EngineHandle h, bool v) noexcept {
 void setPersistZslRingEnabled(EngineHandle h, bool v) noexcept {
     if (h) engine(h)->setPersistZslRingEnabled(v);
 }
-uint32_t prepareExperimentalMultiframe(EngineHandle h, uint32_t maxFrames, uint32_t longFrames) noexcept {
+uint32_t prepareExperimentalMultiframe(EngineHandle h, uint32_t maxFrames) noexcept {
     if (!h) return 0u;
     try {
-        return engine(h)->prepareExperimentalMultiframe(maxFrames, longFrames);
+        return engine(h)->prepareExperimentalMultiframe(maxFrames);
     } catch (const std::exception& e) {
         LOGE("MULTIFRAME_PREPARATION_FAILED error=%s", e.what());
         return UINT32_MAX;
@@ -149,9 +149,6 @@ void setExperimentalZeroCopy(EngineHandle h, bool v) noexcept {
 void setExperimentalMultiframeEnabled(EngineHandle h, bool v) noexcept {
     if (h) engine(h)->setExperimentalMultiframeEnabled(v);
 }
-void setHdrPlusHeadroomMaxEv(EngineHandle h, float v) noexcept {
-    if (h) engine(h)->setHdrPlusHeadroomMaxEv(v);
-}
 void setPersistentEngineEnabled(EngineHandle h, bool v) noexcept {
     if (h) engine(h)->setPersistentEngineEnabled(v);
 }
@@ -170,9 +167,8 @@ void setMaxAePostGain(EngineHandle h, float gain) noexcept {
 void setPostGainKneeWidthEv(EngineHandle h, float widthEv) noexcept {
     if (h) engine(h)->setPostGainKneeWidthEv(widthEv);
 }
-void setLocalTone(EngineHandle h, float shadowsEv, float highlightsEv, float sigma, unsigned coarsestMip, bool boostLocalContrast,
-                  float shadowDetail) noexcept {
-    if (h) engine(h)->setLocalTone(shadowsEv, highlightsEv, sigma, coarsestMip, boostLocalContrast, shadowDetail);
+void setLocalTone(EngineHandle h, float shadowsEv, float highlightsEv, float sigma, unsigned coarsestMip, bool boostLocalContrast) noexcept {
+    if (h) engine(h)->setLocalTone(shadowsEv, highlightsEv, sigma, coarsestMip, boostLocalContrast);
 }
 void setExpectedMergeFrames(EngineHandle h, uint32_t frames) noexcept {
     if (h) engine(h)->setExpectedMergeFrames(frames);
@@ -187,18 +183,6 @@ void setAePriorityDisabled(EngineHandle h, bool disabled) noexcept {
     if (h) engine(h)->cameraControls().setAePriorityDisabled(disabled);
 }
 bool setRecordingFps(EngineHandle h, int fps) noexcept { return h && engine(h)->cameraControls().setRecordingFps(fps); }
-void setRawVideoMonitor(EngineHandle h, ANativeWindow* window) noexcept {
-    if (!h) {
-        if (window) ANativeWindow_release(window);
-        return;
-    }
-    // Present while video mode has the RAW codec: the viewfinder frames what RAW records.
-    engine(h)->setVideoRawFrame(window != nullptr);
-    engine(h)->cameraControls().setRawVideoMonitor(window);
-}
-bool setRawVideoMonitorActive(EngineHandle h, bool on) noexcept {
-    return h && engine(h)->cameraControls().setRawVideoMonitorActive(on);
-}
 void setPreviewForeground(EngineHandle h, bool foreground) noexcept {
     if (h) engine(h)->cameraControls().setForeground(foreground);
 }
@@ -308,9 +292,6 @@ void setManualSensitivity(EngineHandle h, int32_t v) noexcept {
 }
 void setExposureCompensationSteps(EngineHandle h, int32_t v) noexcept {
     if (h) engine(h)->setExposureCompensationSteps(v);
-}
-void setOpticalZoomCode(EngineHandle h, double code) noexcept {
-    if (h) engine(h)->setOpticalZoomCode(code);
 }
 void setSpotAeTarget(EngineHandle h, bool active, float x, float y) noexcept {
     if (h) engine(h)->setSpotAeDisplay(active, x, y);

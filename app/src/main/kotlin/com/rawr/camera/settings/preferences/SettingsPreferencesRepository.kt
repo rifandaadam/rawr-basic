@@ -21,7 +21,6 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.rawr.camera.model.CaptureControlLayout
@@ -41,7 +40,6 @@ import com.rawr.camera.settings.model.VideoAudioSource
 import com.rawr.camera.settings.model.VideoBitrateMode
 import com.rawr.camera.settings.model.VideoEncoderConfig
 import com.rawr.camera.settings.model.toLegacy
-import com.rawr.camera.settings.model.withTeleLensIds
 import java.io.IOException
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
@@ -117,7 +115,7 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
             decoded,
             hasPersistedSaturation = p[Keys.saturation] != null,
             hasPersistedVibrance = p[Keys.vibrance] != null
-        ).withTeleLensIds()
+        )
     }
 
     /**
@@ -499,8 +497,7 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
             localToneShadowsEv = LocalToneLimits.shadowsEv(p[Keys.localToneShadowsEv] ?: d.localToneShadowsEv),
             localToneTuning = LocalToneTuning(
                 p[Keys.localToneHighlightsEv] ?: 2f, p[Keys.localToneSigma] ?: 5f,
-                p[Keys.localToneMip] ?: 6, p[Keys.localToneBoost] ?: false,
-                p[Keys.localToneDetail] ?: LocalToneLimits.DEFAULT_SHADOW_DETAIL
+                p[Keys.localToneMip] ?: 6, p[Keys.localToneBoost] ?: false
             ).sanitized(),
             maxPostGainId = p[Keys.maxPostGainId] ?: d.maxPostGainId,
             autoMinFpsId = p[Keys.autoMinFpsId] ?: d.autoMinFpsId,
@@ -513,14 +510,6 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
                     ?: d.dngCompressionId,
             saveBaseDng = p[Keys.saveBaseDng] ?: true,
             shutterSound = p[Keys.shutterSound] ?: d.shutterSound,
-            shutterSoundFollowSystem = p[Keys.shutterSoundFollowSystem] ?: d.shutterSoundFollowSystem,
-            voiceShutter = p[Keys.voiceShutter] ?: d.voiceShutter,
-            watchRemote = p[Keys.watchRemote] ?: d.watchRemote,
-            teleZoomStyle = p[Keys.teleZoomStyle] ?: d.teleZoomStyle,
-            teleZoomAlwaysOn = p[Keys.teleZoomAlwaysOn] ?: d.teleZoomAlwaysOn,
-            priorityToggleStyle = p[Keys.priorityToggleStyle] ?: d.priorityToggleStyle,
-            priorityToggleIso = p[Keys.priorityToggleIso] ?: d.priorityToggleIso,
-            priorityToggleShutterNs = p[Keys.priorityToggleShutterNs] ?: d.priorityToggleShutterNs,
             gridMode = enumOrDefault(p[Keys.gridMode], d.gridMode),
             lensBarGrouping = enumOrDefault(p[Keys.lensBarGrouping], d.lensBarGrouping),
             lensBarSize = enumOrDefault(p[Keys.lensBarSize], d.lensBarSize),
@@ -579,8 +568,6 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
             videoUserLutProfileId = p[Keys.videoUserLutProfileId]?.takeIf { it.isNotEmpty() },
             videoLogEnabled = p[Keys.videoLogEnabled] ?: false,
             photoAspectId = p[Keys.photoAspectId] ?: d.photoAspectId,
-            teleZoomMm = (p[Keys.teleZoomMm] ?: d.teleZoomMm)
-                .coerceIn(com.rawr.camera.model.TeleOpticalZoom.MIN_MM, com.rawr.camera.model.TeleOpticalZoom.MAX_MM),
             videoLogProfile = enumOrDefault(p[Keys.videoLogProfile], VideoLogProfile.LogC3),
             selectedUserLutProfileId = p[Keys.selectedUserLutProfileId],
             userLutProfiles = LutProfileCodec.decode(p[Keys.userLutProfiles]),
@@ -593,7 +580,6 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
             persistentEngineEnabled = p[Keys.persistentEngineEnabled] ?: d.persistentEngineEnabled,
             filmSimEnabled = p[Keys.filmSimEnabled] ?: d.filmSimEnabled,
             viewfinderDivisor = (p[Keys.viewfinderDivisor] ?: d.viewfinderDivisor).coerceIn(1, 4),
-            videoViewfinderDivisor = (p[Keys.videoViewfinderDivisor] ?: d.videoViewfinderDivisor).coerceIn(1, 4),
             filmSimLook = FilmSimCodec.decodeLook(p[Keys.filmSimLook]) ?: d.filmSimLook,
             selectedFilmPresetId = p[Keys.selectedFilmPresetId],
             filmPresets = FilmSimCodec.decodePresets(p[Keys.filmPresets]),
@@ -603,13 +589,7 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
             multiframeRextureDetailRestore = p[Keys.multiframeRextureDetailRestore] ?: d.multiframeRextureDetailRestore,
             multiframeTuning =
                 MultiframeTuning(
-                    mergeAlgorithm = enumOrDefault(p[Keys.multiframeMergeAlgorithm], d.multiframeTuning.mergeAlgorithm)
-                        .takeIf { it.available } ?: d.multiframeTuning.mergeAlgorithm,
-                    bracketEv = p[Keys.multiframeBracketEv] ?: d.multiframeTuning.bracketEv,
-                    bracketFrames = p[Keys.multiframeBracketFrames] ?: d.multiframeTuning.bracketFrames,
-                    longFrameEv = p[Keys.multiframeLongFrameEv] ?: d.multiframeTuning.longFrameEv,
-                    underFrames = p[Keys.multiframeUnderFrames] ?: d.multiframeTuning.underFrames,
-                    underEv = p[Keys.multiframeUnderEv] ?: d.multiframeTuning.underEv,
+                    mergeAlgorithm = enumOrDefault(p[Keys.multiframeMergeAlgorithm], d.multiframeTuning.mergeAlgorithm),
                     maxFrames = p[Keys.multiframeMaxFrames] ?: d.multiframeTuning.maxFrames
                 ).sanitized(d.multiframeTuning),
             multiframeTuningByLens = decodeMultiframeByLens(p[Keys.multiframeTuningByLens], d.multiframeTuning),
@@ -740,7 +720,6 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         p[Keys.localToneSigma] = v.localToneTuning.sigma
         p[Keys.localToneMip] = v.localToneTuning.coarsestMip
         p[Keys.localToneBoost] = v.localToneTuning.boostLocalContrast
-        p[Keys.localToneDetail] = v.localToneTuning.shadowDetail
         p[Keys.maxPostGainId] = v.maxPostGainId
         p[Keys.autoMinFpsId] = v.autoMinFpsId
         p[Keys.controlSurfaceStyle] = v.controlSurfaceStyle.name
@@ -750,14 +729,6 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         p[Keys.dngCompressionId] = v.dngCompressionId
         p[Keys.saveBaseDng] = v.saveBaseDng
         p[Keys.shutterSound] = v.shutterSound
-        p[Keys.shutterSoundFollowSystem] = v.shutterSoundFollowSystem
-        p[Keys.voiceShutter] = v.voiceShutter
-        p[Keys.watchRemote] = v.watchRemote
-        p[Keys.teleZoomStyle] = v.teleZoomStyle
-        p[Keys.teleZoomAlwaysOn] = v.teleZoomAlwaysOn
-        p[Keys.priorityToggleStyle] = v.priorityToggleStyle
-        p[Keys.priorityToggleIso] = v.priorityToggleIso
-        p[Keys.priorityToggleShutterNs] = v.priorityToggleShutterNs
         p[Keys.gridMode] = v.gridMode.name
         p[Keys.lensBarGrouping] = v.lensBarGrouping.name
         p[Keys.lensBarSize] = v.lensBarSize.name
@@ -777,7 +748,6 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         p[Keys.videoUserLutProfileId] = v.videoUserLutProfileId.orEmpty()
         p[Keys.videoLogEnabled] = v.videoLogEnabled
         p[Keys.photoAspectId] = v.photoAspectId
-        p[Keys.teleZoomMm] = v.teleZoomMm
         p[Keys.videoLogProfile] = v.videoLogProfile.name
         p[Keys.colorRenderProfile] = v.colorRenderProfile.name
         p[Keys.rec709ToneRenderExposure] = v.rec709Tone.renderExposure
@@ -841,7 +811,6 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         p[Keys.persistentEngineEnabled] = v.persistentEngineEnabled
         p[Keys.filmSimEnabled] = v.filmSimEnabled
         p[Keys.viewfinderDivisor] = v.viewfinderDivisor.coerceIn(1, 4)
-        p[Keys.videoViewfinderDivisor] = v.videoViewfinderDivisor.coerceIn(1, 4)
         p[Keys.filmSimLook] = FilmSimCodec.encodeLook(v.filmSimLook)
         if (v.selectedFilmPresetId == null) {
             p.remove(Keys.selectedFilmPresetId)
@@ -857,11 +826,6 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         p.remove(Keys.multiframeNoiseProfile)
         p.remove(Keys.camera2NoiseModelEnabled)
         p[Keys.multiframeMergeAlgorithm] = v.multiframeTuning.mergeAlgorithm.name
-        p[Keys.multiframeBracketEv] = v.multiframeTuning.bracketEv
-        p[Keys.multiframeBracketFrames] = v.multiframeTuning.bracketFrames
-        p[Keys.multiframeLongFrameEv] = v.multiframeTuning.longFrameEv
-        p[Keys.multiframeUnderFrames] = v.multiframeTuning.underFrames
-        p[Keys.multiframeUnderEv] = v.multiframeTuning.underEv
         p[Keys.multiframeMaxFrames] = v.multiframeTuning.maxFrames
         if (v.multiframeTuningByLens.isEmpty()) p.remove(Keys.multiframeTuningByLens)
         else p[Keys.multiframeTuningByLens] = encodeMultiframeByLens(v.multiframeTuningByLens)
@@ -1075,12 +1039,7 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
             values.toSortedMap().forEach { (lens, t) ->
                 put(lens, org.json.JSONObject()
                     .put("mergeAlgorithm", t.mergeAlgorithm.name)
-                    .put("maxFrames", t.maxFrames)
-                    .put("bracketEv", t.bracketEv.toDouble())
-                    .put("bracketFrames", t.bracketFrames)
-                    .put("longFrameEv", t.longFrameEv.toDouble())
-                    .put("underFrames", t.underFrames)
-                    .put("underEv", t.underEv.toDouble()))
+                    .put("maxFrames", t.maxFrames))
             }
         }.toString()
 
@@ -1090,14 +1049,8 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         return json.keys().asSequence().filter { it.isNotBlank() }.mapNotNull { lens ->
             val o = json.optJSONObject(lens) ?: return@mapNotNull null
             lens to MultiframeTuning(
-                mergeAlgorithm = enumOrDefault(o.optString("mergeAlgorithm"), defaults.mergeAlgorithm)
-                    .takeIf { it.available } ?: defaults.mergeAlgorithm,
-                maxFrames = o.optInt("maxFrames", defaults.maxFrames),
-                bracketEv = o.optDouble("bracketEv", defaults.bracketEv.toDouble()).toFloat(),
-                bracketFrames = o.optInt("bracketFrames", defaults.bracketFrames),
-                longFrameEv = o.optDouble("longFrameEv", defaults.longFrameEv.toDouble()).toFloat(),
-                underFrames = o.optInt("underFrames", defaults.underFrames),
-                underEv = o.optDouble("underEv", defaults.underEv.toDouble()).toFloat()
+                mergeAlgorithm = enumOrDefault(o.optString("mergeAlgorithm"), defaults.mergeAlgorithm),
+                maxFrames = o.optInt("maxFrames", defaults.maxFrames)
             ).sanitized(defaults)
         }.toMap()
     }
@@ -1142,7 +1095,6 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         val localToneSigma = floatPreferencesKey("local_tone_sigma")
         val localToneMip = intPreferencesKey("local_tone_mip")
         val localToneBoost = booleanPreferencesKey("local_tone_boost")
-        val localToneDetail = floatPreferencesKey("local_tone_detail")  // Rawr 17U fork
         val maxPostGainId = stringPreferencesKey("max_post_gain_id")
         val autoMinFpsId = stringPreferencesKey("auto_min_fps_id")
         val controlSurfaceStyle = stringPreferencesKey("control_surface_style")
@@ -1152,14 +1104,6 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         val dngCompressionId = stringPreferencesKey("capture_dng_compression_id")
         val saveBaseDng = booleanPreferencesKey("capture_save_base_dng")
         val shutterSound = booleanPreferencesKey("capture_shutter_sound")
-        val shutterSoundFollowSystem = booleanPreferencesKey("capture_shutter_sound_follow_system")
-        val voiceShutter = booleanPreferencesKey("capture_voice_shutter")
-        val watchRemote = booleanPreferencesKey("capture_watch_remote")
-        val teleZoomStyle = stringPreferencesKey("capture_tele_zoom_style")  // Rawr 17U fork
-        val teleZoomAlwaysOn = booleanPreferencesKey("capture_tele_zoom_always_on")  // Rawr 17U fork
-        val priorityToggleStyle = stringPreferencesKey("capture_priority_toggle_style")  // Rawr 17U fork
-        val priorityToggleIso = intPreferencesKey("capture_priority_toggle_iso")  // Rawr 17U fork
-        val priorityToggleShutterNs = longPreferencesKey("capture_priority_toggle_shutter_ns")  // Rawr 17U fork
         val gridMode = stringPreferencesKey("capture_grid_mode")
         val lensBarGrouping = stringPreferencesKey("lens_bar_grouping")
         val lensBarSize = stringPreferencesKey("lens_bar_size")
@@ -1211,7 +1155,6 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         val videoUserLutProfileId = stringPreferencesKey("video_user_lut_profile_id")
         val videoLogEnabled = booleanPreferencesKey("video_log_enabled")
         val photoAspectId = stringPreferencesKey("photo_aspect_id")
-        val teleZoomMm = intPreferencesKey("tele_zoom_mm")  // Rawr 17U fork
         val videoLogProfile = stringPreferencesKey("video_log_profile")
         val colorRenderProfile = stringPreferencesKey("color_render_profile")
         val selectedUserLutProfileId = stringPreferencesKey("selected_user_lut_profile_id")
@@ -1234,7 +1177,6 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         val persistentEngineEnabled = booleanPreferencesKey("persistent_engine_enabled")
         val filmSimEnabled = booleanPreferencesKey("film_sim_enabled")
         val viewfinderDivisor = intPreferencesKey("viewfinder_divisor")
-        val videoViewfinderDivisor = intPreferencesKey("video_viewfinder_divisor")
         val filmSimLook = stringPreferencesKey("film_sim_look")
         val selectedFilmPresetId = stringPreferencesKey("selected_film_preset_id")
         val filmPresets = stringPreferencesKey("film_presets")
@@ -1246,11 +1188,6 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         val camera2NoiseModelEnabled = booleanPreferencesKey("camera2_noise_model_enabled")
         val multiframeNoiseProfile = stringPreferencesKey("multiframe_noise_profile")
         val multiframeMergeAlgorithm = stringPreferencesKey("multiframe_merge_algorithm")
-        val multiframeBracketEv = floatPreferencesKey("multiframe_bracket_ev")
-        val multiframeBracketFrames = intPreferencesKey("multiframe_bracket_frames")
-        val multiframeLongFrameEv = floatPreferencesKey("multiframe_long_frame_ev")
-        val multiframeUnderFrames = intPreferencesKey("multiframe_under_frames")
-        val multiframeUnderEv = floatPreferencesKey("multiframe_under_ev")
         val multiframeMaxFrames = intPreferencesKey("multiframe_max_frames")
         val multiframeTuningByLens = stringPreferencesKey("multiframe_tuning_by_lens")
         val lookByLens = stringPreferencesKey("look_by_lens")

@@ -33,12 +33,6 @@ class NativePreviewEngine {
     external fun setVideoSurface(handle: Long, surface: Surface?, width: Int, height: Int, bitDepth: Int): Boolean
     /** Photo aspect for the next shutters (JPEG crop); 0:0 = full frame. Thread-safe, no posting needed. */
     external fun setPhotoAspect(num: Int, den: Int)
-    /** Rawr 17U fork: how long a tap's focus holds in continuous AF (ms; 0 = until the next tap). Thread-safe. */
-    external fun setTapFocusHold(holdMs: Int)
-    /** Rawr 17U fork: digital zoom for the viewfinder and the next shutters (1 = none). Thread-safe. */
-    external fun setDigitalZoom(zoom: Float)
-    /** Rawr 17U fork: HEVC / APV recordings follow the digital zoom live (the grip's zoom while recording). */
-    external fun setVideoLiveZoom(on: Boolean)
     external fun setVideoPreviewCrop(handle: Long, width: Int, height: Int, aspectNum: Int, aspectDen: Int, halve: Boolean)
     external fun prewarmVideo(handle: Long, width: Int, height: Int, bitDepth: Int)
     external fun releaseVideoProcessing(handle: Long)
@@ -53,9 +47,6 @@ class NativePreviewEngine {
         waveletDenoiseStrength: Float, waveletDenoiseDetail: Float,
         waveletDenoiseLuma: Float, waveletDenoiseScales: Int, distortionEnabled: Boolean)
     external fun setRecordingFps(handle: Long, fps: Int): Boolean
-    /** Rawr 17U fork: RAW video's monitor surface (a SurfaceView sized to a camera output size); null removes it. */
-    external fun setRawVideoMonitor(handle: Long, surface: android.view.Surface?)
-    external fun setRawVideoMonitorActive(handle: Long, on: Boolean): Boolean
 
     external fun setScopeDeviceRotationDegrees(handle: Long, deviceRotationDegrees: Int)
 
@@ -102,7 +93,6 @@ class NativePreviewEngine {
     external fun setExperimentalZeroCopy(handle: Long, enabled: Boolean)
 
     external fun setExperimentalMultiframeEnabled(handle: Long, enabled: Boolean)
-    external fun setHdrPlusHeadroomMaxEv(handle: Long, maxEv: Float)
 
     external fun setPersistentEngineEnabled(handle: Long, enabled: Boolean)
 
@@ -129,7 +119,7 @@ class NativePreviewEngine {
     external fun setPostGainKneeWidthEv(handle: Long, widthEv: Float)
 
     external fun setAutoKeyMode(handle: Long, mode: Int)
-    external fun setLocalTone(handle: Long, shadowsEv: Float, highlightsEv: Float, sigma: Float, coarsestMip: Int, boostLocalContrast: Boolean, shadowDetail: Float)
+    external fun setLocalTone(handle: Long, shadowsEv: Float, highlightsEv: Float, sigma: Float, coarsestMip: Int, boostLocalContrast: Boolean)
 
     external fun setExpectedMergeFrames(handle: Long, frames: Int)
 
@@ -155,7 +145,7 @@ class NativePreviewEngine {
 
 
 
-    external fun prepareExperimentalMultiframe(handle: Long, maxFrames: Int, longFrames: Int): Int
+    external fun prepareExperimentalMultiframe(handle: Long, maxFrames: Int): Int
 
     external fun startPreparedMultiframeCapture(
         handle: Long,
@@ -326,8 +316,6 @@ class NativePreviewEngine {
     external fun setManualSensitivity(handle: Long, sensitivity: Int)
 
     external fun setExposureCompensationSteps(handle: Long, steps: Int)
-    /** Rawr 17U fork: the tele's optical zoom position (3.2 = 75 mm to 4.3 = 100 mm); <= 0 gives the profile's back. */
-    external fun setOpticalZoomCode(handle: Long, code: Double)
 
     external fun setWhiteBalanceMode(handle: Long, mode: Int, requestId: Long)
 

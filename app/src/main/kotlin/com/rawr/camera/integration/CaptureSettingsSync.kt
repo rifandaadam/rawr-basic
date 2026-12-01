@@ -1,6 +1,5 @@
 package com.rawr.camera.integration
 
-import com.rawr.camera.model.effectiveVideoFps
 import com.rawr.camera.architecture.CaptureScreenController
 import com.rawr.camera.architecture.SetControlSurfaceStyle
 import com.rawr.camera.architecture.SyncToneControls
@@ -83,7 +82,7 @@ internal class CaptureSettingsSync(
         // on the local tone lift matches the still's.
         syncSetting({
             if (!it.isVideo && it.experimentalMultiframeEnabled)
-                (it.activeMultiframeTuning.zslFrames() + it.activeMultiframeTuning.allPostShutterFrames()).coerceIn(1, 30)
+                it.activeMultiframeTuning.maxFrames.coerceIn(1, 30)
             else 1
         }) { previewCoordinator.setExpectedMergeFrames(it) }
         syncSetting({ it.maxPostGainId }) {
@@ -114,11 +113,6 @@ internal class CaptureSettingsSync(
         syncSetting({ it.effectiveVideoBitDepth() }) { prewarmVideo() }
         syncSetting({ it.experimentalZeroCopyEnabled }) { previewCoordinator.setExperimentalZeroCopy(it) }
         syncSetting({ it.experimentalMultiframeEnabled }) { previewCoordinator.setExperimentalMultiframeEnabled(it) }
-        syncSetting({
-            if (!it.isVideo && it.experimentalMultiframeEnabled &&
-                it.activeMultiframeTuning.mergeAlgorithm == MultiframeMergeAlgorithm.HdrPlusBracketed
-            ) it.activeMultiframeTuning.bracketEv else 0f
-        }) { previewCoordinator.setHdrPlusHeadroomMaxEv(it) }
         syncSetting({ it.persistentEngineEnabled }) { previewCoordinator.setPersistentEngineEnabled(it) }
         // Keyed on profile identity + LUT structure (tone normalized out):
         // native profile switches rebuild the tonemap engine, so tone-only
@@ -128,10 +122,7 @@ internal class CaptureSettingsSync(
         }
         // Film simulation is a photo look; the Video viewfinder must not apply it.
         syncSetting({ it.filmSimEnabled && !it.isVideo }) { previewCoordinator.setFilmSim(it) }
-        // Rawr 17U fork: Photo and Video each keep their own viewfinder resolution.
-        syncSetting({ if (it.isVideo) it.videoViewfinderDivisor else it.viewfinderDivisor }) {
-            previewCoordinator.setViewfinderDivisor(it)
-        }
+        syncSetting({ it.viewfinderDivisor }) { previewCoordinator.setViewfinderDivisor(it) }
         syncSetting({ it.filmSimLook }) { look ->
             previewCoordinator.setFilmSimLook(look.toFloatArray(), look.toIntArray())
         }
@@ -228,12 +219,6 @@ internal class CaptureSettingsSync(
      * polling it for a few seconds, and gives up once Video is left.
      */
     private fun prewarmVideoEncoder(resolution: VideoResolutionMode) {
-        // Rawr 17U fork: RAW video uses no encoder (Settings > Video > Codec: RAW).
-        if (com.rawr.camera.video.VideoCodecSettings.codec == com.rawr.camera.video.VideoCodecSettings.Codec.Raw) return
-        // Rawr 17U fork: the native side prepares an APV encoder instead when APV is chosen (Settings > Video > Codec).
-        com.rawr.camera.video.NativeAvEngine().nativeSetCodec(
-            com.rawr.camera.video.VideoCodecSettings.apv(), com.rawr.camera.video.VideoCodecSettings.apvBppHundredths()
-        )
         encoderPrewarmRetry?.cancel()
         encoderPrewarmRetry = null
         val setup = encoderSetup(resolution)
@@ -258,9 +243,7 @@ internal class CaptureSettingsSync(
         val state = controller.state.value
         val settings = latestSettings()
         val frameSize = runCatching {
-            // Same size as the recording (CaptureRecordingBackend): above 30 fps Open Gate keeps the 30 fps aspect.
-            resolution.resolve(org.json.JSONObject(previewCoordinator.cameraControlSnapshot()), state.videoAspect,
-                highFps = state.effectiveVideoFps() > 30)
+            resolution.resolve(org.json.JSONObject(previewCoordinator.cameraControlSnapshot()), state.videoAspect)
         }.getOrNull() ?: when (resolution) {
             VideoResolutionMode.HD1080 -> VideoFrameSize(1920, 1080)
             VideoResolutionMode.UHD4K -> VideoFrameSize(3840, 2160)
@@ -268,7 +251,7 @@ internal class CaptureSettingsSync(
             VideoResolutionMode.OPEN_GATE -> return null
         }
         return settings.videoEncoder.sanitized().encoderSetup(
-            resolution, frameSize, state.effectiveVideoFps(), settings.effectiveVideoBitDepth())
+            resolution, frameSize, state.videoFps, settings.effectiveVideoBitDepth())
     }
 
     private fun applyTonemapState(tone: com.rawr.camera.model.ImageToneState) {

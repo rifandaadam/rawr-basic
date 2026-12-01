@@ -28,13 +28,10 @@ class VideoProcessingResources final {
         float defringeStrength = 0.0f;
         // Image area without padded raw edges (lens profile image.cropEdges); empty = whole RAW.
         VideoKeptArea kept{};
-        // Rawr 17U fork: digital zoom of the recording (camera/DigitalZoom.h), frozen at its start; 1 = none; -1 = it
-        // follows the zoom live (camera/DigitalZoom.h videoLiveZoom).
-        float zoom = 1.0f;
         bool operator==(const ProcessingKey& o) const noexcept {
             return width == o.width && height == o.height && rawWidth == o.rawWidth && rawHeight == o.rawHeight &&
                    outputFormat == o.outputFormat && fccSteps == o.fccSteps && defringeStrength == o.defringeStrength &&
-                   kept == o.kept && zoom == o.zoom;
+                   kept == o.kept;
         }
         bool operator!=(const ProcessingKey& o) const noexcept { return !(*this == o); }
         std::string describe() const {
@@ -43,8 +40,7 @@ class VideoProcessingResources final {
                    std::to_string(fccSteps) + " defringe " + std::to_string(defringeStrength) +
                    (kept.valid() ? " kept " + std::to_string(kept.x) + "," + std::to_string(kept.y) + " " +
                                        std::to_string(kept.width) + "x" + std::to_string(kept.height)
-                                 : std::string()) +
-                   (zoom < 0.0f ? std::string(" zoom live") : zoom > 1.001f ? " zoom " + std::to_string(zoom) : std::string());
+                                 : std::string());
         }
     };
     // Processing built ahead of a recording, possibly off the engine lock.

@@ -190,21 +190,8 @@ internal class RendererStore private constructor(private val context: Context) {
             .ifBlank { RendererRecipe.encode(RendererRecipe.neutral(library)) }
         val resolved = ext?.optString("com.rawrcam.processing.resolved.v1")?.takeIf { it.isNotBlank() }?.let(::JSONObject)
         val frame = ext?.optString("com.rawrcam.processing.frame.v1")?.takeIf { it.isNotBlank() }?.let(::JSONObject)
-        // Rawr 17U fork: a float DNG from another app (LOFIC) has no capture gain
-        // or tone mapping; it starts at its BaselineExposure (LOFIC keeps 1.0 at
-        // the Short's clip, stops above the scene; 6 EV at most, the tonemapper's
-        // 64x gain limit), the renderer meters the gain from the scene key
-        // (RendererJni), and local tone mapping holds its range: a global lift
-        // alone pushed the window several stops past white.
-        val floatDng = if (!rawr && resolved == null) FloatDngInfo.read(repository.source(job))?.takeIf { it.floatSamples } else null
         val frozen = JSONObject(original).apply {
-            put("aePostGain", resolved?.optDouble("aePostGain", 1.0)
-                ?: floatDng?.baselineExposure?.let { Math.pow(2.0, it.coerceIn(-8.0, 6.0)) } ?: 1.0)
-            if (floatDng != null && resolved?.optJSONObject("tonemap")?.optJSONObject("localTone") == null)
-                put("localTone", JSONObject().put("version", 2)
-                    .put("shadowsEv", FLOAT_DNG_SHADOWS_EV).put("highlightsEv", FLOAT_DNG_HIGHLIGHTS_EV))
-            // Its NoiseProfile (LOFIC writes one) drives the profiled denoise: on by default.
-            if (floatDng != null) put("denoiseEnabled", true)
+            put("aePostGain", resolved?.optDouble("aePostGain", 1.0) ?: 1.0)
             resolved?.optJSONObject("tonemap")?.optJSONObject("adaptiveTone")?.let { put("adaptiveTone", it) }
             resolved?.optJSONObject("tonemap")?.optJSONObject("localTone")?.let { put("localTone", it) }
             put("timestampNs", frame?.optLong("timestampNs", 1_000_000_000) ?: 1_000_000_000)
@@ -214,9 +201,7 @@ internal class RendererStore private constructor(private val context: Context) {
         }.toString().let(assets::resolve)
         RendererRecipe.decode(frozen, library) // Validate before the editor is composed.
         val draft = assets.resolve(RendererRecipe.startingDraft(frozen, library,
-            captured = RendererRecipe.replaysRecipe(job.capture, embedded)).let { d ->
-                if (floatDng == null) d else JSONObject(d).put("denoiseEnabled", true).toString()
-            })
+            captured = RendererRecipe.replaysRecipe(job.capture, embedded)))
         return job.copy(original = frozen, draft = draft, width = w, height = h, rawr = rawr,
             orientation = data[2].toInt(), megapixels = RenderResolution.defaultMegapixels(w, h, rawr))
     }
@@ -272,10 +257,6 @@ internal class RendererStore private constructor(private val context: Context) {
     }
     companion object {
         private const val IMPORT_CHECK_BYTES = 64L * 1024 * 1024
-        // Local tone mapping for float DNGs from other apps (LOFIC): the most
-        // shadow lift (3 EV), highlights at the default (2 EV).
-        private const val FLOAT_DNG_SHADOWS_EV = 3.0
-        private const val FLOAT_DNG_HIGHLIGHTS_EV = 2.0
         // get() constructs this process-lifetime store exclusively with applicationContext.
         @android.annotation.SuppressLint("StaticFieldLeak")
         @Volatile private var instance: RendererStore? = null

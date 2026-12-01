@@ -24,8 +24,6 @@
             <action android:name="android.intent.action.GET_CONTENT" />
             <data android:mimeType="*/*" />
         </intent>
-        <!-- Rawr 17U fork: Anton Tretiakov's LOFIC RAW app (Settings > Photo > Capture > LOFIC RAW app). -->
-        <package android:name="app.loficraw" />
     </queries>
 
     <application
@@ -78,8 +76,6 @@
             </intent-filter>
         </activity-alias>
         <service android:name=".renderer.library.DngConvertService" android:exported="false" android:foregroundServiceType="dataSync|mediaProcessing" />
-        <!-- Rawr 17U fork: RAW video to CinemaDNG. -->
-        <service android:name=".video.RawVideoConvertService" android:exported="false" android:foregroundServiceType="dataSync|mediaProcessing" />
         <service android:name=".renderer.RendererService" android:exported="false" android:foregroundServiceType="dataSync|mediaProcessing" />
         <service
             android:name=".storage.StillProcessingService"
@@ -90,14 +86,6 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
         <activity android:name=".settings.SettingsActivity" android:exported="false" android:label="@string/settings_title" />
-        <!-- Rawr 17U fork: LOFIC camera of the Xiaomi 17 Ultra main camera (Anton Tretiakov's X17U LOFIC RAW). -->
-        <activity
-            android:name=".lofic.LoficActivity"
-            android:exported="false"
-            android:label="Rawr LOFIC"
-            android:screenOrientation="portrait"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
-            tools:ignore="LockedOrientationActivity,DiscouragedApi" />
         <activity
             android:name=".MainActivity"
             android:screenOrientation="portrait"
@@ -110,21 +98,6 @@
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
-        </activity>
-        <!-- Rawr 17U fork: the Photography Kit grip. Attaching it offers Rawr in the system's "open with" dialog; with
-             "always" the USB permission is kept, so Rawr reads the grip without asking each time. -->
-        <activity
-            android:name=".GripAttachActivity"
-            android:exported="true"
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:theme="@android:style/Theme.NoDisplay">
-            <intent-filter>
-                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
-            </intent-filter>
-            <meta-data
-                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
-                android:resource="@xml/grip_usb_filter" />
         </activity>
     </application>
 </manifest>

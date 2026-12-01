@@ -135,30 +135,12 @@ class CameraDeviceSession final {
     // Integer value of a vendor result tag, looked up by name once per open
     // camera; nullopt when the camera or this result lacks it.
     std::optional<int64_t> vendorResultValue(const ACameraMetadata* result, const std::string& name);
-    // Rawr 17U fork: the same for a float / double vendor result tag.
-    std::optional<double> vendorResultReal(const ACameraMetadata* result, const std::string& name);
     const std::string& stillGate() const noexcept { return stillGate_; }
     // Logs, once per session, what the first capture result returned for each
     // profile key (CAMERA_KEY_RESULT).
     void logKeyResultsOnce(const ACameraMetadata* result, const Diagnostic& diag);
-    // Rawr 17U fork: the tele's optical zoom position (xiaomi.zoomRatio.debug.setZoomRatioCode, 3.2 = 75 mm to
-    // 4.3 = 100 mm) in place of the lens profile's value, on lenses that carry that key. nullopt gives the profile's
-    // value back. Kept across sessions (a photo session, a restart) until changed; applyOpticalZoomCode puts it on
-    // the running repeating request (resubmit to send it). False when the lens has no such key.
-    void setOpticalZoomCode(std::optional<double> code) { opticalZoomCode_ = code; }
-    bool applyOpticalZoomCode(const Diagnostic& diag);
-    // Rawr 17U fork: RAW video's monitor - a display surface (the app's SurfaceView) the camera's ISP fills while a RAW
-    // recording runs, so the viewfinder needs no RAW development then. Configured with the next session (not owned);
-    // targeted only while recording (setMonitorTargeted, then resubmit). Not with LOFIC.
-    void setMonitorWindow(ANativeWindow* window) noexcept { monitorWindow_ = window; }
-    [[nodiscard]] ANativeWindow* monitorWindow() const noexcept { return monitorWindow_; }
-    [[nodiscard]] bool monitorConfigured() const noexcept { return monitorConfigured_; }
-    bool setMonitorTargeted(bool targeted, const Diagnostic& diag);
 
    private:
-    // The lens's profile keys with the optical zoom position above applied.
-    std::vector<CameraKeySetting> keysForLens(const LensRoute& route) const;
-    std::optional<double> opticalZoomCode_;
     void releaseRequestOutputs(bool orphan) noexcept;
     // After the viewfinder session has closed for a photo session: its requests and the outputs only it uses
     // (companion, aux JPEG). The RAW and photo windows stay.
@@ -173,10 +155,6 @@ class CameraDeviceSession final {
     // Adds an output no request targets (LensRoute::auxJpegSize).
     bool addAuxJpegStream(const std::pair<uint32_t, uint32_t>& size, std::optional<uint64_t> usage,
                           int64_t streamUseCase, std::vector<SessionOutput>& outputs, const Diagnostic&);
-    // A reader whose frames are dropped on arrival (LOFIC dummy RAW, video and Short outputs).
-    ANativeWindow* addDrainedReader(uint32_t width, uint32_t height, int32_t format, uint64_t usage,
-                                    AImageReader*& reader, const char* label, const Diagnostic&);
-    void releaseLoficReaders(bool orphan) noexcept;
     // The configured session as facts for the CAMERA_SESSION_RECIPE line.
     SessionRecipeFacts recipeFacts(const std::optional<LensRoute>& selected, const SessionRecipe& recipe,
                                    RequestTemplate repeatingTemplate) const;
@@ -197,8 +175,6 @@ class CameraDeviceSession final {
     std::vector<CameraKeySetting> stillKeys_;
     std::string stillKeysCameraId_;
     std::string stillGate_;  // the recipe's vendor gate: its preset adds per-still keys and result probes
-    ANativeWindow* monitorWindow_ = nullptr;  // Rawr 17U fork: RAW video monitor (see setMonitorWindow)
-    bool monitorConfigured_ = false, monitorTargeted_ = false;
     AImageReader* companionReader_ = nullptr;
     ANativeWindow* companionWindow_ = nullptr;  // set once the companion is part of the session
     bool companionTargeted_ = false;
@@ -220,13 +196,6 @@ class CameraDeviceSession final {
     CameraCallbacks* viewfinderCallbacks_ = nullptr;
     CameraRequestPipeline* viewfinderPipeline_ = nullptr;
     AImageReader* auxJpegReader_ = nullptr;
-    // LensRoute::lofic outputs. The Long arrives in rawWindow_, the last output; the Short is requested on every
-    // frame but not read yet.
-    AImageReader* loficDummyReader_ = nullptr;
-    AImageReader* loficVideoReader_ = nullptr;
-    AImageReader* loficShortReader_ = nullptr;
-    ANativeWindow* loficVideoWindow_ = nullptr;
-    ANativeWindow* loficShortWindow_ = nullptr;
     bool auxJpegConfigured_ = false;
     ACameraMetadata* characteristics_ = nullptr;
     ANativeWindow* rawWindow_ = nullptr;

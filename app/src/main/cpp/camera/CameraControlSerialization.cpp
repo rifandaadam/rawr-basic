@@ -51,7 +51,6 @@ std::string serializeCameraControlState(const CameraControlState& st) {
       << ",\"lensId\":" << quoted(c.lensId) << ",\"rawWidth\":" << c.rawWidth << ",\"rawHeight\":" << c.rawHeight
       << ",\"keptWidth\":" << c.keptWidth << ",\"keptHeight\":" << c.keptHeight
       << ",\"keptWidthHighFps\":" << c.keptWidthHighFps << ",\"keptHeightHighFps\":" << c.keptHeightHighFps
-      << ",\"keptRowsEnd\":" << c.keptRowsEnd << ",\"keptRowsEndHighFps\":" << c.keptRowsEndHighFps
       << ",\"cameraProfile\":" << quoted(c.cameraProfileId)
       << ",\"profileLenses\":[";
     for (size_t i = 0; i < c.profileLenses.size(); ++i)
@@ -68,8 +67,6 @@ std::string serializeCameraControlState(const CameraControlState& st) {
       << ",\"isoPrioritySupported\":" << (c.isoPrioritySupported ? "true" : "false")
        << ",\"tapAfSupported\":" << (c.tapAfSupported ? "true" : "false")
        << ",\"dngOnly\":" << (c.dngOnly ? "true" : "false")
-       // Rawr 17U fork: the highest video frame rate the lens's sensor mode runs (0 = no limit), for the fps button.
-       << ",\"videoFpsMax\":" << c.sensorModeFpsCeiling
        << ",\"lensUnavailable\":" << (c.lensUnavailable ? "true" : "false")
        << ",\"profileError\":" << quoted(c.profileError)
        << ",\"faceDetectSupported\":" << (c.faceDetectSupported ? "true" : "false")

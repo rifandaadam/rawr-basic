@@ -65,8 +65,6 @@ class SessionEngine {
     // [halve]: 2x smaller after the aspect crop (1080p with the phone upright).
     // Video mode above 30 fps: frame inside the high-fps sensor mode's image area.
     void setVideoHighFps(bool high);
-    /** Rawr 17U fork: the RAW codec is chosen (its monitor is set): the viewfinder shows the whole image area. */
-    void setVideoRawFrame(bool raw);
     void setVideoPreviewCropOut(uint32_t width, uint32_t height, uint32_t aspectNum = 0, uint32_t aspectDen = 0,
                                 bool halve = false);
     // Keeps the recording processing for this size (0x0 = full RAW, Open
@@ -82,7 +80,6 @@ class SessionEngine {
     void setManualExposureTimeNs(int64_t value);
     void setManualSensitivity(int32_t value);
     void setExposureCompensationSteps(int32_t value);
-    void setOpticalZoomCode(double code);  // Rawr 17U fork: tele optical zoom
     void setWhiteBalanceMode(int mode, int64_t requestId);
     void setWhiteBalanceTempTint(int32_t temperatureK, int32_t tint, int32_t editedAxes, int64_t requestId);
     void setWhiteBalanceLocked(int32_t temperatureK, int32_t tint, int64_t requestId);
@@ -106,13 +103,7 @@ class SessionEngine {
     // Face detections in display-normalized coordinates for the viewfinder
     // overlay, as a JSON array [[x,y,w,h,score],...]. Empty array when none.
     std::string faceDetectionsDisplaySnapshot();
-    // Rawr 17U fork: not on the LOFIC lens, whose packed RAW14 Long is always read on the CPU (by design, not a fallback),
-    // nor on a RAW16 geometry the device cannot import at all (pipeline/Raw16CpuCompatPolicy.h):
-    // nothing the user can do about it, so it is a validated decision, not a notice.
-    [[nodiscard]] bool rawCpuIngressActive() const noexcept {
-        const auto& coordinator = realtime_.coordinator();
-        return coordinator.cpuIngressActive() && !coordinator.packed14Active() && !coordinator.raw16CpuCompatRequired();
-    }
+    [[nodiscard]] bool rawCpuIngressActive() const noexcept { return realtime_.coordinator().cpuIngressActive(); }
     [[nodiscard]] capture::multiframe::MultiframeCaptureCoordinator::BracketHold bracketHold() const noexcept {
         return capture_.multiframe().bracketHold();
     }
@@ -137,21 +128,8 @@ class SessionEngine {
     std::string pollJpegWriteCompletion();
     void setPersistZslRingEnabled(bool enabled);
     void setExperimentalMultiframeEnabled(bool enabled);
-    // HDR+ Bracketed selected (with multiframe on): maxEv < 0 is the most
-    // highlight headroom the meter may take (ZSL underexposure); 0 = off.
-    // Also allows the ISO calibration probe frame for the long frames.
-    void setHdrPlusHeadroomMaxEv(float maxEv);
-    [[nodiscard]] float hdrHeadroomMaxEv() const noexcept { return hdrHeadroomMaxEv_.load(std::memory_order_relaxed); }
-    // Headroom EV (<= 0) a delivered frame was exposed with, from its actual
-    // exposure against the normalizer's reference (ExposureNormalizer); its
-    // reported compensation when the frame was not normalized; 0 when none.
-    [[nodiscard]] float hdrHeadroomEvFor(const metadata::FrameMetadataSnapshot& metadata) const;
-    // The compensation part only, as the frame's result reports it.
-    [[nodiscard]] float reportedHeadroomEvFor(const metadata::FrameMetadataSnapshot& metadata) const;
     void setPersistentEngineEnabled(bool enabled);
-    // longFrames: HDR+ Bracketed post-shutter frames planned after these
-    // maxFrames burst frames; frozen as burst frames when they would be skipped.
-    uint32_t prepareExperimentalMultiframe(uint32_t maxFrames, uint32_t longFrames = 0u);
+    uint32_t prepareExperimentalMultiframe(uint32_t maxFrames);
     uint64_t startPreparedMultiframeCapture(rawrcam::encoding::dng::DngCaptureContext baseDng,
                                             rawrcam::encoding::dng::DngCaptureContext mergedDng,
                                             rawrcam::capture::JpegCaptureRequest mergedJpeg, bool dumpRzslRequested,
@@ -184,8 +162,7 @@ class SessionEngine {
     // Photo tone mapping: local (exposure fusion, shadows EV > 0) replaces the
     // adaptive shadow-lift curve; 0 keeps the curve. The app sends 0 in video.
     // LOG stays scene-referred.
-    void setLocalTone(float shadowsEv, float highlightsEv, float sigma, unsigned coarsestMip, bool boostLocalContrast,
-                      float shadowDetail);
+    void setLocalTone(float shadowsEv, float highlightsEv, float sigma, unsigned coarsestMip, bool boostLocalContrast);
     // Frames the next photo merges (1 = single frame): the viewfinder's
     // noise limit then matches the still's.
     void setExpectedMergeFrames(std::uint32_t frames) noexcept {
@@ -216,8 +193,7 @@ class SessionEngine {
             return {};
         return {rawr::local_tone::noiseLimitedShadowsEv(shadows, noise),
                 localToneHighlightsEv_.load(std::memory_order_relaxed), localToneSigma_.load(std::memory_order_relaxed),
-                localToneMip_.load(std::memory_order_relaxed), unsigned(localToneBoost_.load(std::memory_order_relaxed)),
-                localToneDetail_.load(std::memory_order_relaxed)};
+                localToneMip_.load(std::memory_order_relaxed), unsigned(localToneBoost_.load(std::memory_order_relaxed))};
     }
     // A default noise (unknown model) applies no limit.
     void applyAutoKey(tonemap::TonemapParams& tone, const rawr::local_tone::LiftNoise& noise = {}) const {
@@ -321,7 +297,6 @@ class SessionEngine {
     uint32_t videoAspectDen_ = 0;
     bool videoCropHalve_ = false;
     bool videoHighFps_ = false;  // mu_
-    bool videoRawFrame_ = false;  // mu_
     void applyVideoCropLocked();
     // Base frame (0x0 = the image area) with the aspect crop applied.
     void videoFrameLocked(uint32_t& width, uint32_t& height) const;
@@ -428,14 +403,9 @@ class SessionEngine {
     float wbPickX_ = 0.5f, wbPickY_ = 0.5f;
     int wbPickFramesLeft_ = 0;
     tonemap::AdaptiveToneParams autoKeyCurve_{};
-    // HDR+ Bracketed headroom floor (EV < 0) or 0 when the meter is off.
-    std::atomic<float> hdrHeadroomMaxEv_{0.0f};
-    // The prepared HDR+ Bracketed capture froze its long-frame slots as burst
-    // frames (long frames would be skipped). Guarded by mu_.
-    bool bracketSkippedForPending_ = false;
     // Image > Shadow Lift: photo local tone mapping shadows EV (0 = adaptive curve).
     std::atomic<float> localToneShadowsEv_{0.0f};
-    std::atomic<float> localToneHighlightsEv_{2.0f}, localToneSigma_{5.0f}, localToneDetail_{0.75f};
+    std::atomic<float> localToneHighlightsEv_{2.0f}, localToneSigma_{5.0f};
     std::atomic<unsigned> localToneMip_{6};
     std::atomic<bool> localToneBoost_{false};
     std::atomic<std::uint32_t> expectedMergeFrames_{1u};

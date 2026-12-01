@@ -101,8 +101,7 @@ struct ExposureOverride {
     int32_t isoMax = 0;
     int64_t shutterMaxNs = 0;
 };
-// Rawr 17U fork: 30 s (Ed's 25 s; the 17 Ultra's camera app offers 30 s with the same exposure request).
-inline constexpr int64_t kExtendedShutterMaxNs = 120'000'000'000LL;  // Rawr 17U fork: 120 s (LensProfiles.kt)
+inline constexpr int64_t kExtendedShutterMaxNs = 25'000'000'000LL;
 // AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER, the only usage bit the vivo full-size
 // RAW modes accept besides none (profile buffers "usage": "gpuDataBuffer").
 inline constexpr uint64_t kReaderUsageGpuDataBuffer = 1ull << 24;
@@ -190,10 +189,6 @@ struct LensRoute {
     // shutter, a photo-only session takes the stills, then the viewfinder session is configured again.
     // For HALs that fail when a full-size output is configured beside the viewfinder (vivo X200 Ultra).
     bool separatePhotoSession = false;
-    // Xiaomi 17 Ultra LOFIC layout (session "layout":"lofic", from Anton Tretiakov's X17U LOFIC RAW v1.0 spec):
-    // drained dummy RAW, preview, video and JPEG outputs, then the Short RAW and the viewfinder RAW (the Long, packed
-    // 14-bit in a RAW16 buffer) last, all on the RECORD template.
-    bool lofic = false;
     // Extra JPEG output configured with the session but never targeted.
     std::optional<std::pair<uint32_t, uint32_t>> auxJpegSize;
     std::optional<uint64_t> auxJpegBufferUsage;  // absent: the reader default
@@ -221,9 +216,6 @@ struct LensRoute {
     // remosaic (imaging/QuadGainField.h, fitted per frame, skipped when small).
     bool photoReduced = false;
     bool photoReduced25 = false;
-    // Rawr 17U fork: "half" (Bayer only): the full-size Bayer resampled to half its pixels (25 MP from 50 MP), codes
-    // kept (no x4), no bin before it.
-    bool photoHalf = false;
     bool photoPhaseFit = false;
     // Remosaic quality (imaging::CfaRemosaicQuality): live = viewfinder, video
     // and merge frames (GPU: Fast 0 / Standard 1); photo = single stills
@@ -309,7 +301,7 @@ struct LensRoute {
 inline bool carriesRecipe(const LensRoute& route) {
     return !route.vendorKeys.empty() || route.photoStream || route.companionSize || route.auxJpegSize || route.frameRate > 0 ||
            route.stillTemplate || route.startupDelayMs > 0 || route.disableCompanion || route.companionPrivate ||
-           !route.companionTargeted || route.stopViewfinderForPhotos || route.separatePhotoSession || route.lofic || route.rawBufferUsage || route.photoBufferUsage ||
+           !route.companionTargeted || route.stopViewfinderForPhotos || route.separatePhotoSession || route.rawBufferUsage || route.photoBufferUsage ||
            !route.vendorGate.empty() || route.highResLive || route.workarounds.any() || route.gateHold ||
            route.sessionParams != SessionParamsPolicy::Cadence || route.requestDefaults != RequestDefaults::Rawr ||
            route.companionBufferUsage || route.companionBufferCount || route.companionPhysical || route.companionDetach ||

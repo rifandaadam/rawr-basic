@@ -1,6 +1,5 @@
 package com.rawr.camera
 
-import kotlinx.coroutines.flow.drop
 import com.rawr.camera.settings.model.withLensSelected
 import com.rawr.camera.settings.model.MultiframeNumericParameter
 import com.rawr.camera.settings.model.activeLensHasOwnLook
@@ -94,19 +93,6 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
         .distinctUntilChanged()
         .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly,
             com.rawr.camera.video.VideoAudioInput.of(latestSettings.videoEncoder.sanitized()))
-    /** Settings > Photo > Capture > Voice Shutter: MainActivity starts and stops its listener from this. */
-    val voiceShutterEnabled: kotlinx.coroutines.flow.Flow<Boolean> =
-        settingsEditor.values.map { it.voiceShutter }.distinctUntilChanged()
-
-    /** Settings > Photo > Capture > Watch Remote: MainActivity starts and stops the watch remote from this. */
-    val watchRemoteEnabled: kotlinx.coroutines.flow.Flow<Boolean> =
-        settingsEditor.values.map { it.watchRemote }.distinctUntilChanged()
-
-    /** The microphone permission was refused: the switch goes back off. */
-    fun turnVoiceShutterOff() {
-        settingsEditor.update { it.copy(voiceShutter = false) }
-    }
-
     /** Startup diagnostics use the same optimistic owner, including when preferences are still loading. */
     fun applyStartupVideoOverrides(resolution: VideoResolutionMode?, fps: Int?) {
         if (resolution == null && fps == null) return
@@ -140,8 +126,7 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
             onDngPublished = ::refreshLatestGalleryImage,
             gpsSnapshot = cameraLocation::snapshot,
             levelSnapshot = levelSensor::snapshot,
-            ambientSnapshot = auxSensors::snapshot,
-            autoExposure = { controller.state.value.exposureControl.mode == com.rawr.camera.model.ExposureMode.Auto }
+            ambientSnapshot = auxSensors::snapshot
         )
     val controller: CaptureScreenController =
         NativeCaptureScreenController(
@@ -156,8 +141,6 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
             videoLocked = { videoSelectionLocked() },
             onRawCpuIngress = {
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    // Rawr 17U fork: the "1x LOFIC" lens always reads its packed RAW14 Long on the CPU (by design).
-                    if (com.rawr.camera.lofic.LoficNative.active()) return@post
                     android.widget.Toast.makeText(
                         application,
                         "Camera frames use the CPU copy path on this device (slower, more battery)",
@@ -225,31 +208,6 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
         // Rawr 17U fork: the camera sounds (CameraSounds.kt): loaded once the setting is on, and the stop tone when a
         // recording ends. The start tone plays in NativeVideoRecorder.start, before the microphone opens.
         viewModelScope.launch {
-            // Rawr 17U fork: the TELE control's look, for the capture UI.
-            launch {
-                settingsEditor.values.map { it.teleZoomStyle }.distinctUntilChanged().collect {
-                    com.rawr.camera.ui.TeleZoomSheetState.style = com.rawr.camera.model.TeleZoomStyle.fromId(it)
-                }
-            }
-            // Rawr 17U fork: the S/I priority switch's settings, for the capture UI and the controller.
-            launch {
-                settingsEditor.values.map { Triple(it.priorityToggleStyle, it.priorityToggleIso, it.priorityToggleShutterNs) }
-                    .distinctUntilChanged().collect { (style, iso, ns) ->
-                        com.rawr.camera.ui.PriorityToggleState.style = com.rawr.camera.model.PriorityToggleStyle.fromId(style)
-                        com.rawr.camera.ui.PriorityToggleState.isoValue = iso
-                        com.rawr.camera.ui.PriorityToggleState.shutterNs = ns
-                    }
-            }
-            launch {
-                settingsEditor.values.map { it.teleZoomAlwaysOn }.distinctUntilChanged().collect {
-                    com.rawr.camera.ui.TeleZoomSheetState.alwaysOn = it
-                }
-            }
-            launch {
-                settingsEditor.values.map { it.shutterSoundFollowSystem }.distinctUntilChanged().collect {
-                    com.rawr.camera.integration.CameraSounds.followSystem = it
-                }
-            }
             settingsEditor.values.map { it.shutterSound }.distinctUntilChanged().collect {
                 com.rawr.camera.integration.CameraSounds.prepare(it)
             }
@@ -290,59 +248,6 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
             controller.state.map { it.videoAspect to it.photoAspect }.distinctUntilChanged().collect {
                 if (!videoSelectionLocked())
                     settingsSync.updatePreviewCrop(controller.state.value.captureMode, controller.state.value.videoResolution)
-            }
-        }
-        viewModelScope.launch {
-            // Rawr 17U fork: Settings > Capture > Tap focus holds for (from apos-fandango's X14U, dd8556fa).
-            com.rawr.camera.settings.model.TapFocusSettings.load(getApplication())
-            com.rawr.camera.settings.model.TapFocusSettings.holdMs.collect { previewCoordinator.setTapFocusHold(it) }
-        }
-        viewModelScope.launch {
-            // Rawr 17U fork: digital zoom (DigitalZoomSettings) - the lens in use's zoom in photo mode, 1 otherwise.
-            com.rawr.camera.settings.model.DigitalZoomSettings.load(getApplication())
-            // Video too, except RAW video (its frames are stored whole).
-            kotlinx.coroutines.flow.combine(
-                controller.state.map { it.captureMode to it.selectedLensId }.distinctUntilChanged(),
-                com.rawr.camera.settings.model.DigitalZoomSettings.zooms,
-                com.rawr.camera.settings.model.DigitalZoomSettings.enabled,
-                androidx.compose.runtime.snapshotFlow { com.rawr.camera.video.VideoCodecSettings.codec }
-            ) { (mode, lens), zooms, on, codec ->
-                val rawVideo = mode == com.rawr.camera.model.CaptureMode.Video &&
-                    codec == com.rawr.camera.video.VideoCodecSettings.Codec.Raw
-                if (on && !rawVideo) zooms[lens] ?: 1f else 1f
-            }.distinctUntilChanged().collect { previewCoordinator.setDigitalZoom(it) }
-        }
-        viewModelScope.launch {
-            // Rawr 17U fork: the codec can change from the capture screen's top bar (not only Settings): the video
-            // prewarm follows it (an APV or HEVC encoder, none for RAW).
-            androidx.compose.runtime.snapshotFlow { com.rawr.camera.video.VideoCodecSettings.codec }
-                .distinctUntilChanged().drop(1).collect {
-                    if (!videoSelectionLocked())
-                        settingsSync.updatePreviewCrop(controller.state.value.captureMode, controller.state.value.videoResolution)
-                }
-        }
-        viewModelScope.launch {
-            // Rawr 17U fork: the grip's stock-camera zoom while recording - recordings built to follow the zoom.
-            kotlinx.coroutines.flow.combine(
-                androidx.compose.runtime.snapshotFlow { com.rawr.camera.integration.GripSettings.liveVideoZoom },
-                com.rawr.camera.settings.model.DigitalZoomSettings.enabled
-            ) { grip, pinch -> grip && pinch }.distinctUntilChanged().collect { previewCoordinator.setVideoLiveZoom(it) }
-        }
-        viewModelScope.launch {
-            // Rawr 17U fork: the tele's optical zoom (75 to 100 mm) to the camera. The native side keeps it across lens
-            // changes and applies it only on lenses that carry the zoom key (the 4.3x lenses).
-            controller.state.map { it.teleZoomMm }.distinctUntilChanged().collect { mm ->
-                previewCoordinator.setOpticalZoomCode(com.rawr.camera.model.TeleOpticalZoom.code(mm))
-            }
-        }
-        viewModelScope.launch {
-            // Rawr 17U fork: one tele button. A fixed 75 mm lens (3.2x) that has a twin which moves the optics (4.3x)
-            // is not in the lens bar; a saved or restored selection of it goes to the twin at 75 mm.
-            controller.state.map { it.selectedLensId to it.capabilities.lenses }.distinctUntilChanged().collect { (id, lenses) ->
-                val lens = lenses.firstOrNull { it.id == id } ?: return@collect
-                val twin = com.rawr.camera.model.TeleOpticalZoom.twinOf(lens, lenses) ?: return@collect
-                controller.dispatch(com.rawr.camera.architecture.SetTeleZoomMm(com.rawr.camera.model.TeleOpticalZoom.MIN_MM))
-                controller.dispatch(com.rawr.camera.architecture.SelectLens(twin.id))
             }
         }
         viewModelScope.launch {

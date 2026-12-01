@@ -63,9 +63,6 @@ public:
         std::optional<MovMuxer::Location> location;
         std::optional<MovMuxer::CaptureTime> captureTime;
         bool log = false;
-        // Rawr 17U fork: APV instead of HEVC (debug.rawr.video_codec=apv), at apvBitrate bits/s.
-        bool apv = false;
-        int64_t apvBitrate = 0;
         TimestampPolicy timestampPolicy = TimestampPolicy::PreserveRealtime;
     };
 
@@ -144,7 +141,6 @@ private:
     long double audioSumSquares_ = 0;
     int16_t audioPeak_ = 0;
     int32_t audioXruns_ = 0;
-    bool apvLogWarned_ = false;
 };
 
 }  // namespace rawrcam::video

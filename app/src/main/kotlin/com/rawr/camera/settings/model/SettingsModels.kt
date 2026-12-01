@@ -42,8 +42,6 @@ enum class SettingsSection(val title: String) {
     GpuDriver("GPU Driver"),
     ZeroCopy("Zero Copy"),
     Multiframe("Multiframe"),
-    PhotographyKit("Photography Kit"),
-    Backup("Backup & restore"),
     FilmSim("Film Simulation"),
     Debug("Debug"),
     About("About"),
@@ -310,8 +308,7 @@ enum class DynamicRangeMethod(val label: String, val summary: String) {
 }
 
 // Keep the experimental implementation and recipe support, but hide its controls.
-// Rawr 17U fork (Steve's v26 patch): shown, for HDR+ Bracketed's local tone mapping (Ed's main hides it).
-const val LOCAL_TONE_CONTROLS_VISIBLE = true
+const val LOCAL_TONE_CONTROLS_VISIBLE = false
 val visibleDynamicRangeMethods: List<DynamicRangeMethod> = DynamicRangeMethod.entries.filter {
     LOCAL_TONE_CONTROLS_VISIBLE || it != DynamicRangeMethod.Local
 }
@@ -333,15 +330,12 @@ data class LocalToneTuning(
     val highlightsEv: Float = 2f,
     val sigma: Float = 5f,
     val coarsestMip: Int = 6,
-    val boostLocalContrast: Boolean = false,
-    /** Rawr 17U fork (Steve's v26 patch): fine detail kept in flat, dark areas; 0 = Ed's guided regression, 1 = a plain lift. */
-    val shadowDetail: Float = LocalToneLimits.DEFAULT_SHADOW_DETAIL
+    val boostLocalContrast: Boolean = false
 ) {
     fun sanitized() = copy(
-        highlightsEv = if (highlightsEv.isFinite()) (highlightsEv.coerceIn(LocalToneLimits.MIN_HIGHLIGHTS_EV, LocalToneLimits.MAX_HIGHLIGHTS_EV) * 10f).roundToInt() / 10f else LocalToneLimits.DEFAULT_HIGHLIGHTS_EV,
+        highlightsEv = if (highlightsEv.isFinite()) (highlightsEv.coerceIn(.5f, 2f) * 10f).roundToInt() / 10f else 2f,
         sigma = if (sigma.isFinite()) (sigma.coerceIn(3f, 5f) * 10f).roundToInt() / 10f else 5f,
-        coarsestMip = coarsestMip.coerceIn(6, 8),
-        shadowDetail = if (shadowDetail.isFinite()) (shadowDetail.coerceIn(0f, 1f) * 100f).roundToInt() / 100f else LocalToneLimits.DEFAULT_SHADOW_DETAIL
+        coarsestMip = coarsestMip.coerceIn(6, 8)
     )
 }
 
@@ -349,12 +343,7 @@ data class LocalToneTuning(
 object LocalToneLimits {
     const val DEFAULT_SHADOWS_EV = 2.0f
     const val MIN_SHADOWS_EV = 1.0f
-    // Rawr 17U fork (Steve's v26 patch): wider ranges (Ed's: 3 EV of lift, 2 EV of highlight protection).
-    const val MAX_SHADOWS_EV = 5.0f
-    const val DEFAULT_HIGHLIGHTS_EV = 2.0f
-    const val DEFAULT_SHADOW_DETAIL = 0.75f  // shared with native local_tone/ExposureFusion.h FusionParams::shadowDetail
-    const val MIN_HIGHLIGHTS_EV = 0.5f
-    const val MAX_HIGHLIGHTS_EV = 4.0f
+    const val MAX_SHADOWS_EV = 3.0f
     fun shadowsEv(value: Float): Float =
         if (value.isFinite()) (value.coerceIn(MIN_SHADOWS_EV, MAX_SHADOWS_EV) * 10f).roundToInt() / 10f else DEFAULT_SHADOWS_EV
 }
@@ -510,14 +499,8 @@ enum class CaptureSharpeningLevel(val label: String, val iterations: Int) {
 
 enum class MultiframeMergeAlgorithm(val nativeId: Int, val label: String) {
     HdrPlusQuality(2, "HDR+ Quality"),
-    /** Rawr 17U fork: Steve's v26 patch (HDR+ Quality on an underexposed burst plus post-shutter frames). */
-    HdrPlusBracketed(3, "HDR+ Bracketed"),
     /** Kernel-regression Bayer merge for equal-exposure bursts, native resolution only (native/multiframe/merge_rexture). */
-    Rexture(4, "Rexture");
-
-    /** False when this build hides the algorithm (see [FeatureFlags]). */
-    val available: Boolean
-        get() = this != HdrPlusBracketed || FeatureFlags.hdrPlusBracketed
+    Rexture(4, "Rexture")
 }
 
 enum class MultiframeBaseFrameMode(val nativeId: Int, val label: String) {
@@ -526,12 +509,7 @@ enum class MultiframeBaseFrameMode(val nativeId: Int, val label: String) {
 }
 
 enum class MultiframeNumericParameter {
-    MaxFrames,
-    BracketEv,
-    BracketFrames,
-    LongFrameEv,
-    UnderFrames,
-    UnderEv
+    MaxFrames
 }
 
 data class MultiframeNumericSpec(
@@ -571,72 +549,7 @@ object MultiframeSpecs {
             0
         )
 
-    // HDR+ Bracketed, shown in this order: Underexpose, Overexpose, then
-    // Maximum Frames (the total) and After-Shutter Frames (its split).
-    val bracketEv =
-        MultiframeNumericSpec(
-            MultiframeNumericParameter.BracketEv,
-            "ZSL Underexposure (max)",
-            "The furthest below auto exposure the ZSL burst (and the live viewfinder stream, brightened back) may go to keep bright areas (sky, lamps) from clipping. Metered per scene: it goes only as dark as needed, often 0, and at most -1.5 EV in low light. Lower: recovers brighter highlights, noisier shadows. Higher: cleaner shadows. 0: a neutral burst (the metering stays off); the after-shutter under frames then protect the highlights. Auto exposure only.",
-            -4f,
-            0f,
-            -1f,
-            .5f,
-            1,
-            "EV"
-        )
-
-    val longFrameEv =
-        MultiframeNumericSpec(
-            MultiframeNumericParameter.LongFrameEv,
-            "After-Shutter Exposure",
-            "Exposure of the after-shutter frames relative to auto exposure (your exposure in manual), whatever the ZSL burst used. 0: at auto exposure. Always at least 1 EV brighter than the burst. A longer shutter first (up to 1/15 s), then more ISO; limited by both. Lower: less motion blur. Higher: cleaner deep shadows, highlights clip in these frames (the burst keeps them).",
-            0f,
-            3f,
-            0f,
-            .5f,
-            1,
-            "EV"
-        )
-
-    val bracketFrames =
-        MultiframeNumericSpec(
-            MultiframeNumericParameter.BracketFrames,
-            "After-Shutter Frames",
-            "Of Maximum Frames, how many are brighter frames taken right after the shutter press (hold still until the tick); the rest come from just before it. 0: none. Lower: shorter hold. Higher: cleaner shadows, longer hold and more motion risk. When the scene is too dark for them to get brighter, they are taken before the press instead.",
-            0f,
-            16f,
-            2f,
-            1f,
-            0
-        )
-
-    val underEv =
-        MultiframeNumericSpec(
-            MultiframeNumericParameter.UnderEv,
-            "After-Shutter Under Exposure",
-            "Exposure of the darker after-shutter frames relative to auto exposure. They are used only for the highlights: where the merged result reaches the clip point of the ZSL burst, the highlight is taken from them, and the file is scaled down by the extra range. Lower: recovers brighter highlights but coarsens the shadows (beyond about -3 EV). Higher: less highlight range recovered. Not used when the ZSL burst already goes that far down.",
-            -4f,
-            -1f,
-            -3f,
-            .5f,
-            1,
-            "EV"
-        )
-
-    val underFrames =
-        MultiframeNumericSpec(
-            MultiframeNumericParameter.UnderFrames,
-            "After-Shutter Under Frames",
-            "Darker frames taken right after the shutter press for highlight recovery (counted in the after-shutter total, ahead of the brighter frames). 0: none, the ZSL burst alone protects the highlights. Lower: a shorter hold. Higher: a cleaner highlight layer, a longer hold. One is enough unless the highlights move.",
-            0f,
-            2f,
-            1f,
-            1f,
-            0
-        )
-
-    val all = listOf(maxFrames, bracketEv, bracketFrames, longFrameEv, underFrames, underEv)
+    val all = listOf(maxFrames)
 
     fun forParameter(parameter: MultiframeNumericParameter): MultiframeNumericSpec =
         all.first { it.parameter == parameter }
@@ -644,29 +557,14 @@ object MultiframeSpecs {
 
 data class MultiframeTuning(
     val mergeAlgorithm: MultiframeMergeAlgorithm = MultiframeMergeAlgorithm.Rexture,
-    val bracketEv: Float = -1f,
-    val bracketFrames: Int = 2,
-    val longFrameEv: Float = 0f,
-    val maxFrames: Int = 17,
-    val underFrames: Int = 1,
-    val underEv: Float = -3f
+    val maxFrames: Int = 17
 ) {
     fun value(parameter: MultiframeNumericParameter): Float = when (parameter) {
         MultiframeNumericParameter.MaxFrames -> maxFrames.toFloat()
-        MultiframeNumericParameter.BracketEv -> bracketEv
-        MultiframeNumericParameter.BracketFrames -> bracketFrames.toFloat()
-        MultiframeNumericParameter.LongFrameEv -> longFrameEv
-        MultiframeNumericParameter.UnderFrames -> underFrames.toFloat()
-        MultiframeNumericParameter.UnderEv -> underEv
     }
 
     fun withValue(parameter: MultiframeNumericParameter, value: Float): MultiframeTuning = when (parameter) {
         MultiframeNumericParameter.MaxFrames -> copy(maxFrames = value.roundToInt())
-        MultiframeNumericParameter.BracketEv -> copy(bracketEv = (value * 2f).roundToInt() / 2f)
-        MultiframeNumericParameter.BracketFrames -> copy(bracketFrames = value.roundToInt())
-        MultiframeNumericParameter.LongFrameEv -> copy(longFrameEv = (value * 2f).roundToInt() / 2f)
-        MultiframeNumericParameter.UnderFrames -> copy(underFrames = value.roundToInt())
-        MultiframeNumericParameter.UnderEv -> copy(underEv = (value * 2f).roundToInt() / 2f)
     }
 
     fun sanitized(defaults: MultiframeTuning = MultiframeTuning()): MultiframeTuning {
@@ -682,47 +580,17 @@ data class MultiframeTuning(
         return clean
     }
 
-    // The contract slots of the native tuning that no merge reads any more, sent as their former defaults.
+    /**
+     * Native tuning wire format (native indices 0-21). The native side still reads every slot, but no merge uses them any
+     * more: they are sent as the former defaults until the capture journal format is reworked.
+     */
     fun nativeValues(): FloatArray = floatArrayOf(
         1f, 5f, 1e-10f, .15f, 5f, .71f, 1f, 2f, 8f, 1f, .15f, 1f, 1f, 3f, .01f, .04f, .08f, 1.5f, 9f, .65f, 4f, 2f
     )
 
-    /** Most after-shutter frames HDR+ Bracketed can take: the total minus a 2-frame burst, at most 16. */
-    fun maxPostShutterFrames(): Int = (maxFrames - 2).coerceIn(0, 16)
-
-    /** ZSL frames to freeze at the shutter; HDR+ Bracketed leaves the rest of Maximum Frames to its after-shutter frames. */
-    fun zslFrames(): Int =
-        if (mergeAlgorithm == MultiframeMergeAlgorithm.HdrPlusBracketed) (maxFrames - allPostShutterFrames()).coerceAtLeast(2)
-        else maxFrames
-
-    /** Darker after-shutter frames HDR+ Bracketed takes for the highlights (0 for other merges): up to 2. */
-    fun underShutterFrames(): Int =
-        if (mergeAlgorithm == MultiframeMergeAlgorithm.HdrPlusBracketed) underFrames.coerceIn(0, minOf(2, maxPostShutterFrames()))
-        else 0
-
-    /** Every frame taken after the shutter: the under frames, then the long frames. */
-    fun allPostShutterFrames(): Int = postShutterFrames() + underShutterFrames()
-
-    /** Long frames HDR+ Bracketed requests after the shutter (0 for other merges). */
-    fun postShutterFrames(): Int =
-        if (mergeAlgorithm == MultiframeMergeAlgorithm.HdrPlusBracketed) bracketFrames.coerceIn(0, (maxPostShutterFrames() - underShutterFrames()).coerceAtLeast(0)) else 0
-
-    // Appended after the Rexture detail flag (native indices 30-31): under frames and their exposure over AE.
-    fun nativeUnderValues(): FloatArray = floatArrayOf(underShutterFrames().toFloat(), underEv)
-
-    // Appended after the multiframe chroma-denoise flag (native indices 23-28). The bracket slots carry HDR+ Bracketed's
-    // values; every other merge sends Ed's unused defaults (-3, 0, 0), as before.
-    fun nativeMergeValues(): FloatArray {
-        val bracketed = mergeAlgorithm == MultiframeMergeAlgorithm.HdrPlusBracketed
-        return floatArrayOf(
-            mergeAlgorithm.nativeId.toFloat(),
-            HDR_PLUS_STRENGTH,
-            HDR_PLUS_TILE_SIZE,
-            if (bracketed) bracketEv else -3f,
-            postShutterFrames().toFloat(),
-            if (bracketed) longFrameEv else 0f
-        )
-    }
+    // Appended after the multiframe chroma-denoise flag (native indices 23-28); the bracket slots are unused.
+    fun nativeMergeValues(): FloatArray =
+        floatArrayOf(mergeAlgorithm.nativeId.toFloat(), HDR_PLUS_STRENGTH, HDR_PLUS_TILE_SIZE, -3f, 0f, 0f)
 }
 
 /** Multiframe tuning for [lensId]: the lens's own entry when it has one, else the global tuning. */
@@ -805,9 +673,6 @@ data class SettingsValues(
     // Preview-only look-stage (tonemap or film) downsample divisor, 1..4.
     // Film always runs at 2 or more. Never touches stills, video, or EXIF.
     val viewfinderDivisor: Int = 2,
-    // Rawr 17U fork: the Video viewfinder's own, Fast by default: video (RAW at 60 fps above all) shares the GPU
-    // with the viewfinder; photos keep High.
-    val videoViewfinderDivisor: Int = 4,
     val lensBarGrouping: LensBarGrouping = LensBarGrouping.Auto,
     val lensBarSize: LensBarSize = LensBarSize.Normal,
     val armedOverlays: Set<OverlayMode> =
@@ -843,8 +708,6 @@ data class SettingsValues(
     val videoLogEnabled: Boolean = false,
     /** Photo aspect ratio id (PhotoAspect); crops the JPEG only. */
     val photoAspectId: String = "native",
-    /** Rawr 17U fork: the tele's optical zoom on the 4.3x lenses, 75 to 100 mm (TeleOpticalZoom). */
-    val teleZoomMm: Int = 75,
     val videoLogProfile: VideoLogProfile = VideoLogProfile.LogC3,
     val pipelineDiagnosticsEnabled: Boolean = false,
     val experimentalZeroCopyEnabled: Boolean = true,
@@ -924,21 +787,6 @@ data class SettingsValues(
     // Rawr 17U fork: the system's camera sounds (shutter, video start / stop). Off by default; where the law asks
     // for the shutter sound (MediaActionSound.mustPlayShutterSound) it plays regardless.
     val shutterSound: Boolean = false,
-    // Where the system asks for the shutter sound, play it even when Shutter Sound is off (the default). Off: the switch decides.
-    val shutterSoundFollowSystem: Boolean = true,
-    // Take a photo by saying "Cheese" or "Capture" (offline speech recognizer, integration/VoiceShutter.kt). Off by default.
-    val voiceShutter: Boolean = false,
-    // Stream the viewfinder to the Rawr app on a paired Wear OS watch and take photos from it (integration/WatchRemote.kt).
-    val watchRemote: Boolean = false,
-    /** Rawr 17U fork: how the TELE cell's optical zoom control looks - "bar", "wheel", "dial" or "rocker". */
-    val teleZoomStyle: String = "bar",
-    /** Rawr 17U fork: the TELE control stays on screen while the tele (75-100 mm) is selected. Off by default. */
-    val teleZoomAlwaysOn: Boolean = false,
-    /** Rawr 17U fork: where the S/I priority switch is drawn (PriorityToggleStyle id: "off", "top_bar", "exposure_cell"). */
-    val priorityToggleStyle: String = "off",
-    /** Rawr 17U fork: the S/I switch's ISO for ISO priority, and shutter (ns) for shutter priority. */
-    val priorityToggleIso: Int = com.rawr.camera.model.PriorityTogglePresets.DEFAULT_ISO,
-    val priorityToggleShutterNs: Long = com.rawr.camera.model.PriorityTogglePresets.DEFAULT_SHUTTER_NS,
     // Ignore Camera2 shutter/ISO priority modes: locking SS or ISO always enters
     // full Manual. Off by default.
     val aePriorityDisabled: Boolean = false,
@@ -1316,25 +1164,4 @@ fun SettingsValues.withOwnLookForActiveLens(own: Boolean): SettingsValues {
     } else {
         if (lens !in lookByLens) this else copy(lookByLens = lookByLens - lens).withLook(sharedLook ?: current)
     }
-}
-
-/**
- * Rawr 17U fork: the 17 Ultra profile's tele lenses are "Tele DCG"... (were "3.2x DCG" fixed at 75 mm and "4.3x DCG"
- * moving the optics). The last lens and the per-lens multiframe tuning and look follow the new ids; "4.3x" entries win
- * over "3.2x" ones. Only with the built-in lens list: a list the user edited keeps its own ids. Idempotent.
- */
-fun SettingsValues.withTeleLensIds(): SettingsValues {
-    if (lensProfiles != null) return this
-    fun <T> rename(map: Map<String, T>): Map<String, T> {
-        if (map.keys.none { com.rawr.camera.model.TeleOpticalZoom.teleId(it) != it }) return map
-        val out = LinkedHashMap<String, T>()
-        map.filterKeys { it.startsWith("3.2x ") }.forEach { (k, v) -> out[com.rawr.camera.model.TeleOpticalZoom.teleId(k)] = v }
-        map.filterKeys { !it.startsWith("3.2x ") }.forEach { (k, v) -> out[com.rawr.camera.model.TeleOpticalZoom.teleId(k)] = v }
-        return out
-    }
-    val last = lastLensId?.let { com.rawr.camera.model.TeleOpticalZoom.teleId(it) }
-    val tuning = rename(multiframeTuningByLens)
-    val looks = rename(lookByLens)
-    if (last == lastLensId && tuning === multiframeTuningByLens && looks === lookByLens) return this
-    return copy(lastLensId = last, multiframeTuningByLens = tuning, lookByLens = looks)
 }

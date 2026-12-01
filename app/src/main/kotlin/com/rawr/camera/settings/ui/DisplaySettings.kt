@@ -74,74 +74,10 @@ internal fun DisplayControlsSettings(state: SettingsUiState, dispatch: SettingsD
             SettingDivider()
             ViewfinderResolutionRow(state.values.viewfinderDivisor) { dispatch.invoke(SetViewfinderDivisor(it)) }
             SettingDivider()
-            ViewfinderResolutionRow(state.values.videoViewfinderDivisor, video = true) {
-                dispatch.invoke(SetVideoViewfinderDivisor(it))
-            }
-            SettingDivider()
             LensBarGroupingRow(state.values.lensBarGrouping) { dispatch.invoke(SetLensBarGrouping(it)) }
             SettingDivider()
             LensBarSizeRow(state.values.lensBarSize) { dispatch.invoke(SetLensBarSize(it)) }
             SettingDivider()
-            // Rawr 17U fork: a double tap on the lens in use steps to its next variant (iG0Lka's request).
-            val doubleTapContext = androidx.compose.ui.platform.LocalContext.current
-            androidx.compose.runtime.remember { com.rawr.camera.settings.model.LensDoubleTapSettings.load(doubleTapContext) }
-            SettingsSwitchRow(
-                title = "Double tap for the next variant",
-                checked = com.rawr.camera.settings.model.LensDoubleTapSettings.enabled,
-                supportingText = "A double tap on the lens in use steps through its variants (10x, H10x, 20x...). " +
-                    "A single tap then opens the variants a moment later.",
-                testTag = SettingsTestTags.row("DisplayControls", "lens_double_tap")
-            ) { com.rawr.camera.settings.model.LensDoubleTapSettings.update(it) }
-            SettingDivider()
-            // Rawr 17U fork: the Xiaomi Photography Kit grip's controls (read over USB), while a grip is attached (as
-            // the shortcut on the settings home).
-            val gripContext = androidx.compose.ui.platform.LocalContext.current
-            val gripAttached = androidx.compose.runtime.remember {
-                com.rawr.camera.integration.GripUsbReader.attached(gripContext)
-            }
-            if (gripAttached) {
-                SettingsRow(
-                    "Photography Kit",
-                    "Grip controls",
-                    testTag = SettingsTestTags.row("DisplayControls", "photography_kit"),
-                    onClick = {
-                        dispatch.invoke(OpenSection(SettingsSection.PhotographyKit))
-                    }
-                )
-                SettingDivider()
-            }
-            // Rawr 17U fork: the Leitzphone's ring (integration/LeitzRing.kt), only on phones that have its sensor.
-            val ringAvailable = androidx.compose.runtime.remember {
-                com.rawr.camera.integration.LeitzRing.available(gripContext)
-            }
-            if (ringAvailable) {
-                val ring = com.rawr.camera.integration.LeitzRing
-                DropdownChoiceRow(
-                    title = "Focus ring",
-                    selected = ring.use,
-                    values = com.rawr.camera.integration.LeitzRing.Use.entries,
-                    label = { it.label },
-                    supportingText = "The Leitzphone's ring around the camera. Zoom like the stock camera: about a turn " +
-                        "from 0.6x to 4.3x, changing lens on the way. Manual focus: a turn across the whole range.",
-                    testTag = SettingsTestTags.row("DisplayControls", "leitz_ring")
-                ) { ring.setUse(gripContext, it) }
-                SettingDivider()
-                DropdownChoiceRow(
-                    title = "Focus ring speed",
-                    selected = ring.speed,
-                    values = com.rawr.camera.integration.LeitzRing.Speed.entries,
-                    label = { it.label },
-                    enabled = ring.use != com.rawr.camera.integration.LeitzRing.Use.Off,
-                    supportingText = "Fine: twice the turn for the same change. Fast: half."
-                ) { ring.setSpeed(gripContext, it) }
-                SettingDivider()
-                SettingsSwitchRow(
-                    title = "Reverse the ring",
-                    checked = ring.reverse,
-                    enabled = ring.use != com.rawr.camera.integration.LeitzRing.Use.Off
-                ) { ring.setReverse(gripContext, it) }
-                SettingDivider()
-            }
             SettingsRow(
                 "Monitoring",
                 "Focus peaking behavior",
@@ -235,21 +171,6 @@ internal fun ControlStyleSettings(state: SettingsUiState, dispatch: SettingsDisp
                     onClick = {
                         haptics.detent()
                         palette.updateButtonShape(style)
-                    }
-                )
-            }
-        }
-        SettingsGroup(title = "Surfaces", description = "The panels of the capture screen, under and over the picture.") {
-            com.rawr.camera.ui.SurfaceStyle.entries.forEachIndexed { index, style ->
-                if (index > 0) SettingDivider()
-                SettingsSelectionRow(
-                    title = style.label,
-                    selected = palette.surface == style,
-                    supportingText = style.description,
-                    testTag = SettingsTestTags.row("ControlStyle", "surface_${style.name.lowercase()}"),
-                    onClick = {
-                        haptics.detent()
-                        palette.updateSurface(style)
                     }
                 )
             }
@@ -444,19 +365,17 @@ private fun LensBarSizeRow(value: LensBarSize, onSelect: (LensBarSize) -> Unit) 
 }
 
 @Composable
-private fun ViewfinderResolutionRow(divisor: Int, video: Boolean = false, onSelect: (Int) -> Unit) {
+private fun ViewfinderResolutionRow(divisor: Int, onSelect: (Int) -> Unit) {
     val expanded = remember { mutableStateOf(false) }
     // Divisor of the preview size the viewfinder look renders at. Film sim
     // never renders above High, so Full and High look the same there.
     val labels = mapOf(1 to "Full", 2 to "High", 3 to "Balanced", 4 to "Fast")
     Box {
         SettingsRow(
-            if (video) "Viewfinder Resolution (Video)" else "Viewfinder Resolution (Photo)",
+            "Viewfinder Resolution",
             labels.getValue(divisor.coerceIn(1, 4)),
-            supportingText = if (video)
-                "In Video mode. Fast leaves the GPU to the recording (RAW at 60 fps). Video files are not affected."
-            else "Lower resolution reduces GPU load and heat. Photos are not affected.",
-            testTag = SettingsTestTags.row("DisplayControls", if (video) "video_viewfinder_resolution" else "viewfinder_resolution"),
+            supportingText = "Lower resolution reduces GPU load and heat. Photos and video are not affected.",
+            testTag = SettingsTestTags.row("DisplayControls", "viewfinder_resolution"),
             onClick = { expanded.value = true }
         )
         DropdownMenu(expanded = expanded.value, onDismissRequest = { expanded.value = false }) {

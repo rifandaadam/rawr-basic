@@ -59,9 +59,6 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
 
     /** Frozen into each capture at the shutter, so it is set at once rather than posted. */
     fun setPhotoAspect(num: Int, den: Int) = native.setPhotoAspect(num, den)
-    fun setTapFocusHold(holdMs: Int) = native.setTapFocusHold(holdMs)
-    fun setDigitalZoom(zoom: Float) = native.setDigitalZoom(zoom)
-    fun setVideoLiveZoom(on: Boolean) = native.setVideoLiveZoom(on)
 
     fun clearVideoPreviewCrop() = postNative { native.setVideoPreviewCrop(nativeHandle, 0, 0, 0, 0, false) }
 
@@ -314,8 +311,8 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
 
 
     /** Frames frozen; more than maxFrames when native folded the long frames into the burst. */
-    fun prepareExperimentalMultiframe(maxFrames: Int, longFrames: Int = 0): Int =
-        native.prepareExperimentalMultiframe(nativeHandle, maxFrames.coerceIn(2, 30), longFrames.coerceIn(0, 28))
+    fun prepareExperimentalMultiframe(maxFrames: Int): Int =
+        native.prepareExperimentalMultiframe(nativeHandle, maxFrames.coerceIn(2, 30))
 
     fun cancelPreparedMultiframeCapture() = native.cancelPreparedMultiframeCapture(nativeHandle)
 
@@ -346,7 +343,7 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
     fun setAutoKeyMode(mode: Int) = postNative { native.setAutoKeyMode(nativeHandle, mode) }
     /** Photo local tone mapping shadows EV; 0 = adaptive curve (always 0 in video). */
     fun setLocalTone(shadowsEv: Float, tuning: com.rawr.camera.settings.model.LocalToneTuning) = postNative {
-        native.setLocalTone(nativeHandle, shadowsEv, tuning.highlightsEv, tuning.sigma, tuning.coarsestMip, tuning.boostLocalContrast, tuning.shadowDetail)
+        native.setLocalTone(nativeHandle, shadowsEv, tuning.highlightsEv, tuning.sigma, tuning.coarsestMip, tuning.boostLocalContrast)
     }
     fun setExpectedMergeFrames(frames: Int) = postNative { native.setExpectedMergeFrames(nativeHandle, frames.coerceIn(1, 30)) }
 
@@ -366,19 +363,6 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
         if (synchronized(this) { closed }) false else native.setRecordingFps(nativeHandle, fps)
     }.get()
 
-    /** Rawr 17U fork: RAW video's monitor surface; a change restarts the camera session ([wait]: until it has). */
-    fun setRawVideoMonitor(surface: android.view.Surface?, wait: Boolean) {
-        val task = cameraWorker.submit {
-            if (!synchronized(this) { closed }) native.setRawVideoMonitor(nativeHandle, surface)
-        }
-        if (wait) task.get()
-    }
-
-    /** Rawr 17U fork: the camera fills the monitor surface (while a RAW recording runs). */
-    fun setRawVideoMonitorActive(on: Boolean): Boolean = cameraWorker.submit<Boolean> {
-        if (synchronized(this) { closed }) false else native.setRawVideoMonitorActive(nativeHandle, on)
-    }.get()
-
     fun endVideoFps() {
         cameraWorker.submit {
             if (!synchronized(this) { closed }) native.setRecordingFps(nativeHandle, 0)
@@ -391,9 +375,6 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
     // the zero-copy reader usage no longer depends on the toggle.
     fun setExperimentalMultiframeEnabled(enabled: Boolean) =
         postNative { native.setExperimentalMultiframeEnabled(nativeHandle, enabled) }
-    /** HDR+ Bracketed ZSL highlight headroom limit in EV (< 0); 0 turns the meter off. */
-    fun setHdrPlusHeadroomMaxEv(maxEv: Float) =
-        postNative { native.setHdrPlusHeadroomMaxEv(nativeHandle, maxEv) }
 
     // No restart needed: the film engine is created lazily with a queue
     // wait-idle and the preview ingress is untouched.
@@ -709,11 +690,10 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
             mergedDngDisplayName,
             jpegDisplayName,
             dumpRzslRequested,
-            // Tuning contract + chroma-denoise flag (JNI index 22) + merge values (23-28) + Rexture detail restoration (29)
-            // + HDR+ Bracketed under frames and their exposure (30-31).
+            // Tuning contract + chroma-denoise flag (JNI index 22) + merge values (23-28) + Rexture detail restoration (29).
             multiframeTuning.sanitized().let { tuning ->
                 tuning.nativeValues() + (if (multiframeChromaDenoise) 1f else 0f) + tuning.nativeMergeValues() +
-                    (if (multiframeDetailRestore) 1f else 0f) + tuning.nativeUnderValues()
+                    (if (multiframeDetailRestore) 1f else 0f)
             },
             multiframeBaseFrameMode.nativeId,
             distortionCorrectionEnabled,
@@ -764,9 +744,6 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
         postNative { native.setShutterAngleDegrees(nativeHandle, degrees) }
 
     fun setManualSensitivity(sensitivity: Int) = postNative { native.setManualSensitivity(nativeHandle, sensitivity) }
-
-    /** Rawr 17U fork: the tele's optical zoom position; see NativePreviewEngine.setOpticalZoomCode. */
-    fun setOpticalZoomCode(code: Double) = postNative { native.setOpticalZoomCode(nativeHandle, code) }
 
     fun setExposureCompensationSteps(steps: Int) =
         postNative { native.setExposureCompensationSteps(nativeHandle, steps) }

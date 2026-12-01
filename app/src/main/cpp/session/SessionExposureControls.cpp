@@ -53,11 +53,6 @@ void SessionEngine::setExposureCompensationSteps(int32_t value) {
     }
     cameraControls_.controller()->setExposureCompensationSteps(value);
 }
-// Rawr 17U fork: the tele's optical zoom position.
-void SessionEngine::setOpticalZoomCode(double code) {
-    if (!cameraControls_.controller()) return;
-    cameraControls_.controller()->setOpticalZoomCode(code);
-}
 void SessionEngine::setFocusMode(int mode, float x, float y, uint64_t requestId) {
     if (!cameraControls_.controller()) return;
     rawrcam::camera::FocusControlMode m = rawrcam::camera::FocusControlMode::Continuous;
@@ -65,13 +60,8 @@ void SessionEngine::setFocusMode(int mode, float x, float y, uint64_t requestId)
         m = rawrcam::camera::FocusControlMode::LockedAuto;
     else if (mode == 2)
         m = rawrcam::camera::FocusControlMode::Manual;
-    if (cameraControls_.controller()->setFocusMode(m, requestId) && m == rawrcam::camera::FocusControlMode::LockedAuto) {
-        // X14U: no point (Pro's A button) locks where the lens is now, with no scan.
-        if (x < 0.0f || y < 0.0f)
-            cameraControls_.controller()->holdFocusHere();
-        else
-            focusAtDisplay(x, y, requestId);
-    }
+    if (cameraControls_.controller()->setFocusMode(m, requestId) && m == rawrcam::camera::FocusControlMode::LockedAuto)
+        focusAtDisplay(x, y, requestId);
 }
 void SessionEngine::setManualFocusNormalized(float value, uint64_t requestId) {
     if (cameraControls_.controller()) cameraControls_.controller()->setManualFocusNormalized(value, requestId);

@@ -39,8 +39,6 @@ class RawCpuUploadPool final {
     void initialize(VkPhysicalDevice physical, VkDevice device, uint32_t queueFamily) noexcept;
     // Resources are allocated lazily per slot on first upload.
     void configure(uint32_t width, uint32_t height) noexcept;
-    // LOFIC lens: the camera's RAW16 buffers hold packed 14-bit rows width*7/4 bytes apart (see RawPixelFormat).
-    void setPacked14(bool packed) noexcept { packed14_ = packed; }
     // Block-CFA lens: every route below fills the owned image by remosaicing
     // to Bayer in `order` (block 1 = off). Takes effect on the next frame.
     void configureRemosaic(uint32_t block, uint32_t order, uint32_t quality, float black = 0.0f) noexcept;
@@ -52,9 +50,7 @@ class RawCpuUploadPool final {
     // Routes a RAW10 camera buffer import (RawAhbImporter::importRaw10Buffer)
     // to the slot's owned image through the GPU unpacker. Same retirement
     // contract as upload(). Throws if the unpacker can't be created.
-    // bits: 10 (RAW10) or 14 (Rawr 17U fork: the LOFIC Long, packed MIPI RAW14).
-    rawrcam::vulkan::ImportedRaw& gpuUnpack(uint32_t slotIndex, const rawrcam::vulkan::ImportedRaw& camera,
-                                            uint32_t bits = 10, int64_t timestampNs = 0, float viewfinderGain = 1.0f);
+    rawrcam::vulkan::ImportedRaw& gpuUnpack(uint32_t slotIndex, const rawrcam::vulkan::ImportedRaw& camera);
     // Routes a RAW16 camera buffer import (RawAhbImporter::importRaw16Buffer)
     // to the slot's owned image through a GPU buffer-to-image copy. Same
     // retirement contract as upload().
@@ -64,10 +60,7 @@ class RawCpuUploadPool final {
     // records GPU readbacks; once the slot comes round again (retired),
     // takeRaw10ParityReport() compares them. Returns "" when nothing is ready.
     bool raw10ParityIdle() const noexcept { return !parity_.armed; }
-    // Rawr 17U fork: bits 14 with its row stride checks the LOFIC Long's RAW14 unpack the same way (the report is
-    // then RAW14_PARITY and adds the mean of each column modulo 16, to show a column pattern in the data itself).
-    void armRaw10Parity(uint32_t slotIndex, AImage* image, AHardwareBuffer* ahb, int acquireFenceFd, uint32_t bits = 10,
-                        uint32_t rowStrideBytes = 0);
+    void armRaw10Parity(uint32_t slotIndex, AImage* image, AHardwareBuffer* ahb, int acquireFenceFd);
     std::string takeRaw10ParityReport(uint32_t slotIndex);
 
    private:
@@ -78,13 +71,7 @@ class RawCpuUploadPool final {
         rawrcam::vulkan::OwnedImage image;
         rawrcam::vulkan::ImportedRaw raw;
         rawrcam::vulkan::ImportedRaw gpuRaw;
-        // Rawr 17U fork, LOFIC viewfinder (phase 2): the Short merged into this slot's Long (host-visible).
-        VkBuffer shortBuffer = VK_NULL_HANDLE;
-        VkDeviceMemory shortMemory = VK_NULL_HANDLE;
-        void* shortMapped = nullptr;
-        VkDeviceSize shortCapacity = 0;
     };
-    void releaseShort(Slot& slot) noexcept;
     void allocateImage(Slot& slot);
     void allocateBuffer(Slot& slot);
     void release(Slot& slot) noexcept;
@@ -100,7 +87,7 @@ class RawCpuUploadPool final {
     void applyRemosaic(rawrcam::vulkan::ImportedRaw& raw, bool sourceRaw10);
     struct Parity {
         bool armed = false, recorded = false;
-        uint32_t slot = 0, strideBytes = 0, bits = 10;
+        uint32_t slot = 0, strideBytes = 0;
         std::vector<uint8_t> cpuPacked;  // kParityRows rows at each origin
         VkBuffer packed = VK_NULL_HANDLE, unpacked = VK_NULL_HANDLE;
         VkDeviceMemory packedMemory = VK_NULL_HANDLE, unpackedMemory = VK_NULL_HANDLE;
@@ -111,10 +98,6 @@ class RawCpuUploadPool final {
     uint32_t width_ = 0;
     uint32_t height_ = 0;
     std::array<Slot, rawrcam::imaging::kRealtimeFramesInFlight> slots_{};
-    bool packed14_ = false;
-    uint32_t loficLogCounter_ = 0;
-    uint32_t loficMergeLogCounter_ = 0;  // Rawr 17U fork: LOFIC_VF_MERGE log cadence
-    uint32_t loficMergeMissed_ = 0;      // frames since the last log line that had no Short to merge
 };
 
 // Barriers for the frame's RAW image. Camera AHB imports are foreign-owned and

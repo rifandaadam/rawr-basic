@@ -1,13 +1,9 @@
 #include "camera/CameraDeviceSession.h"
 #include "camera/VendorCameraGate.h"
 
-#include <android/hardware_buffer.h>
-#include <android/log.h>
-#include <sys/system_properties.h>
 #include <camera/NdkCameraMetadataTags.h>
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -19,8 +15,6 @@
 #include <utility>
 
 #include "camera/CameraControlCapabilities.h"
-#include "imaging/LoficGrab.h"
-#include "imaging/RawPixelSource.h"
 #include "camera/CameraDiscovery.h"
 #include "camera/CameraKeyInjection.h"
 #include "camera/CompanionStreamSize.h"
@@ -113,9 +107,7 @@ void CameraDeviceSession::releaseRequestOutputs(bool orphan) noexcept {
         companionTargeted_ = false;
         companionFromProfile_ = false;
         auxJpegReader_ = nullptr;
-    monitorConfigured_ = monitorTargeted_ = false;
         auxJpegConfigured_ = false;
-        releaseLoficReaders(true);
         return;
     }
     request_.reset();
@@ -131,121 +123,12 @@ void CameraDeviceSession::releaseRequestOutputs(bool orphan) noexcept {
     stillKeys_.clear();
     companionWindow_ = nullptr;
     companionTargeted_ = false;
-    monitorConfigured_ = monitorTargeted_ = false;
     if (companionReader_) AImageReader_delete(companionReader_);
     companionReader_ = nullptr;
     companionFromProfile_ = false;
     auxJpegConfigured_ = false;
     if (auxJpegReader_) AImageReader_delete(auxJpegReader_);
     auxJpegReader_ = nullptr;
-    releaseLoficReaders(false);
-}
-void CameraDeviceSession::releaseLoficReaders(bool orphan) noexcept {
-    for (AImageReader** reader : {&loficDummyReader_, &loficVideoReader_, &loficShortReader_}) {
-        // An orphaned session may still write to them.
-        if (*reader && !orphan) AImageReader_delete(*reader);
-        *reader = nullptr;
-    }
-    loficVideoWindow_ = loficShortWindow_ = nullptr;
-    imaging::LoficGrab::instance().setActive(false);
-}
-ANativeWindow* CameraDeviceSession::addDrainedReader(uint32_t width, uint32_t height, int32_t format, uint64_t usage,
-                                                     AImageReader*& reader, const char* label, const Diagnostic& diag) {
-    const auto fail = [&](const char* stage, int status) -> ANativeWindow* {
-        diag(std::string("CAMERA_LOFIC_STREAM output=") + label + " size=" + std::to_string(width) + "x" +
-             std::to_string(height) + " stage=" + stage + " status=" + std::to_string(status));
-        return nullptr;
-    };
-    const media_status_t ms = AImageReader_newWithUsage(int32_t(width), int32_t(height), format, usage, 2, &reader);
-    if (ms != AMEDIA_OK || !reader) return fail("reader", ms);
-    AImageReader_ImageListener listener{};
-    listener.onImageAvailable = [](void*, AImageReader* r) {
-        AImage* image = nullptr;
-        while (AImageReader_acquireNextImage(r, &image) == AMEDIA_OK && image) {
-            AImage_delete(image);
-            image = nullptr;
-        }
-    };
-    // The Short (RAW10 rows 5120 bytes apart): how many rows it fills, every 90th frame.
-    if (std::string(label) == "short_raw") {
-        listener.onImageAvailable = [](void*, AImageReader* r) {
-            static std::atomic<uint32_t> counter{0};
-            AImage* image = nullptr;
-            while (AImageReader_acquireNextImage(r, &image) == AMEDIA_OK && image) {
-                if (imaging::LoficGrab::instance().wanted()) {
-                    uint8_t* data = nullptr;
-                    int length = 0;
-                    int32_t width = 0, height = 0;
-                    int64_t timestampNs = 0;
-                    AImage_getWidth(image, &width);
-                    AImage_getHeight(image, &height);
-                    AImage_getTimestamp(image, &timestampNs);
-                    if (AImage_getPlaneData(image, 0, &data, &length) == AMEDIA_OK && data && width > 0) {
-                        const size_t rowBytes = size_t(width) / 4u * 5u;
-                        const uint32_t rows = imaging::filledRows(
-                            data, rowBytes, uint32_t(std::min<int64_t>(height, int64_t(length) / int64_t(rowBytes))));
-                        imaging::LoficGrab::instance().offerShort(timestampNs, data, uint32_t(width), rows);
-                    }
-                }
-                // Rawr 17U fork, LOFIC viewfinder (phase 2): every Short is kept for the upload of its Long.
-                if (imaging::LoficGrab::viewfinderMergeEnabled()) {
-                    uint8_t* data = nullptr;
-                    int length = 0;
-                    int32_t width = 0, height = 0;
-                    int64_t timestampNs = 0;
-                    AImage_getWidth(image, &width);
-                    AImage_getHeight(image, &height);
-                    AImage_getTimestamp(image, &timestampNs);
-                    if (AImage_getPlaneData(image, 0, &data, &length) == AMEDIA_OK && data && width > 0 && height > 0) {
-                        const size_t rowBytes = size_t(width) / 4u * 5u;
-                        const uint32_t rows = uint32_t(std::min<int64_t>(height, int64_t(length) / int64_t(rowBytes)));
-                        imaging::LoficGrab::instance().keepViewfinderShort(timestampNs, data, rowBytes, rows);
-                    }
-                }
-                // Rawr 17U fork, adaptive LOFIC exposure: the Short's highlight headroom, every 15th frame (0.5 s).
-                if ((counter % 15u) == 0u) {
-                    uint8_t* data = nullptr;
-                    int length = 0;
-                    int32_t width = 0, height = 0;
-                    AImage_getWidth(image, &width);
-                    AImage_getHeight(image, &height);
-                    if (AImage_getPlaneData(image, 0, &data, &length) == AMEDIA_OK && data && width > 0 && height > 0) {
-                        const size_t rowBytes = size_t(width) / 4u * 5u;
-                        const uint32_t rows = uint32_t(std::min<int64_t>(height, int64_t(length) / int64_t(rowBytes)));
-                        const float ev = imaging::LoficGrab::sampleShortHeadroomEv(data, rowBytes, rows, uint32_t(width));
-                        const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                                std::chrono::steady_clock::now().time_since_epoch())
-                                                .count();
-                        imaging::LoficGrab::instance().noteShortHeadroom(ev, now);
-                        if ((counter % 90u) == 0u)
-                            __android_log_print(ANDROID_LOG_INFO, "RawrCamNative", "LOFIC_SHORT_HEADROOM ev=%.2f", ev);
-                    }
-                }
-                if ((counter++ % 90u) == 0u) {
-                    uint8_t* data = nullptr;
-                    int length = 0;
-                    int32_t height = 0;
-                    AImage_getHeight(image, &height);
-                    if (AImage_getPlaneData(image, 0, &data, &length) == AMEDIA_OK && data && height > 0)
-                        __android_log_print(ANDROID_LOG_INFO, "RawrCamNative",
-                                            "LOFIC_SHORT_ROWS filled=%u of %d length=%d",
-                                            imaging::filledRows(data, 5120, uint32_t(std::min<int64_t>(
-                                                                                   height, length / 5120))),
-                                            height, length);
-                }
-                AImage_delete(image);
-                image = nullptr;
-            }
-        };
-    }
-    if (const auto ls = AImageReader_setImageListener(reader, &listener); ls != AMEDIA_OK) return fail("listener", ls);
-    ANativeWindow* window = nullptr;
-    if (const auto ws = AImageReader_getWindow(reader, &window); ws != AMEDIA_OK || !window) return fail("window", ws);
-    std::ostringstream line;
-    line << "CAMERA_LOFIC_STREAM output=" << label << " size=" << width << "x" << height << " format=0x" << std::hex
-         << format << " usage=0x" << usage << " status=0";
-    diag(line.str());
-    return window;
 }
 void CameraDeviceSession::releaseCharacteristics() noexcept {
     if (characteristics_) ACameraMetadata_free(characteristics_);
@@ -265,21 +148,6 @@ std::optional<int64_t> CameraDeviceSession::vendorResultValue(const ACameraMetad
         case ACAMERA_TYPE_BYTE: return e.data.u8[0];
         case ACAMERA_TYPE_INT32: return e.data.i32[0];
         case ACAMERA_TYPE_INT64: return e.data.i64[0];
-        default: return std::nullopt;
-    }
-}
-std::optional<double> CameraDeviceSession::vendorResultReal(const ACameraMetadata* result, const std::string& name) {
-    if (!result || !characteristics_ || !cameraContext_) return std::nullopt;
-    auto it = vendorTags_.find(name);
-    if (it == vendorTags_.end())
-        it = vendorTags_.emplace(name, resolveMetadataTagByNameCompat(characteristics_, cameraContext_->cameraId.c_str(),
-                                                                      name.c_str(), nullptr)).first;
-    if (!it->second) return std::nullopt;
-    ACameraMetadata_const_entry e{};
-    if (ACameraMetadata_getConstEntry(result, *it->second, &e) != ACAMERA_OK || e.count == 0) return std::nullopt;
-    switch (e.type) {
-        case ACAMERA_TYPE_FLOAT: return e.data.f[0];
-        case ACAMERA_TYPE_DOUBLE: return e.data.d[0];
         default: return std::nullopt;
     }
 }
@@ -396,7 +264,6 @@ std::optional<LensRoute> CameraDeviceSession::select(const LensRoute& requested,
     parsed->photoBufferCount = route.photoBufferCount;
     parsed->guardStillExposure = requiresStillExposureGuard(route);
     parsed->cfaBlock = route.sensorLayoutBlock;
-    parsed->rawPacked14 = route.lofic;
     parsed->photoCfaBlock = route.photoSensorLayoutBlock;
     parsed->cropLeft = route.cropLeft;
     parsed->cropTop = route.cropTop;
@@ -408,7 +275,6 @@ std::optional<LensRoute> CameraDeviceSession::select(const LensRoute& requested,
     parsed->highFpsCropBottom = route.highFpsCropBottom;
     parsed->photoReduced = route.photoReduced;
     parsed->photoReduced25 = route.photoReduced25;
-    parsed->photoHalf = route.photoHalf;
     parsed->photoPhaseFit = route.photoPhaseFit;
     parsed->cfaLiveQuality = route.liveRemosaic;
     parsed->cfaPhotoQuality = route.photoRemosaic;
@@ -707,34 +573,6 @@ bool CameraDeviceSession::detachCompanionTarget(const Diagnostic& diag) {
     companionTargeted_ = false;
     return true;
 }
-bool CameraDeviceSession::setMonitorTargeted(bool targeted, const Diagnostic& diag) {
-    if (!monitorConfigured_ || !monitorWindow_ || !request_ || monitorTargeted_ == targeted) return false;
-    const RequestStatus s = targeted ? request_->addTarget(monitorWindow_) : request_->removeTarget(monitorWindow_);
-    diag(std::string("CAMERA_RAW_VIDEO_MONITOR targeted=") + (targeted ? "1" : "0") + " status=" + statusText(s));
-    if (!ok(s)) return false;
-    // Rawr 17U fork: the monitor's tone (the camera's processed picture, brighter than the RAW viewfinder's look).
-    // Gamma 1.8 while recording (tested 1.8-5.0: 5.0 was the closest in low light but far too bright in normal light;
-    // 1.8 chosen; a gamma cannot match the viewfinder's curve exactly).
-    // debug.rawr.rawvideo.monitorgamma = gamma x10 (10-80) overrides; 0 = the camera's own.
-    // Only processed outputs take a tonemap: the RAW frames being recorded are untouched.
-    {
-        char value[PROP_VALUE_MAX] = {};
-        const int gammaX10 = __system_property_get("debug.rawr.rawvideo.monitorgamma", value) > 0 ? std::atoi(value) : 18;
-        if (gammaX10 >= 10 && gammaX10 <= 80) {
-            const uint8_t mode = targeted ? uint8_t(ACAMERA_TONEMAP_MODE_GAMMA_VALUE) : uint8_t(ACAMERA_TONEMAP_MODE_FAST);
-            const RequestStatus m = request_->setU8(ACAMERA_TONEMAP_MODE, 1, &mode);
-            RequestStatus g = m;
-            if (targeted) {
-                const float gamma = float(gammaX10) / 10.f;
-                g = request_->setFloat(ACAMERA_TONEMAP_GAMMA, 1, &gamma);
-            }
-            diag("CAMERA_RAW_VIDEO_MONITOR_TONE gamma=" + std::to_string(targeted ? gammaX10 : 0) +
-                 " mode=" + statusText(m) + " value=" + statusText(g));
-        }
-    }
-    monitorTargeted_ = targeted;
-    return true;
-}
 SessionRecipeFacts CameraDeviceSession::recipeFacts(const std::optional<LensRoute>& selected,
                                                     const SessionRecipe& recipe,
                                                     RequestTemplate repeatingTemplate) const {
@@ -749,9 +587,7 @@ SessionRecipeFacts CameraDeviceSession::recipeFacts(const std::optional<LensRout
     f.photoUseCase = recipe.photoStreamUseCase;
     f.companionUseCase = recipe.companionStreamUseCase;
     f.auxJpegUseCase = recipe.auxJpegStreamUseCase;
-    f.requestTemplate = repeatingTemplate == RequestTemplate::StillCapture ? "still"
-                        : repeatingTemplate == RequestTemplate::Record    ? "record"
-                                                                          : "preview";
+    f.requestTemplate = repeatingTemplate == RequestTemplate::StillCapture ? "still" : "preview";
     f.fpsRange = "none";
     if (RequestEntry e{};
         sessionParameters_ && sessionParameters_->get(ACAMERA_CONTROL_AE_TARGET_FPS_RANGE, &e) == ACAMERA_OK &&
@@ -812,20 +648,8 @@ bool CameraDeviceSession::createSession(ANativeWindow* window, const std::option
     RequestStatus s = ACAMERA_OK;
     const std::string physicalCameraId = selected ? selected->physicalCameraId : std::string();
     std::vector<SessionOutput> outputs;
+    outputs.push_back({rawWindow_, physicalCameraId, recipe.rawStreamUseCase});
     const uint32_t rawWidth = selected ? selected->stream.width : 0, rawHeight = selected ? selected->stream.height : 0;
-    // LOFIC (Anton Tretiakov's X17U LOFIC RAW v1.0 spec): a drained dummy RAW comes first and the two LOFIC RAW
-    // outputs last, the Long in the last one (measured on the LOFIC screen: always the last RAW output). The
-    // viewfinder reads the Long, so rawWindow_ goes last.
-    const bool lofic = recipe.lofic && selected;
-    if (lofic) {
-        if (!physicalCameraId.empty()) return fail("lofic", "reason=physical_camera_unsupported");
-        ANativeWindow* dummy = addDrainedReader(rawWidth, rawHeight, AIMAGE_FORMAT_RAW16,
-                                                AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, loficDummyReader_, "dummy_raw", diag);
-        if (!dummy) return fail("lofic", "reason=dummy_raw");
-        outputs.push_back({dummy, std::string(), 0});
-    } else {
-        outputs.push_back({rawWindow_, physicalCameraId, recipe.rawStreamUseCase});
-    }
     profileCompanionTargeted_ = !selected || selected->companionTargeted;
     stopViewfinderForPhotos_ = selected && selected->stopViewfinderForPhotos;
     separatePhotoSession_ = selected && selected->separatePhotoSession && captureWindow_;
@@ -852,24 +676,6 @@ bool CameraDeviceSession::createSession(ANativeWindow* window, const std::option
         companionFacts_.reset();
     }
 
-    // Rawr 17U fork: RAW video's monitor surface (sized by the app to an output size the camera lists).
-    monitorConfigured_ = monitorTargeted_ = false;
-    if (monitorWindow_ && !lofic && selected) {
-        outputs.push_back({monitorWindow_, physicalCameraId, 0});
-        monitorConfigured_ = true;
-        diag("CAMERA_RAW_VIDEO_MONITOR configured size=" + std::to_string(ANativeWindow_getWidth(monitorWindow_)) + "x" +
-             std::to_string(ANativeWindow_getHeight(monitorWindow_)));
-    }
-
-    if (lofic) {
-        // The spec's video output: PRIVATE with video-encode usage, 4:3 2880x2160 or 16:10 3840x2160.
-        const bool wide = rawHeight && double(rawWidth) / rawHeight > 1.45;
-        loficVideoWindow_ = addDrainedReader(wide ? 3840u : 2880u, 2160u, AIMAGE_FORMAT_PRIVATE,
-                                             AHARDWAREBUFFER_USAGE_VIDEO_ENCODE, loficVideoReader_, "video", diag);
-        if (!loficVideoWindow_) return fail("lofic", "reason=video");
-        outputs.push_back({loficVideoWindow_, std::string(), 0});
-    }
-
     if (recipe.auxJpeg) {
         if (!physicalCameraId.empty()) return fail("aux_jpeg", "reason=physical_camera_unsupported");
         if (!addAuxJpegStream(*recipe.auxJpeg, recipe.auxJpegBufferUsage, recipe.auxJpegStreamUseCase, outputs, diag))
@@ -882,19 +688,9 @@ bool CameraDeviceSession::createSession(ANativeWindow* window, const std::option
         // A separate photo session configures the photo stream at the shutter instead.
         if (!separatePhotoSession_) outputs.push_back({captureWindow_, std::string(), recipe.photoStreamUseCase});
         if (selected) {
-            stillKeys_ = keysForLens(*selected);
+            stillKeys_ = selected->vendorKeys;
             stillKeysCameraId_ = selected->cameraId;
         }
-    }
-
-    if (lofic) {
-        loficShortWindow_ = addDrainedReader(rawWidth, rawHeight, AIMAGE_FORMAT_RAW16,
-                                             AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, loficShortReader_, "short_raw", diag);
-        if (!loficShortWindow_) return fail("lofic", "reason=short_raw");
-        outputs.push_back({loficShortWindow_, std::string(), 0});
-        outputs.push_back({rawWindow_, std::string(), recipe.rawStreamUseCase});
-        diag("CAMERA_LOFIC_LAYOUT outputs=" + std::to_string(outputs.size()) + " long=last template=record");
-        imaging::LoficGrab::instance().setActive(true);
     }
 
     auto* callbackContext = callbacks.sessionContext(generation_);
@@ -905,11 +701,7 @@ bool CameraDeviceSession::createSession(ANativeWindow* window, const std::option
         callbackContext->outputWindows.push_back(o.window);
         callbackContext->outputLabels.push_back(o.window == rawWindow_         ? "raw"
                                                 : o.window == companionWindow_ ? "companion"
-                                                : o.window == monitorWindow_ && monitorConfigured_ ? "raw_video_monitor"
                                                 : o.window == captureWindow_   ? "capture"
-                                                : o.window == loficVideoWindow_ ? "lofic_video"
-                                                : o.window == loficShortWindow_ ? "lofic_short"
-                                                : lofic && o.window == outputs.front().window ? "lofic_dummy"
                                                                                : "aux_jpeg");
     }
     callbackContext->ignoreLostCompanion = selected && effectiveWorkarounds(*selected).ignoreLostCompanion;
@@ -924,9 +716,8 @@ bool CameraDeviceSession::createSession(ANativeWindow* window, const std::option
     // TEMPLATE_PREVIEW 30/30 assumption and clamp shutter priority near 1/30.
     // Build one session-parameter request, then add the lens profile's
     // session keys (e.g. a vendor sensor/readout mode).
-    const RequestTemplate repeatingTemplate = lofic                          ? RequestTemplate::Record
-                                              : recipe.repeatingStillTemplate ? RequestTemplate::StillCapture
-                                                                              : RequestTemplate::Preview;
+    const RequestTemplate repeatingTemplate =
+        recipe.repeatingStillTemplate ? RequestTemplate::StillCapture : RequestTemplate::Preview;
     const bool minimalDefaults = recipe.requestDefaults == RequestDefaults::Minimal;
     const auto joined = [](const std::vector<std::string>& items) {
         std::string out;
@@ -947,7 +738,7 @@ bool CameraDeviceSession::createSession(ANativeWindow* window, const std::option
             // request-scope keys and the control state. The HAL only reads the keys it lists as session keys.
             applyPreviewRequestDefaults(sessionParameters_.get(), *cameraContext_, minimalDefaults);
             if (selected) {
-                const auto requestKeys = applyCameraKeySettings(sessionParameters_.get(), characteristics_, keysForLens(*selected),
+                const auto requestKeys = applyCameraKeySettings(sessionParameters_.get(), characteristics_, selected->vendorKeys,
                                                                 selected->cameraId.c_str(),
                                                                 CameraKeySetting::Scope::Request, "lens_in_session", diag);
                 if (!requestKeys.failures.empty())
@@ -1037,24 +828,17 @@ bool CameraDeviceSession::createSession(ANativeWindow* window, const std::option
         if (!ok(s)) return fail("add_companion_target", "status=" + statusText(s));
         companionTargeted_ = true;
     }
-    // The spec targets the video and both LOFIC RAW outputs on every repeating request.
-    for (ANativeWindow* window : {loficVideoWindow_, loficShortWindow_}) {
-        if (!window) continue;
-        s = request_->addTarget(window);
-        if (!ok(s)) return fail("add_lofic_target", "status=" + statusText(s));
-    }
 
     applyPreviewRequestDefaults(request_.get(), *cameraContext_, minimalDefaults);
     // Stills, multiframe bursts and video all come from this repeating RAW
     // request, so request-scope keys only need to be set here.
     if (selected) {
-        const auto keys = keysForLens(*selected);
-        const auto lensKeys = applyCameraKeySettings(request_.get(), characteristics_, keys, selected->cameraId.c_str(),
+        const auto lensKeys = applyCameraKeySettings(request_.get(), characteristics_, selected->vendorKeys, selected->cameraId.c_str(),
                                                      CameraKeySetting::Scope::Request, "lens", diag);
         if (!lensKeys.failures.empty())
             return fail("lens_request_keys", "lensId=" + selected->lensId + " failed=" + joined(lensKeys.failures));
-        logCarriedKeys(sessionParameters_.get(), request_.get(), characteristics_, keys, selected->cameraId.c_str(), diag);
-        resultKeys_ = keys;
+        logCarriedKeys(sessionParameters_.get(), request_.get(), characteristics_, selected->vendorKeys, selected->cameraId.c_str(), diag);
+        resultKeys_ = selected->vendorKeys;
         resultKeysLensId_ = selected->lensId;
         resultKeysCameraId_ = selected->cameraId;
         resultKeysPending_ = !resultKeys_.empty();
@@ -1068,11 +852,8 @@ bool CameraDeviceSession::createSession(ANativeWindow* window, const std::option
         dumpCaptureRequest(request_.get(), "repeating_start", diag);
     }
     diag("CAMERA_NDK_SESSION_RUNNING companion=" + std::string(companionWindow_ ? "1" : "0") +
-         " rawVideoMonitor=" + (monitorConfigured_ ? "1" : "0") +
          " photoStream=" + (captureConfigured_ ? (separatePhotoSession_ ? "separate" : "1") : "0") + " auxJpeg=" + (auxJpegConfigured_ ? "1" : "0") +
-         " template=" + (repeatingTemplate == RequestTemplate::StillCapture ? "still"
-                         : repeatingTemplate == RequestTemplate::Record    ? "record"
-                                                                           : "preview"));
+         " template=" + (repeatingTemplate == RequestTemplate::StillCapture ? "still" : "preview"));
     const auto& raw = cameraContext_->geometry;
     diagnostics::RuntimeTraceRecorder::instance().record(
         diagnostics::RuntimeTraceStage::CameraSessionCreated, 0, generation_, -1, 0, 0, companionWindow_ ? 1u : 0u,
@@ -1326,34 +1107,6 @@ bool CameraDeviceSession::captureFullSize(CameraRequestPipeline& pipeline, const
             if (request->setI32(ACAMERA_CONTROL_AF_REGIONS, 5, region.data.i32) != ACAMERA_OK)
                 return false;
         }
-        // A white balance the viewfinder fixed (Manual WB, or the 12 MP view's gains carried into 3x 50 MP) goes
-        // on the still too: the fresh template runs the camera's AWB, which in the 3x 50 MP session never moves
-        // from its start gains (yellow indoors, Nov 27). Auto white balance leaves the template as it was.
-        RequestEntry awb{};
-        if (request_->get(ACAMERA_CONTROL_AWB_MODE, &awb) == ACAMERA_OK && awb.count == 1 && awb.data.u8 &&
-            awb.data.u8[0] == ACAMERA_CONTROL_AWB_MODE_OFF) {
-            RequestEntry color{}, gains{}, transform{};
-            const bool have = request_->get(ACAMERA_COLOR_CORRECTION_GAINS, &gains) == ACAMERA_OK &&
-                              gains.count == 4 && gains.data.f &&
-                              request_->get(ACAMERA_COLOR_CORRECTION_TRANSFORM, &transform) == ACAMERA_OK &&
-                              transform.count == 9 && transform.data.r;
-            bool copied = have;
-            if (have) {
-                const uint8_t colorMode =
-                    request_->get(ACAMERA_COLOR_CORRECTION_MODE, &color) == ACAMERA_OK && color.count == 1 &&
-                            color.data.u8
-                        ? color.data.u8[0]
-                        : uint8_t(ACAMERA_COLOR_CORRECTION_MODE_TRANSFORM_MATRIX);
-                copied = ok(request->setU8(ACAMERA_CONTROL_AWB_MODE, 1, awb.data.u8)) &&
-                         ok(request->setU8(ACAMERA_COLOR_CORRECTION_MODE, 1, &colorMode)) &&
-                         ok(request->setFloat(ACAMERA_COLOR_CORRECTION_GAINS, 4, gains.data.f)) &&
-                         ok(request->setRational(ACAMERA_COLOR_CORRECTION_TRANSFORM, 9, transform.data.r));
-            }
-            if (!keysLogged)
-                diag(std::string("CAMERA_STILL_WB_COPY ") + (copied ? "ok" : "failed") +
-                     (have ? " gains=" + std::to_string(gains.data.f[0]) + "," + std::to_string(gains.data.f[3])
-                           : std::string(" missing")));
-        }
         // Only the user's MF mode owns a lens-distance request. An AF result's
         // distance is telemetry, not a reason to switch to manual on shutter.
         if (afMode == ACAMERA_CONTROL_AF_MODE_OFF && control.capabilities.manualFocusSupported) {
@@ -1394,13 +1147,11 @@ void CameraDeviceSession::releaseViewfinderOutputs() noexcept {
     companionTargeted_ = false;
     companionFromProfile_ = false;
     companionDetachable_ = false;
-    monitorConfigured_ = monitorTargeted_ = false;
     if (companionReader_) AImageReader_delete(companionReader_);
     companionReader_ = nullptr;
     auxJpegConfigured_ = false;
     if (auxJpegReader_) AImageReader_delete(auxJpegReader_);
     auxJpegReader_ = nullptr;
-    releaseLoficReaders(false);
 }
 bool CameraDeviceSession::openPhotoSession(std::unique_lock<std::mutex>& lock, const Diagnostic& diag) {
     if (!device_ || !captureWindow_ || !viewfinderCallbacks_) return false;
@@ -1542,35 +1293,4 @@ bool CameraDeviceSession::restoreViewfinderSession(std::unique_lock<std::mutex>&
          std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count()));
     return created;
 }
-// Rawr 17U fork: the tele's optical zoom position (see CameraDeviceSession.h). The key and its use are from the
-// Telezoom module's work on the 17 Ultra (the vendor tags found by Anton Tretiakov, @designation_zero).
-namespace {
-constexpr const char* kOpticalZoomTag = "xiaomi.zoomRatio.debug.setZoomRatioCode";
-}
-
-std::vector<CameraKeySetting> CameraDeviceSession::keysForLens(const LensRoute& route) const {
-    auto keys = route.vendorKeys;
-    if (!opticalZoomCode_) return keys;
-    for (auto& key : keys)
-        if (key.enabled && key.tag == kOpticalZoomTag && !key.values.empty()) key.values = {*opticalZoomCode_};
-    return keys;
-}
-
-bool CameraDeviceSession::applyOpticalZoomCode(const Diagnostic& diag) {
-    if (!request_ || !opticalZoomCode_) return false;
-    // resultKeys_ holds the running lens's keys (read by the result logging): only a copy is changed here.
-    for (const auto& sent : resultKeys_) {
-        if (!sent.enabled || sent.tag != kOpticalZoomTag || sent.values.empty()) continue;
-        auto key = sent;
-        key.values = {*opticalZoomCode_};
-        const auto applied = applyCameraKeySettings(request_.get(), characteristics_, {key}, resultKeysCameraId_.c_str(),
-                                                    CameraKeySetting::Scope::Request, "optical_zoom", diag);
-        for (auto& still : stillKeys_)
-            if (still.enabled && still.tag == kOpticalZoomTag && !still.values.empty()) still.values = key.values;
-        return applied.failures.empty() && applied.applied > 0;
-    }
-    return false;
-}
-
 }  // namespace rawrcam::camera
-

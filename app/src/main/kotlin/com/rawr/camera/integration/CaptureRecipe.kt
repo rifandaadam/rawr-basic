@@ -102,7 +102,6 @@ internal object CaptureRecipe {
             put("sigma", v.localToneTuning.sigma)
             put("coarsestMip", v.localToneTuning.coarsestMip)
             put("boostLocalContrast", v.localToneTuning.boostLocalContrast)
-            put("shadowDetail", v.localToneTuning.shadowDetail)
         })
         put("tone", JSONObject().apply {
             val value = v.activeImageTone()
@@ -246,13 +245,6 @@ internal object CaptureRecipe {
         put("multiframe", JSONObject().apply {
             val value = v.activeMultiframeTuning.sanitized()
             put("mergeAlgorithm", value.mergeAlgorithm.name)
-            if (value.mergeAlgorithm == MultiframeMergeAlgorithm.HdrPlusBracketed) {
-                put("bracketEv", value.bracketEv)
-                put("bracketFrames", value.bracketFrames)
-                put("longFrameEv", value.longFrameEv)
-                put("underFrames", value.underFrames)
-                put("underEv", value.underEv)
-            }
             put("maxFrames", value.maxFrames)
             put("rextureDetailRestore",
                 v.multiframeRextureDetailRestore && value.mergeAlgorithm == MultiframeMergeAlgorithm.Rexture)
