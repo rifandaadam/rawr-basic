@@ -43,7 +43,7 @@ The check verifies non-debuggable packaging, arm64 libraries, alignment, and
 memory-mapped assets, and prints APK/DEX sizes. Preserve release mapping and
 native symbol outputs with your private release records.
 
-A private key cannot update the old debug-signed `com.rawr.basic` installation;
+A private key cannot update the old debug-signed `com.rawr.camera` installation;
 export needed files and reinstall. Future updates must retain the private key
 and increase `versionCode`. Publishing is manual.
 

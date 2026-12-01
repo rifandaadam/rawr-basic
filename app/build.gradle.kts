@@ -410,10 +410,10 @@ val i18nTemplate = tasks.register<I18nTemplateTask>("generateI18nTemplate") {
     )
     outputDirectory.set(layout.buildDirectory.dir("generated/i18nTemplate"))
 }
-// Rawr 17U: both builds install as their own app, next to the official Rawr
-// (com.rawr.basic, signed by its author) and its debug build
-// (com.rawr.basic.debug), so a tester can carry Ed's and this fork's at once.
-// Code and namespace stay com.rawr.basic.
+// Rawr Basic: both builds install as their own app, next to the official Rawr
+// (com.rawr.camera, signed by its author) and its debug build
+// (com.rawr.camera.debug), so a tester can carry Ed's and this fork's at once.
+// Code and namespace are com.rawr.basic.
 val releaseApplicationId = "com.rawr.basic"
 val debugApplicationId = "com.rawr.basic.debug"
 
