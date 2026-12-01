@@ -57,7 +57,7 @@ Builds come from CI rather than from a release page:
   with the launcher name "Rawr Basic".
 - Lens setup (50 MP, vendor keys, merge limits) ships inside the APK. After restoring an older backup or
   editing lenses, use **Settings > Lenses > Reset to device default** (bottom of the list).
-- Optional settings preset: [`presets/Rawr17U-recommended.zip`](presets/Rawr17U-recommended.zip), imported
+- Optional settings preset: [`presets/RawrBasic-recommended.zip`](presets/RawrBasic-recommended.zip), imported
   with **Settings > System > About > Backup > Import Backup**. Settings only, no lens profiles.
 
 ## What this build carries

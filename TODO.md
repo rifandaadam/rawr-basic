@@ -1,4 +1,4 @@
-# Rawr 17U - to do
+# Rawr Basic - to do
 
 Open work on this fork. Results of what is done are in [CHANGELOG.md](CHANGELOG.md).
 

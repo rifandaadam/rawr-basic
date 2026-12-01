@@ -210,7 +210,7 @@ jobs:
           gh release delete debug --cleanup-tag --yes || true
           gh release create debug rawr-debug.apk --prerelease --target "$GITHUB_SHA" \
             --title "Debug build" \
-            --notes "Debug build of ${GITHUB_SHA::8}. Installs alongside release as Rawr Debug."
+            --notes "Debug build of ${GITHUB_SHA::8}. Installs alongside release as Rawr Basic Debug."
 
       - uses: actions/upload-artifact@v4
         if: ${{ failure() && !github.event.repository.private }}

@@ -1,6 +1,6 @@
 name: Release build
 
-# Push an annotated tag v<Ed's version>-17u.<N> on xiaomi-17u (for example v0.5.1-17u.1) to publish a signed
+# Push an annotated tag v<Ed's version>-17u.<N> on main (for example v0.5.1-17u.1) to publish a signed
 # release; the tag message becomes the release notes, followed by .github/release-footer.md.
 # versionName <version>-17u.<N>, versionCode <Ed's code> * 100 + N (see app/build.gradle.kts).
 on:
@@ -91,7 +91,7 @@ jobs:
         run: |
           git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          cp "$APK" "rawr17u-$NAME.apk"
+          cp "$APK" "rawr-basic-$NAME.apk"
           {
             if [ "$(git cat-file -t "$GITHUB_REF_NAME")" = "tag" ]; then
               git for-each-ref --format='%(contents)' "refs/tags/$GITHUB_REF_NAME" | sed '/-----BEGIN PGP SIGNATURE-----/,$d'
@@ -99,5 +99,5 @@ jobs:
             fi
             cat .github/release-footer.md
           } > notes.md
-          gh release create "$GITHUB_REF_NAME" "rawr17u-$NAME.apk" --latest \
-            --title "Rawr 17U $NAME" --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" "rawr-basic-$NAME.apk" --latest \
+            --title "Rawr Basic $NAME" --notes-file notes.md

@@ -1,10 +1,16 @@
-# Rawr 17U changelog
+# Rawr Basic changelog
 
 Fork of [Rawr](https://github.com/adityawarmanfw/rawr) for the Xiaomi 17 Ultra.
-Releases follow Ed's version: `0.5.1-17u.N`. Test work lands on `yuv-probe`
-first and moves to `xiaomi-17u` once verified.
+Releases follow Ed's version: `0.5.1-17u.N`.
 
 ## Unreleased (on the `debug` build, not in a release yet)
+
+### Build
+
+- The launcher name is "Rawr Basic" for the release build and "Rawr Basic Debug" for the debug build (was
+  "Rawr 17U" / "Rawr 17U Debug"), so the two are easy to tell apart next to an installed Rawr. The Renderer
+  in the share and open-with list follows its build ("Rawr Basic Renderer" / "Rawr Basic Debug Renderer").
+  The benchmark build keeps its own name so a measurement build is not mistaken for a release.
 
 ### Camera
 
