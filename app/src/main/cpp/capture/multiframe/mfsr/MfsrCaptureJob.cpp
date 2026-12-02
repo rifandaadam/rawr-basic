@@ -463,9 +463,9 @@ void MfsrCaptureJob::runStages(Published& published) {
                 buildExifHeader() +
                 buildParametersBlock(tuningView, outputInfo, toneUi, filmActual ? jpegContext.output.filmDescription : "",
                                      filmActual, mergeResult->frameCount, ctx.rawWidth, ctx.rawHeight) +
-                buildSharpnessSection(baseFrameMode, sharpnessScores, job->referenceIndex,
+                buildSharpnessSection(baseFrameMode, job->pressWindowBase ? job->pressWindowScores : sharpnessScores, job->referenceIndex,
                                       static_cast<std::uint32_t>(job->frames.size()),
-                                      tuning.mergeAlgorithm == kMergeAlgorithmRexture, job->firstFrameBase);
+                                      tuning.mergeAlgorithm == kMergeAlgorithmRexture, job->pressWindowBase);
             jpegContext.output.hasMultiframeTimings = mergeResult.has_value();
             jpegContext.output.multiframeTimingsBlock = formatMultiframeTimings(mfStages, baseFrameMode);
             jpegContext.output.multiframeTotalMs = mfStages.multiframeTotalMs();
@@ -693,9 +693,9 @@ void MfsrCaptureJob::runStages(Published& published) {
                         buildParametersBlock(tuningView, outputInfo, toneUi, filmBlock, work->filmEnabled,
                                              mergeResult->frameCount, mergeResult->outputExtent.width,
                                              mergeResult->outputExtent.height) +
-                        buildSharpnessSection(baseFrameMode, sharpnessScores, job->referenceIndex,
+                        buildSharpnessSection(baseFrameMode, job->pressWindowBase ? job->pressWindowScores : sharpnessScores, job->referenceIndex,
                                               static_cast<std::uint32_t>(job->frames.size()),
-                                              tuning.mergeAlgorithm == kMergeAlgorithmRexture, job->firstFrameBase) +
+                                              tuning.mergeAlgorithm == kMergeAlgorithmRexture, job->pressWindowBase) +
                         "\nTIMINGS (through CFA projection): " +
                         rawrcam::encoding::jpeg::formatMs1(
                             dngSubtotalMs(baseReadMs, mfStages.multiframeTotalMs(), projectMs)) +
@@ -1157,9 +1157,9 @@ void MfsrCaptureJob::runStages(Published& published) {
                             buildParametersBlock(tuningView, outputInfo, toneUi, filmBlock, filmActual,
                                                  mergeResult->frameCount, mergeResult->outputExtent.width,
                                                  mergeResult->outputExtent.height) +
-                            buildSharpnessSection(baseFrameMode, sharpnessScores, job->referenceIndex,
+                            buildSharpnessSection(baseFrameMode, job->pressWindowBase ? job->pressWindowScores : sharpnessScores, job->referenceIndex,
                                                   static_cast<std::uint32_t>(job->frames.size()),
-                                                  tuning.mergeAlgorithm == kMergeAlgorithmRexture, job->firstFrameBase);
+                                                  tuning.mergeAlgorithm == kMergeAlgorithmRexture, job->pressWindowBase);
                         // mergeResult is engaged here (a run failure jumps to the
                         // outer catch); guard anyway so a future early-exit path
                         // can never emit an all-zero multiframe block.
