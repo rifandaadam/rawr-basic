@@ -1,7 +1,12 @@
 package com.rawr.camera.ui
 
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -198,8 +203,17 @@ internal fun LensGroupSelector(
     }
     if (!enabled && expandedGroup != null) expandedGroup = null
 
-    // The variants take the lens row's place: the lenses fade out, the modes fade in, same slot.
-    Crossfade(targetState = expandedGroup, animationSpec = tween(120), label = "lens-modes") { openKey ->
+    // The variants take the lens row's place: the lenses fade out, the modes fade in, same slot. The fade is long
+    // enough to read as a crossfade (a 120 ms swap looked like a stutter); the rows are start-aligned, so no
+    // horizontal movement competes with it.
+    AnimatedContent(
+        targetState = expandedGroup,
+        transitionSpec = {
+            fadeIn(tween(240, easing = LinearOutSlowInEasing)) togetherWith
+                fadeOut(tween(180, easing = FastOutLinearInEasing))
+        },
+        label = "lens-modes"
+    ) { openKey ->
         val group = groups.firstOrNull { it.first == openKey }
         if (group == null) {
             Row(
