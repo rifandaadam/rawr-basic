@@ -1,6 +1,6 @@
 {
   "id": "vivo_x200_ultra",
-  "schema": 2,
+  "schema": 3,
   "name": "vivo X200 Ultra",
   "version": 1,
   "match": {
@@ -13,6 +13,7 @@
   "lenses": [
     {
       "id": "14",
+      "parentButton": "none",
       "camera": {
         "id": "4",
         "physical": ""
@@ -35,6 +36,7 @@
     },
     {
       "id": "35",
+      "parentButton": "none",
       "camera": {
         "id": "3",
         "physical": ""
@@ -57,6 +59,7 @@
     },
     {
       "id": "85",
+      "parentButton": "none",
       "camera": {
         "id": "5",
         "physical": ""
@@ -79,6 +82,7 @@
     },
     {
       "id": "H14",
+      "parentButton": "14",
       "camera": {
         "id": "4",
         "physical": ""
@@ -125,6 +129,7 @@
     },
     {
       "id": "Q35",
+      "parentButton": "35",
       "camera": {
         "id": "3",
         "physical": ""
@@ -178,6 +183,7 @@
     },
     {
       "id": "Q85",
+      "parentButton": "85",
       "camera": {
         "id": "5",
         "physical": ""
@@ -231,6 +237,7 @@
     },
     {
       "id": "F85",
+      "parentButton": "85",
       "camera": {
         "id": "5",
         "physical": ""
@@ -284,6 +291,7 @@
     },
     {
       "id": "SELF",
+      "parentButton": "none",
       "camera": {
         "id": "1",
         "physical": ""

@@ -576,12 +576,13 @@ std::string appendStreamFields(std::string object, const ObjectWriter& extra) {
 std::string serializeCameraProfile(const CameraProfile& profile) {
     std::string out = "{\"id\":";
     appendJsonString(out, profile.id);
-    out += ",\"schema\":2,\"lenses\":[";
+    out += ",\"schema\":3,\"lenses\":[";
     for (size_t i = 0; i < profile.lenses.size(); ++i) {
         const auto& r = profile.lenses[i];
         if (i) out += ',';
         ObjectWriter lens;
         lens.text("id", r.lensId);
+        lens.text("parentButton", r.parentButton.empty() ? "none" : r.parentButton);
         ObjectWriter camera;
         camera.text("id", r.cameraId);
         camera.text("physical", r.physicalCameraId);
@@ -967,6 +968,13 @@ std::optional<LensRoute> readLens(const Json& l, std::string* error) {
     };
     LensRoute r;
     r.lensId = l.str("id");
+    if (const Json* parent = l.get("parentButton")) {
+        if (parent->kind != Json::Kind::String || parent->text.empty()) {
+            if (error) *error = "parentButton must be a lens id or none (lens " + r.lensId + ")";
+            return std::nullopt;
+        }
+        r.parentButton = parent->text;
+    }
     const Json& camera = object(&l, "camera");
     r.cameraId = camera.str("id");
     r.physicalCameraId = camera.str("physical");
@@ -1263,9 +1271,10 @@ std::optional<LensRoute> readLens(const Json& l, std::string* error) {
 std::optional<CameraProfile> readProfile(const Json& root, std::string* error) {
     CameraProfile profile;
     profile.id = root.str("id", "user");
-    // Schema 2 groups each lens by what it configures; files without "schema" are schema 1 and are upgraded.
+    // Schema 3 adds the capture-screen parent button; older documents are still read (a missing parentButton
+    // means a button of its own), so a profile never becomes unreadable over the field.
     const double schema = root.num("schema", 1.0);
-    if (schema != 1.0 && schema != 2.0) {
+    if (schema != 1.0 && schema != 2.0 && schema != 3.0) {
         if (error) *error = "unsupported profile schema " + std::to_string(int(schema));
         return std::nullopt;
     }

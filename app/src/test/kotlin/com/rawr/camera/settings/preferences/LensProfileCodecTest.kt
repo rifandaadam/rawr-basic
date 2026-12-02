@@ -43,10 +43,11 @@ class LensProfileCodecTest {
     private val photo8160 = PhotoStreamSettings(RawStreamChoice(RawStreamFormat.Raw16, 8160, 6144))
 
     @Test
-    fun writesSchemaTwoGroupedBySection() {
-        val root = JSONObject(LensProfileCodec.encode(listOf(LensProfile("T12", "4", "2"))))
-        assertEquals(2, root.getInt("schema"))
+    fun writesSchemaThreeGroupedBySection() {
+        val root = JSONObject(LensProfileCodec.encode(listOf(LensProfile("T12", "4", "2").copy(parentButton = "T50"))))
+        assertEquals(3, root.getInt("schema"))
         val lens = root.getJSONArray("lenses").getJSONObject(0)
+        assertEquals("T50", lens.getString("parentButton"))
         assertEquals("4", lens.getJSONObject("camera").getString("id"))
         assertEquals("2", lens.getJSONObject("camera").getString("physical"))
         assertTrue(lens.getJSONObject("streams").has("raw"))
@@ -56,6 +57,16 @@ class LensProfileCodecTest {
         // Defaults write nothing.
         for (field in listOf("session", "request")) assertTrue(!lens.has(field), field)
         for (field in listOf("photo", "companion", "auxJpeg")) assertTrue(!lens.getJSONObject("streams").has(field), field)
+    }
+
+    @Test
+    fun parentButtonRoundTripsAndOlderDocumentsAreButtonsOfTheirOwn() {
+        val root = LensProfile("A", "2")
+        val child = LensProfile("B", "2").copy(parentButton = "A")
+        roundTrips(root, child)
+        // Schema 2 has no parent button: every lens loads as a button of its own.
+        val old = LensProfileCodec.decode("""{"schema":2,"lenses":[{"id":"A","camera":{"id":"2"}}]}""")
+        assertEquals(listOf("none"), old?.map { it.parentButton })
     }
 
     @Test
@@ -83,9 +94,9 @@ class LensProfileCodecTest {
         assertEquals(true, lens.session.stillTemplate)
         assertEquals(LensSensorLayout(2, "GRBG", "fast", "standard"), lens.image.sensorLayout)
         // An unknown schema is refused rather than read as something it isn't.
-        assertNull(LensProfileCodec.decode("""{"schema":3,"lenses":[{"id":"T","camera":{"id":"0"}}]}"""))
+        assertNull(LensProfileCodec.decode("""{"schema":4,"lenses":[{"id":"T","camera":{"id":"0"}}]}"""))
         assertFailsWith<IllegalArgumentException> {
-            LensProfileCodec.decodeBackup("""{"schema":3,"lenses":[{"id":"T","camera":{"id":"0"}}]}""")
+            LensProfileCodec.decodeBackup("""{"schema":4,"lenses":[{"id":"T","camera":{"id":"0"}}]}""")
         }
     }
 

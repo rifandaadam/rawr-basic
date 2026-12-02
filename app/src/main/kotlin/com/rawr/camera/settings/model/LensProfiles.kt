@@ -153,13 +153,18 @@ fun isBufferUsage(text: String): Boolean =
 val CAMERA_WORKAROUNDS = listOf("holdTapFocus", "appPriorityAe", "noTapFocus", "alwaysSendFrameRate", "noAutoCompanion", "keepTemplateRegions", "ignoreLostCompanion", "keepTemplateEntries")
 
 /**
- * One lens, grouped the way profile schema 2 groups it: which camera, its streams, how the session runs, what
- * requests carry, and how its image is read. [name] is the app's lens id and capture-screen label.
+ * One lens, grouped the way profile schema 3 groups it: which camera, its streams, how the session runs, what
+ * requests carry, how its image is read, and which capture-screen button it sits under. [name] is the app's lens id and capture-screen label.
  */
 data class LensProfile(
     val name: String,
     val camera: LensCamera,
     val enabled: Boolean = true,
+    /**
+     * Capture-screen button this lens sits under: another lens's name, or "none" for a button of its own.
+     * A parent must itself be "none"; anything else falls back to a button of its own (native, LensButtonGroup.h).
+     */
+    val parentButton: String = "none",
     val streams: LensStreams = LensStreams(),
     val session: LensSession = LensSession(),
     val request: LensRequest = LensRequest(),
@@ -427,6 +432,15 @@ fun validateLensProfile(lens: LensProfile, others: List<LensProfile>): List<Stri
     val session = lens.session
     val streams = lens.streams
     val companion = streams.companion
+    val parent = lens.parentButton.trim()
+    if (parent.isNotEmpty() && !parent.equals("none", ignoreCase = true)) {
+        val target = others.firstOrNull { it.name.trim().equals(parent, ignoreCase = true) }
+        when {
+            target == null -> add("Parent button $parent is not another lens")
+            !target.parentButton.trim().let { it.isEmpty() || it.equals("none", ignoreCase = true) } ->
+                add("Parent button ${target.name} is not a top-level button")
+        }
+    }
     if (lens.camera.id.isBlank()) add("Choose a camera")
     streams.photo?.let {
         if (it.choice.width <= 0 || it.choice.height <= 0) add("Photo stream width and height must be positive whole numbers")
@@ -555,10 +569,51 @@ fun List<LensProfile>.upsertLens(originalName: String?, lens: LensProfile): List
     return if (index >= 0) toMutableList().apply { this[index] = trimmed } else this + trimmed
 }
 
-/** Removing the only enabled lens is refused. */
+/**
+ * Saves [lens] over [originalName] and keeps the capture-screen buttons whole: renamed children follow the new
+ * name, and a lens that becomes a child (a parent other than "none") takes its own children with it.
+ */
+fun List<LensProfile>.saveLens(originalName: String?, lens: LensProfile): List<LensProfile> {
+    val saved = lens.copy(name = lens.name.trim(), parentButton = lens.parentButton.trim().ifEmpty { "none" })
+    val oldName = originalName?.trim()
+    val renamed = if (oldName != null && !oldName.equals(saved.name, ignoreCase = true)) {
+        map { other ->
+            when {
+                other.name.equals(oldName, ignoreCase = true) -> other
+                other.parentButton.equals(oldName, ignoreCase = true) -> other.copy(parentButton = saved.name)
+                else -> other
+            }
+        }
+    } else {
+        this
+    }
+    val index = oldName?.let { name -> renamed.indexOfFirst { it.name.equals(name, ignoreCase = true) } } ?: -1
+    val next = if (index >= 0) renamed.toMutableList().apply { this[index] = saved } else renamed + saved
+    if (saved.parentButton.equals("none", ignoreCase = true)) return next
+    // The lens is a mode now: its own children must not point at a mode, so they move to the chosen button.
+    return next.map { other ->
+        if (other.name.equals(saved.name, ignoreCase = true)) other
+        else if (other.parentButton.equals(saved.name, ignoreCase = true)) other.copy(parentButton = saved.parentButton)
+        else other
+    }
+}
+
+/** Removing the only enabled lens is refused. A deleted button hands its modes to the first one, in profile order. */
 fun List<LensProfile>.removeLens(name: String): List<LensProfile> {
+    val removed = firstOrNull { it.name.equals(name, ignoreCase = true) }
     val next = filterNot { it.name.equals(name, ignoreCase = true) }
-    return if (next.none { it.enabled }) this else next
+    if (next.none { it.enabled }) return this
+    if (removed == null) return next
+    val children = next.filter { it.parentButton.equals(removed.name, ignoreCase = true) }
+    if (children.isEmpty()) return next
+    val promoted = children.first()
+    return next.map { lens ->
+        when {
+            lens.name.equals(promoted.name, ignoreCase = true) -> lens.copy(parentButton = "none")
+            children.any { it.name.equals(lens.name, ignoreCase = true) } -> lens.copy(parentButton = promoted.name)
+            else -> lens
+        }
+    }
 }
 
 /** A lens's name not yet used in the list ("L1", "L2", ...). */

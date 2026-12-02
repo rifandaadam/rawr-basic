@@ -1,6 +1,6 @@
 {
   "id": "xiaomi_15",
-  "schema": 2,
+  "schema": 3,
   "name": "Xiaomi 15",
   "version": 6,
   "match": {
@@ -16,6 +16,7 @@
   "lenses": [
     {
       "id": "14mm",
+      "parentButton": "none",
       "camera": {
         "id": "3",
         "physical": ""
@@ -48,6 +49,7 @@
     },
     {
       "id": "14mm 50mp",
+      "parentButton": "14mm",
       "camera": {
         "id": "3",
         "physical": ""
@@ -106,6 +108,7 @@
     },
     {
       "id": "23mm",
+      "parentButton": "none",
       "camera": {
         "id": "2",
         "physical": ""
@@ -160,6 +163,7 @@
     },
     {
       "id": "23mm DCG",
+      "parentButton": "23mm",
       "camera": {
         "id": "2",
         "physical": ""
@@ -218,6 +222,7 @@
     },
     {
       "id": "23mm 50MP",
+      "parentButton": "23mm",
       "camera": {
         "id": "2",
         "physical": ""
@@ -270,6 +275,7 @@
     },
     {
       "id": "59mm",
+      "parentButton": "none",
       "camera": {
         "id": "0",
         "physical": "4"
@@ -324,6 +330,7 @@
     },
     {
       "id": "59mm 50MP",
+      "parentButton": "59mm",
       "camera": {
         "id": "4",
         "physical": ""
@@ -385,6 +392,7 @@
     },
     {
       "id": "59mm ISZ",
+      "parentButton": "59mm",
       "camera": {
         "id": "4",
         "physical": ""
@@ -442,6 +450,7 @@
     },
     {
       "id": "Front",
+      "parentButton": "none",
       "camera": {
         "id": "1",
         "physical": ""
@@ -478,6 +487,7 @@
     },
     {
       "id": "Front 32MP",
+      "parentButton": "Front",
       "camera": {
         "id": "1",
         "physical": ""

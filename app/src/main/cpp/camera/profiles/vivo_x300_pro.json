@@ -1,6 +1,6 @@
 {
   "id": "vivo_x300_pro",
-  "schema": 2,
+  "schema": 3,
   "name": "vivo X300 Pro",
   "version": 1,
   "match": {
@@ -10,6 +10,7 @@
   "lenses": [
     {
       "id": "UW",
+      "parentButton": "none",
       "camera": {
         "id": "4",
         "physical": ""
@@ -31,6 +32,7 @@
     },
     {
       "id": "1x",
+      "parentButton": "none",
       "camera": {
         "id": "2",
         "physical": ""
@@ -52,6 +54,7 @@
     },
     {
       "id": "3.5x",
+      "parentButton": "none",
       "camera": {
         "id": "3",
         "physical": ""

@@ -43,15 +43,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * JSON form of the lens profiles, shared with the native camera profile (camera/CameraProfileJson.h): schema 2,
- * each lens grouped into camera, streams, session, request, vendorKeys and image, with the lens editor's names.
+ * JSON form of the lens profiles, shared with the native camera profile (camera/CameraProfileJson.h): schema 3,
+ * each lens grouped into camera, streams, session, request, vendorKeys and image, with the lens editor's names and
+ * its `parentButton` (a capture-screen button of its own, or the lens whose button it sits under).
  * Stored as-is in settings, with each lens's `enabled` flag; the camera receives only the enabled lenses.
- * Schema-1 documents (older settings and backups) are upgraded into schema 2 before they are read, the same way
- * the native parser does it.
+ * Older documents (schema 1 and 2, without a parent button) are still read; every lens is then a button of its own.
  */
 internal object LensProfileCodec {
     const val PROFILE_ID = "user"
-    const val SCHEMA = 2
+    const val SCHEMA = 3
 
     /** [dcpDir]: the camera profile directory, for the native form (each "dcp" gets its absolute "path"). */
     fun encode(lenses: List<LensProfile>, enabledOnly: Boolean = false, dcpDir: java.io.File? = null): String {
@@ -66,7 +66,7 @@ internal object LensProfileCodec {
         val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
         val lenses = root.optJSONArray("lenses") ?: return null
         val schema = root.optInt("schema", 1)
-        if (schema != 1 && schema != SCHEMA) return null
+        if (schema !in 1..SCHEMA) return null
         val decoded = (0 until lenses.length()).mapNotNull { i ->
             runCatching { decodeLens(lensV2(lenses.getJSONObject(i), schema)) }.getOrNull()
         }
@@ -77,7 +77,7 @@ internal object LensProfileCodec {
     fun decodeBackup(raw: String): List<LensProfile> = try {
         val root = JSONObject(raw)
         val schema = root.optInt("schema", 1)
-        require(schema == 1 || schema == SCHEMA) { "Unsupported lens profile schema $schema" }
+        require(schema in 1..SCHEMA) { "Unsupported lens profile schema $schema" }
         val lenses = root.getJSONArray("lenses")
         (0 until lenses.length()).map { index ->
             val lens = lensV2(lenses.getJSONObject(index), schema)
@@ -88,7 +88,7 @@ internal object LensProfileCodec {
         throw IllegalArgumentException("Backup contains malformed lens profiles", failure)
     }
 
-    private fun lensV2(o: JSONObject, schema: Int): JSONObject = if (schema == SCHEMA) o else upgradeLensV1(o)
+    private fun lensV2(o: JSONObject, schema: Int): JSONObject = if (schema == 1) upgradeLensV1(o) else o
 
     /** The schema-1 name of a workaround (when profiles called them quirks), in its current name. */
     private val WORKAROUNDS_FROM_SCHEMA_1 = mapOf(
@@ -491,6 +491,7 @@ internal object LensProfileCodec {
             }
         return JSONObject()
             .put("id", lens.name.trim())
+            .put("parentButton", lens.parentButton.trim().ifEmpty { "none" })
             .put("enabled", lens.enabled)
             .put("camera", JSONObject().put("id", lens.camera.id).put("physical", lens.camera.physical))
             .put("streams", streamsJson)
@@ -538,6 +539,7 @@ internal object LensProfileCodec {
         val layout = image?.optJSONObject("sensorLayout")
         return LensProfile(
             name = o.getString("id"),
+            parentButton = (o.opt("parentButton") as? String)?.trim()?.ifEmpty { "none" } ?: "none",
             camera = LensCamera(camera.getString("id"), camera.optString("physical")),
             enabled = o.optBoolean("enabled", true),
             streams = LensStreams(

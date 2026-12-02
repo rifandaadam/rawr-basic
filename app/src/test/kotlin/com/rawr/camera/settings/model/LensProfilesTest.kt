@@ -48,6 +48,48 @@ class LensProfilesTest {
     }
 
     @Test
+    fun parentButtonMustBeAnotherTopLevelButton() {
+        val root = LensProfile("A", "2")
+        val child = LensProfile("B", "2").copy(parentButton = "A")
+        assertEquals(emptyList(), validateLensProfile(child, listOf(root)))
+        assertTrue(validateLensProfile(LensProfile("B", "2").copy(parentButton = "X"), listOf(root))
+            .contains("Parent button X is not another lens"))
+        // A mode cannot take modes of its own.
+        assertTrue(validateLensProfile(LensProfile("C", "2").copy(parentButton = "B"), listOf(root, child))
+            .contains("Parent button B is not a top-level button"))
+    }
+
+    @Test
+    fun aLensThatBecomesAModeTakesItsChildrenAlong() {
+        val lenses = listOf(
+            LensProfile("A", "2"),
+            LensProfile("A1", "2").copy(parentButton = "A"),
+            LensProfile("B", "2"),
+            LensProfile("C", "2")
+        )
+        val next = lenses.saveLens("A", lenses.first().copy(parentButton = "B"))
+        assertEquals("B", next.first { it.name == "A" }.parentButton)
+        assertEquals("B", next.first { it.name == "A1" }.parentButton)
+        // Renaming a button moves its children with it.
+        val renamed = lenses.saveLens("A", lenses.first().copy(name = "Z"))
+        assertEquals("Z", renamed.first { it.name == "A1" }.parentButton)
+    }
+
+    @Test
+    fun deletingAButtonHandsItsModesToTheFirstModeInProfileOrder() {
+        val lenses = listOf(
+            LensProfile("A", "2"),
+            LensProfile("A1", "2").copy(parentButton = "A"),
+            LensProfile("A2", "2").copy(parentButton = "A"),
+            LensProfile("B", "2")
+        )
+        val next = lenses.removeLens("A")
+        assertEquals(listOf("A1", "A2", "B"), next.map { it.name })
+        assertEquals("none", next.first { it.name == "A1" }.parentButton)
+        assertEquals("A1", next.first { it.name == "A2" }.parentButton)
+    }
+
+    @Test
     fun nameIsRequiredShortAndUnique() {
         assertEquals(listOf("Name is required"), validateLensProfile(lens.copy(name = " "), emptyList()))
         assertEquals(

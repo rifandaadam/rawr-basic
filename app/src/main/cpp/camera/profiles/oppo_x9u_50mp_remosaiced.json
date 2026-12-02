@@ -1,6 +1,6 @@
 {
   "id": "oppo_x9u_50mp_remosaiced",
-  "schema": 2,
+  "schema": 3,
   "name": "OPPO X9U - 50 MP remosaiced",
   "version": 2,
   "match": {
@@ -13,6 +13,7 @@
   "lenses": [
     {
       "id": "0.6x",
+      "parentButton": "none",
       "camera": {
         "id": "3"
       },
@@ -35,6 +36,7 @@
     },
     {
       "id": "H0.6",
+      "parentButton": "0.6x",
       "camera": {
         "id": "3"
       },
@@ -104,6 +106,7 @@
     },
     {
       "id": "1x",
+      "parentButton": "none",
       "camera": {
         "id": "2"
       },
@@ -126,6 +129,7 @@
     },
     {
       "id": "H1x",
+      "parentButton": "1x",
       "camera": {
         "id": "2"
       },
@@ -195,6 +199,7 @@
     },
     {
       "id": "3x",
+      "parentButton": "none",
       "camera": {
         "id": "4"
       },
@@ -217,6 +222,7 @@
     },
     {
       "id": "10x",
+      "parentButton": "none",
       "camera": {
         "id": "5"
       },
@@ -239,6 +245,7 @@
     },
     {
       "id": "H10x",
+      "parentButton": "10x",
       "camera": {
         "id": "5"
       },

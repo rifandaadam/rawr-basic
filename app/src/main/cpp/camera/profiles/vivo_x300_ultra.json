@@ -1,6 +1,6 @@
 {
   "id": "vivo_x300_ultra",
-  "schema": 2,
+  "schema": 3,
   "name": "vivo X300 Ultra",
   "version": 12,
   "match": {
@@ -13,6 +13,7 @@
   "lenses": [
     {
       "id": "L14",
+      "parentButton": "none",
       "camera": {
         "id": "4",
         "physical": ""
@@ -54,6 +55,7 @@
     },
     {
       "id": "D14",
+      "parentButton": "L14",
       "camera": {
         "id": "4",
         "physical": ""
@@ -95,6 +97,7 @@
     },
     {
       "id": "L35",
+      "parentButton": "none",
       "camera": {
         "id": "3",
         "physical": ""
@@ -128,6 +131,7 @@
     },
     {
       "id": "D35",
+      "parentButton": "L35",
       "camera": {
         "id": "3",
         "physical": ""
@@ -161,6 +165,7 @@
     },
     {
       "id": "L85",
+      "parentButton": "none",
       "camera": {
         "id": "5",
         "physical": ""
@@ -194,6 +199,7 @@
     },
     {
       "id": "D85",
+      "parentButton": "L85",
       "camera": {
         "id": "5",
         "physical": ""
@@ -227,6 +233,7 @@
     },
     {
       "id": "Z170",
+      "parentButton": "L85",
       "camera": {
         "id": "5",
         "physical": ""
@@ -260,6 +267,7 @@
     },
     {
       "id": "Z340",
+      "parentButton": "L85",
       "camera": {
         "id": "5",
         "physical": ""
@@ -293,6 +301,7 @@
     },
     {
       "id": "H14",
+      "parentButton": "L14",
       "camera": {
         "id": "4",
         "physical": ""
@@ -377,6 +386,7 @@
     },
     {
       "id": "H35",
+      "parentButton": "L35",
       "camera": {
         "id": "3",
         "physical": ""
@@ -453,6 +463,7 @@
     },
     {
       "id": "H85",
+      "parentButton": "L85",
       "camera": {
         "id": "5",
         "physical": ""
@@ -529,6 +540,7 @@
     },
     {
       "id": "F35",
+      "parentButton": "L35",
       "camera": {
         "id": "3",
         "physical": ""
@@ -607,6 +619,7 @@
     },
     {
       "id": "F85",
+      "parentButton": "L85",
       "camera": {
         "id": "5",
         "physical": ""

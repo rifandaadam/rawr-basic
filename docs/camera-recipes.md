@@ -10,11 +10,12 @@ tests. Unless a section says otherwise it has not run on a phone.
 
 ## Schema
 
-A profile has `"schema": 2`, and each lens is grouped by what it configures:
+A profile has `"schema": 3`, and each lens is grouped by what it configures:
 
 ```json
-{"id": "user", "schema": 2, "lenses": [{
+{"id": "user", "schema": 3, "lenses": [{
   "id": "F35",
+  "parentButton": "none",
   "camera":  {"id": "3", "physical": ""},
   "streams": {
     "raw":       {"format": "RAW16", "width": 4080, "height": 3064, "buffers": {...}, "levels": {...}},
@@ -34,15 +35,23 @@ layout). Each schema-1 lens is upgraded into the layout above and then read by t
 native parser and in the app, so old settings and backups keep working and are validated the same
 way, and comes out in the current names (`quirks` become `workarounds` with their new ids, `backend: ndk`
 becomes `cameraApi: native`). The upgrade drops photo-stream buffer usage, merge frame limit and photo
-levels from a lens without a photo stream; they only ever applied to that stream. Any other schema
-number is refused.
+levels from a lens without a photo stream; they only ever applied to that stream. Schemas 1, 2 and 3
+are read; any other number is refused.
 
 Field names match the lens editor's labels. Schema-2 names used before that (`keys`, `streams.capture`,
 `raw.unlisted`, `raw.reader`, `session.backend`, `session.fps`, `session.stopRepeatingForStill`,
 `session.quirks`, `image.cfa`) are refused with the new name rather than ignored.
 
-Both the app and the native writer write schema 2. `tests/fixtures/camera/builtin_routes.txt` holds
+Both the app and the native writer write schema 3. `tests/fixtures/camera/builtin_routes.txt` holds
 every field of every built-in lens as parsed; the built-in files must keep producing it.
+
+## Capture-screen button (`parentButton`)
+
+Every lens names the capture-screen button it belongs to: `"none"` gives it a button of its own, any
+other value is the id of a lens that is itself `"none"`, and the lens then appears as one of that
+button's modes. The choice is data, not a device rule: a parent may sit on another camera or have
+different optics. A value that cannot resolve (unknown id, a lens that is a mode itself, the lens
+itself, a cycle) falls back to a button of its own, so a damaged profile still shows every lens.
 
 ## Camera
 

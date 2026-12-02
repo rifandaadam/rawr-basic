@@ -2,7 +2,7 @@
 
 Camera profiles in `app/src/main/cpp/camera/profiles/*.json` are embedded at
 build time. Each has a unique `id`, a display `name`, optional `description`,
-`version`, `match` rules and schema-2 `lenses`.
+`version`, `match` rules and schema-3 `lenses`.
 
 Several profiles may match one device. Mark exactly one of those variants
 with the top-level JSON boolean `"default": true`; mark the others `false`

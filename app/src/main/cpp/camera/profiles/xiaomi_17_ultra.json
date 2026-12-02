@@ -1,6 +1,6 @@
 {
   "id": "xiaomi_17_ultra",
-  "schema": 2,
+  "schema": 3,
   "name": "Xiaomi 17 Ultra",
   "version": 3,
   "match": {
@@ -21,6 +21,7 @@
   "lenses": [
     {
       "id": "0.6 Normal",
+      "parentButton": "none",
       "camera": {
         "id": "3",
         "physical": ""
@@ -50,6 +51,7 @@
     },
     {
       "id": "0.6x 50MP",
+      "parentButton": "0.6 Normal",
       "camera": {
         "id": "3",
         "physical": ""
@@ -111,6 +113,7 @@
     },
     {
       "id": "0.6x DSG",
+      "parentButton": "0.6 Normal",
       "camera": {
         "id": "3",
         "physical": ""
@@ -153,6 +156,7 @@
     },
     {
       "id": "1x Normal",
+      "parentButton": "none",
       "camera": {
         "id": "2",
         "physical": ""
@@ -193,6 +197,7 @@
     },
     {
       "id": "1x DCG",
+      "parentButton": "1x Normal",
       "camera": {
         "id": "2",
         "physical": ""
@@ -235,6 +240,7 @@
     },
     {
       "id": "1x 50MP",
+      "parentButton": "1x Normal",
       "camera": {
         "id": "2",
         "physical": ""
@@ -296,6 +302,7 @@
     },
     {
       "id": "1x ISZ",
+      "parentButton": "1x Normal",
       "camera": {
         "id": "2",
         "physical": ""
@@ -338,6 +345,7 @@
     },
     {
       "id": "3.2x Normal",
+      "parentButton": "none",
       "camera": {
         "id": "4",
         "physical": ""
@@ -367,6 +375,7 @@
     },
     {
       "id": "3.2x DCG",
+      "parentButton": "3.2x Normal",
       "camera": {
         "id": "4",
         "physical": ""
@@ -409,6 +418,7 @@
     },
     {
       "id": "3.2x 50MP",
+      "parentButton": "3.2x Normal",
       "camera": {
         "id": "4",
         "physical": ""
@@ -461,6 +471,7 @@
     },
     {
       "id": "3.2x 200>50",
+      "parentButton": "3.2x Normal",
       "camera": {
         "id": "4",
         "physical": ""
@@ -542,6 +553,7 @@
     },
     {
       "id": "3.2x 200>25",
+      "parentButton": "3.2x Normal",
       "camera": {
         "id": "4",
         "physical": ""
@@ -623,6 +635,7 @@
     },
     {
       "id": "3.2x 200 SF",
+      "parentButton": "3.2x Normal",
       "camera": {
         "id": "4",
         "physical": ""
@@ -704,6 +717,7 @@
     },
     {
       "id": "3.2x ISZ",
+      "parentButton": "3.2x Normal",
       "camera": {
         "id": "4",
         "physical": ""
@@ -746,6 +760,7 @@
     },
     {
       "id": "4.3x Normal",
+      "parentButton": "none",
       "camera": {
         "id": "4",
         "physical": ""
@@ -795,6 +810,7 @@
     },
     {
       "id": "4.3x DCG",
+      "parentButton": "4.3x Normal",
       "camera": {
         "id": "4",
         "physical": ""
@@ -850,6 +866,7 @@
     },
     {
       "id": "4.3x 50MP",
+      "parentButton": "4.3x Normal",
       "camera": {
         "id": "4",
         "physical": ""
@@ -920,6 +937,7 @@
     },
     {
       "id": "4.3x 200>50",
+      "parentButton": "4.3x Normal",
       "camera": {
         "id": "4",
         "physical": ""
@@ -1019,6 +1037,7 @@
     },
     {
       "id": "4.3x 200>25",
+      "parentButton": "4.3x Normal",
       "camera": {
         "id": "4",
         "physical": ""
@@ -1118,6 +1137,7 @@
     },
     {
       "id": "4.3x 200 SF",
+      "parentButton": "4.3x Normal",
       "camera": {
         "id": "4",
         "physical": ""
@@ -1217,6 +1237,7 @@
     },
     {
       "id": "4.3x ISZ",
+      "parentButton": "4.3x Normal",
       "camera": {
         "id": "4",
         "physical": ""
@@ -1277,6 +1298,7 @@
     },
     {
       "id": "Front Normal",
+      "parentButton": "none",
       "camera": {
         "id": "1",
         "physical": ""
@@ -1307,6 +1329,7 @@
     },
     {
       "id": "Front DAG",
+      "parentButton": "Front Normal",
       "camera": {
         "id": "1",
         "physical": ""

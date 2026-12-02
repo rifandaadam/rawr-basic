@@ -186,6 +186,21 @@ void testProfileMatching() {
             "image":{"sensorLayout":{"block":2},"cropEdges":{"bottom":2}}}]})";
         assert(!parseCameraProfile(quad, &error) && error.find("multiple of 4") != std::string::npos);
     }
+    {
+        // Schema 3: the capture-screen parent button round-trips, defaults to a button of its own, and must be text.
+        const auto parented = parseCameraProfile(R"({"id":"t","schema":3,"lenses":[
+            {"id":"a","camera":{"id":"2"}},
+            {"id":"b","camera":{"id":"2"},"parentButton":"a"}]})");
+        assert(parented && parented->lenses[0].parentButton == "none" && parented->lenses[1].parentButton == "a");
+        const auto json = serializeCameraProfile(*parented);
+        assert(json.find("\"schema\":3") != std::string::npos);
+        assert(json.find("\"parentButton\":\"a\"") != std::string::npos);
+        const auto again = parseCameraProfile(json);
+        assert(again && again->lenses[1].parentButton == "a");
+        std::string error;
+        assert(!parseCameraProfile(R"({"id":"t","schema":3,"lenses":[{"id":"a","camera":{"id":"2"},"parentButton":5}]})", &error));
+        assert(!parseCameraProfile(R"({"id":"t","schema":3,"lenses":[{"id":"a","camera":{"id":"2"},"parentButton":""}]})", &error));
+    }
     // X200 Ultra: the Chinese V2454DA is device-tested; the other variants are listed, and vivo's project code
     // catches unlisted ones.
     m = matchBuiltInProfile(props({{"ro.product.model", "V2454DA"}}));

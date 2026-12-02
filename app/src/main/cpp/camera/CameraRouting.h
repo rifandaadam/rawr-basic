@@ -111,6 +111,9 @@ inline constexpr int32_t kExtendedIsoMax = 409'600;
 // these for a device: either a built-in default or the user's configuration.
 struct LensRoute {
     std::string lensId;            // App lens id; also the capture-screen label.
+    // Capture-screen button this lens sits under: another lens id, or "none" for a button of its own.
+    // Only a lens that is itself "none" can be a parent; anything else falls back to its own button.
+    std::string parentButton = "none";
     std::string cameraId;          // Camera2 id to open (logical, or a hidden/physical id).
     std::string physicalCameraId;  // Physical sub-camera of cameraId to stream from; empty for none.
     geometry::RawStreamPreference preferredStream;

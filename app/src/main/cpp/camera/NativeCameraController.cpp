@@ -33,7 +33,7 @@
 #include "camera/CameraResultProcessor.h"
 #include "camera/CameraStartLadder.h"
 #include "camera/CameraWhiteBalanceControls.h"
-#include "camera/LensOpticalGroup.h"
+#include "camera/LensButtonGroup.h"
 #include "camera/FullSizeSequence.h"
 #include "camera/SessionRecipe.h"
 #include "camera/VendorGatePreset.h"
@@ -319,9 +319,15 @@ struct NativeCameraController::Impl final : CameraEventSink {
         control.capabilities.cameraProfileId = profile.id;
         control.capabilities.profileLenses.clear();
         control.capabilities.profileLensGroups.clear();
-        for (const auto& lens : profile.lenses) {
+        // The capture-screen button of each lens comes from the profile's parentButton: the parent's id when that
+        // parent exists and is a button of its own, else the lens's own id (see LensButtonGroup.h).
+        const auto groups = resolveLensButtonGroups(profile.lenses);
+        for (size_t i = 0; i < profile.lenses.size(); ++i) {
+            const auto& lens = profile.lenses[i];
             control.capabilities.profileLenses.emplace_back(lens.lensId, lens.lensId);
-            control.capabilities.profileLensGroups.push_back(lensOpticalGroup(lens));
+            control.capabilities.profileLensGroups.push_back(groups[i]);
+            if (lens.parentButton != "none" && groups[i] == lens.lensId)
+                diag("LENS_BUTTON_PARENT_INVALID lens=" + lens.lensId + " parent=" + lens.parentButton);
         }
     }
 

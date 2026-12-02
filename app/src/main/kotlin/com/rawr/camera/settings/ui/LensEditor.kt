@@ -97,7 +97,7 @@ import com.rawr.camera.settings.model.formatVendorKeyValues
 import com.rawr.camera.settings.model.newLensName
 import com.rawr.camera.settings.model.parseVendorKeyValues
 import com.rawr.camera.settings.model.removeLens
-import com.rawr.camera.settings.model.upsertLens
+import com.rawr.camera.settings.model.saveLens
 import com.rawr.camera.settings.model.validateLensProfile
 import com.rawr.camera.settings.model.validateVendorKey
 import com.rawr.camera.settings.preferences.DcpFileStore
@@ -160,7 +160,7 @@ internal fun LensEditorScreen(state: SettingsUiState, lensName: String?, dispatc
 
     val canSave = !importingDcp && problems.isEmpty() && (dirty || original == null)
     val saveAndLeave = {
-        dispatch.invoke(SetLensProfiles(lenses.upsertLens(original?.name, draft)))
+        dispatch.invoke(SetLensProfiles(lenses.saveLens(original?.name, draft)))
         dispatch.invoke(NavigateBack)
     }
     val requestBack = {
@@ -234,6 +234,29 @@ internal fun LensEditorScreen(state: SettingsUiState, lensName: String?, dispatc
                 supportingText = camera?.let(::cameraDetail),
                 testTag = lensEditorTag("camera"),
                 onClick = { pickCamera = true }
+            )
+            SettingDivider()
+            // Only top-level buttons can take modes, so the choices are the other lenses whose Parent button is None.
+            val currentParent = draft.parentButton.trim().ifEmpty { "none" }
+            val parentChoices = (listOf("none") +
+                others.filter { other ->
+                    other.enabled && other.parentButton.trim().let { it.isEmpty() || it.equals("none", ignoreCase = true) }
+                }.map { it.name } +
+                listOfNotNull(currentParent.takeUnless { it.equals("none", ignoreCase = true) }))
+                .distinct()
+            DropdownChoiceRow(
+                title = "Parent button",
+                selected = currentParent,
+                values = parentChoices,
+                label = { if (it.equals("none", ignoreCase = true)) "None (own button)" else it },
+                supportingText = if (parentChoices.size <= 1) {
+                    "No other top-level button yet: this lens is a button of its own. A lens becomes a top-level " +
+                        "button when its own Parent button is None."
+                } else {
+                    "Sits under another button as one of its modes and gets no button of its own. " +
+                        "Only top-level buttons (Parent button None) can be chosen."
+                },
+                onSelect = { draft = draft.copy(parentButton = it) }
             )
             SettingDivider()
             DropdownChoiceRow(
@@ -374,11 +397,21 @@ internal fun LensEditorScreen(state: SettingsUiState, lensName: String?, dispatc
     }
     if (confirmDelete && original != null) {
         val lastEnabled = original.enabled && lenses.count { it.enabled } <= 1
+        val modes = lenses.filter {
+            !it.name.equals(original.name, ignoreCase = true) && it.parentButton.equals(original.name, ignoreCase = true)
+        }
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete lens ${original.name}?") },
             text = {
-                Text(if (lastEnabled) "This is the only enabled lens. Enable another lens first." else "The lens and its keys are removed.")
+                Text(
+                    when {
+                        lastEnabled -> "This is the only enabled lens. Enable another lens first."
+                        modes.isEmpty() -> "The lens and its keys are removed."
+                        else -> "The lens and its keys are removed. Its ${modes.size} mode" +
+                            (if (modes.size == 1) "" else "s") + " move under ${modes.first().name}."
+                    }
+                )
             },
             confirmButton = {
                 TextButton(enabled = !lastEnabled, onClick = {

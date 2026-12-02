@@ -83,7 +83,7 @@ void testGatedAndCompanionModes() {
 void testRejections() {
     std::string error;
     const auto bad = [&](const std::string& json) { return !parseCameraProfile(json, &error); };
-    assert(bad(R"({"schema":3,"lenses":[{"id":"a","camera":{"id":"2"}}]})") && error.find("schema") != std::string::npos);
+    assert(bad(R"({"schema":4,"lenses":[{"id":"a","camera":{"id":"2"}}]})") && error.find("schema") != std::string::npos);
     assert(bad(R"({"schema":2,"lenses":[{"id":"a","cameraId":"2"}]})") && error.find("cameraId") != std::string::npos);
     assert(bad(R"({"schema":2,"lenses":[{"id":"a","camera":{"id":"2"},"streams":{"companion":{"mode":"sometimes"}}}]})") &&
            error.find("companion mode") != std::string::npos);

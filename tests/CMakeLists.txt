@@ -261,6 +261,8 @@ rawr_test(camera_profile_test
   "${APP}/color/DcpProfile.cpp"
   "${APP}/color/ColorMath.cpp"
   "${APP}/geometry/LensDistortion.cpp")
+rawr_test(lens_button_group_test
+  "${RAWR_ROOT}/tests/native/lens_button_group_test.cpp")
 rawr_test(profile_schema_test
   "${RAWR_ROOT}/tests/native/profile_schema_test.cpp"
   "${APP}/camera/CameraRouting.cpp"

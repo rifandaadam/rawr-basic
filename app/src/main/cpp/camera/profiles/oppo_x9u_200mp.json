@@ -1,6 +1,6 @@
 {
   "id": "oppo_x9u_200mp",
-  "schema": 2,
+  "schema": 3,
   "name": "OPPO X9U - 200 MP (requires root + patched lib)",
   "version": 1,
   "match": {
@@ -13,6 +13,7 @@
   "lenses": [
     {
       "id": "0.6x",
+      "parentButton": "none",
       "camera": {
         "id": "3"
       },
@@ -35,6 +36,7 @@
     },
     {
       "id": "1x",
+      "parentButton": "none",
       "camera": {
         "id": "2"
       },
@@ -57,6 +59,7 @@
     },
     {
       "id": "1xF",
+      "parentButton": "1x",
       "camera": {
         "id": "2"
       },
@@ -117,6 +120,7 @@
     },
     {
       "id": "3x",
+      "parentButton": "none",
       "camera": {
         "id": "4"
       },
@@ -139,6 +143,7 @@
     },
     {
       "id": "3xF",
+      "parentButton": "3x",
       "camera": {
         "id": "4"
       },
@@ -199,6 +204,7 @@
     },
     {
       "id": "10x",
+      "parentButton": "none",
       "camera": {
         "id": "5"
       },
