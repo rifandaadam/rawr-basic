@@ -70,12 +70,15 @@ void SingleFrameCaptureAcquisition::remosaic(imaging::RawSnapshot& frame) {
             binMetadata.cameraContext = binContext;
             ReducedRaw binned(vk_, *binContext, frame.width, frame.height, 1);
             binned.submit(0, frame.raw16, binMetadata);
-            std::vector<uint8_t> copy;
-            binned.collect(0, copy);
+            if (!binned.waitReady(0)) throw std::runtime_error("bin_copy_not_ready");
+            auto image = binned.takeOutput(0);
             const auto size = reducedRawSize(*binContext, frame.width, frame.height);
             const double ms =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-            logBinnedCopy("ok", size.width, size.height, copy, ms);
+            __android_log_print(ANDROID_LOG_INFO, "RawrCamNative",
+                                "BIN_COPY_GPU out=%ux%u image=%p view=%p ms=%.1f", size.width, size.height,
+                                reinterpret_cast<void*>(image.image), reinterpret_cast<void*>(image.view), ms);
+            rawr::vk::destroyOwnedImage(vk_.device(), image);
         } catch (const std::exception& e) {
             logBinnedCopy("fail", 0, 0, {}, 0.0);
             __android_log_print(ANDROID_LOG_WARN, "RawrCamNative",
