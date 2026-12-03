@@ -197,28 +197,46 @@ uint32_t SessionEngine::prepareExperimentalMultiframe(uint32_t maxFrames) {
                 return prepareLongExposureBurst(maxFrames, exposure->exposureTimeNs);
         }
     }
-    // Capture-stream lens: the ZSL ring holds the binned support frames; the burst is (maxFrames - 1) support
-    // frames plus one full-size base. The count comes from the multiframe tuning, never a constant.
+    // Capture-stream lens: the ZSL ring holds the binned support frames (maxFrames from the multiframe tuning), and
+    // the full-size frames follow the lens profile's mergeFrameLimit like every other full-size lens.
     if (const auto* controller = cameraControls_.controller(); controller && controller->hasFullSizeCapture()) {
-        const uint32_t total = std::min<uint32_t>(maxFrames, capture::kMaxBurstFrames);
-        const uint32_t supportWanted = total > 1u ? total - 1u : 0u;
-        if (supportWanted >= 2u) {
-            if (auto support = capture_.multiframe().freezeSupportFrames(supportWanted)) {
-                LOGI("HYBRID_PLAN total=%u support=%zu base=1", total, support->frames.size());
-            } else {
-                LOGI("HYBRID_PLAN total=%u support=%u unavailable", total, supportWanted);
-            }
-        }
+        // GUARD: the capture journal and the merge arena hold `support + base` frames. HDR+ Quality keeps every frame
+        // resident, and the journal caps at kMaxBurstFrames, so the total is clamped there: trim the support frames
+        // first (the cheap, replaceable half), then the base frames, and report it.
+        constexpr uint32_t kHybridBurstCap = capture::kMaxBurstFrames;
         const uint32_t profileLimit = controller->fullSizeBurstLimit();
-        const uint32_t cap = capture::fullSizeBurstCount(maxFrames, profileLimit);
-        LOGI("MULTIFRAME_FULL_SIZE_PLAN requested=%u profileLimit=%u effective=%u sequential=%d",
-             maxFrames, profileLimit, cap, controller->fullSizeBurstSequential() ? 1 : 0);
+        const uint32_t baseWanted = capture::fullSizeBurstCount(maxFrames, profileLimit);
+        uint32_t support = std::min<uint32_t>(maxFrames, kHybridBurstCap);
+        uint32_t base = baseWanted;
+        const uint32_t requestedTotal = support + base;
+        if (uint32_t total = requestedTotal; total > kHybridBurstCap) {
+            const uint32_t over = total - kHybridBurstCap;
+            const uint32_t trimSupport = std::min(over, support);
+            support -= trimSupport;
+            total -= trimSupport;
+            if (total > kHybridBurstCap) base -= std::min(total - kHybridBurstCap, base);
+        }
+        if (support > 0u) {
+            if (auto frozen = capture_.multiframe().freezeSupportFrames(support)) {
+                LOGI("HYBRID_PLAN support=%zu base=%u total=%zu cap=%u requested=%u trimmed=%d",
+                     frozen->frames.size(), base, frozen->frames.size() + base, kHybridBurstCap, requestedTotal,
+                     requestedTotal > kHybridBurstCap ? 1 : 0);
+            } else {
+                LOGI("HYBRID_PLAN support=0 base=%u total=%u cap=%u requested=%u trimmed=%d reason=ring_unavailable",
+                     base, base, kHybridBurstCap, requestedTotal, requestedTotal > kHybridBurstCap ? 1 : 0);
+            }
+        } else {
+            LOGI("HYBRID_PLAN support=0 base=%u total=%u cap=%u requested=%u trimmed=%d", base, base, kHybridBurstCap,
+                 requestedTotal, requestedTotal > kHybridBurstCap ? 1 : 0);
+        }
+        LOGI("MULTIFRAME_FULL_SIZE_PLAN requested=%u profileLimit=%u effective=%u sequential=%d", maxFrames,
+             profileLimit, base, controller->fullSizeBurstSequential() ? 1 : 0);
         // A lens whose HAL fails full-size bursts takes a single still instead.
-        if (cap < 2u) {
-            LOGI("MULTIFRAME_FULL_SIZE_SINGLE limit=%u", cap);
+        if (base < 2u) {
+            LOGI("MULTIFRAME_FULL_SIZE_SINGLE limit=%u", base);
             return 0u;
         }
-        return prepareFullSizeBurst(cap);
+        return prepareFullSizeBurst(base);
     }
     std::lock_guard<std::mutex> lock(mu_);
     uint32_t burst = std::min<uint32_t>(maxFrames, capture::kMaxBurstFrames);
