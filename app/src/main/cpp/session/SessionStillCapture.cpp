@@ -197,9 +197,18 @@ uint32_t SessionEngine::prepareExperimentalMultiframe(uint32_t maxFrames) {
                 return prepareLongExposureBurst(maxFrames, exposure->exposureTimeNs);
         }
     }
-    // Capture-stream lens: the ZSL ring holds only binned viewfinder frames;
-    // the merge takes a burst of full-size stills requested now.
+    // Capture-stream lens: the ZSL ring holds the binned support frames; the burst is (maxFrames - 1) support
+    // frames plus one full-size base. The count comes from the multiframe tuning, never a constant.
     if (const auto* controller = cameraControls_.controller(); controller && controller->hasFullSizeCapture()) {
+        const uint32_t total = std::min<uint32_t>(maxFrames, capture::kMaxBurstFrames);
+        const uint32_t supportWanted = total > 1u ? total - 1u : 0u;
+        if (supportWanted >= 2u) {
+            if (auto support = capture_.multiframe().freezeSupportFrames(supportWanted)) {
+                LOGI("HYBRID_PLAN total=%u support=%zu base=1", total, support->frames.size());
+            } else {
+                LOGI("HYBRID_PLAN total=%u support=%u unavailable", total, supportWanted);
+            }
+        }
         const uint32_t profileLimit = controller->fullSizeBurstLimit();
         const uint32_t cap = capture::fullSizeBurstCount(maxFrames, profileLimit);
         LOGI("MULTIFRAME_FULL_SIZE_PLAN requested=%u profileLimit=%u effective=%u sequential=%d",
