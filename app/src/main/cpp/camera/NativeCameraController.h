@@ -86,6 +86,8 @@ class NativeCameraController {
     // The active profile route has a full-size photo stream: the pipeline then keeps the binned RAW copies the
     // viewfinder ring uses. Read from the profile route, so it is known before the session streams are configured.
     [[nodiscard]] bool profileHasFullSizeCapture() const;
+    // The active route asks for a DCG (mode 6) preview: the hybrid support burst applies.
+    [[nodiscard]] bool profileUsesDcgPreview() const;
     // LensRoute::mergeFrameLimit of the open route (0 = no profile limit).
     uint32_t fullSizeBurstLimit() const;
     // LensRoute::mergeFramesOneByOne of the open route.

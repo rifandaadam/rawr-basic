@@ -199,6 +199,13 @@ uint32_t SessionEngine::prepareExperimentalMultiframe(uint32_t maxFrames) {
                 return prepareLongExposureBurst(maxFrames, exposure->exposureTimeNs);
         }
     }
+    // Capture-stream lens: a DCG-preview route runs the hybrid burst (ring support + one binned base); every other
+    // full-size lens keeps the plain full-size burst below.
+    if (const auto* controller = cameraControls_.controller();
+        controller && controller->hasFullSizeCapture() && controller->profileUsesDcgPreview()) {
+        LOGI("HYBRID_BURST requested=%u profileLimit=%u", maxFrames, controller->fullSizeBurstLimit());
+        return prepareHybridBurst(maxFrames);
+    }
     // Capture-stream lens: the ZSL ring holds the binned support frames (maxFrames from the multiframe tuning), and
     // the full-size frames follow the lens profile's mergeFrameLimit like every other full-size lens.
     if (const auto* controller = cameraControls_.controller(); controller && controller->hasFullSizeCapture()) {

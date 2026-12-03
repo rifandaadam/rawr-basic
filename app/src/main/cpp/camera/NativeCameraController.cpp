@@ -686,6 +686,19 @@ struct NativeCameraController::Impl final : CameraEventSink {
         return route && route->photoStream.has_value();
     }
 
+    bool profileUsesDcgPreview() const {
+        std::lock_guard<std::mutex> lock(mutex);
+        auto route = routeForLens(profile, lensId);
+        if (!route && !profile.lenses.empty()) route = defaultLensRoute(profile);
+        if (!route) return false;
+        for (const auto& key : route->vendorKeys) {
+            if (!key.enabled || key.values.empty() || key.scope != CameraKeySetting::Scope::Request) continue;
+            if (key.tag == "org.codeaurora.qcamera3.sensor_meta_data.current_mode" && key.values.front() == 6.0)
+                return true;
+        }
+        return false;
+    }
+
     bool captureLongExposure(uint64_t requestId, NativeCameraController::LongExposure* submitted, uint32_t count) {
         std::lock_guard<std::mutex> lock(mutex);
         const auto pair = deferredCaptureExposureLocked();
@@ -2470,6 +2483,7 @@ void NativeCameraController::releaseFullSizeFocus() {
 }
 bool NativeCameraController::hasFullSizeCapture() const { return impl_->hasFullSizeCapture(); }
 bool NativeCameraController::profileHasFullSizeCapture() const { return impl_->profileHasFullSizeCapture(); }
+bool NativeCameraController::profileUsesDcgPreview() const { return impl_->profileUsesDcgPreview(); }
 uint32_t NativeCameraController::fullSizeBurstLimit() const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     return impl_->fullSizeBurstLimit;

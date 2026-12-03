@@ -376,6 +376,8 @@ class SessionEngine {
     // Merged mode on a capture-stream lens: requests a burst of full-size
     // stills, waits for them, uploads them and prepares the merge. Frames, or 0.
     uint32_t prepareFullSizeBurst(uint32_t maxFrames);
+    // DCG support burst: (maxFrames - 1) binned ring frames plus one full-size base binned on the GPU (0: none).
+    uint32_t prepareHybridBurst(uint32_t maxFrames);
     // One full-size frame taken off the burst queue: the camera lease plus its metadata/colour.
     struct FullSizeFrame {
         imaging::RawFrameLease lease{imaging::AcquiredRawFrame{}};

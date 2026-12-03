@@ -775,6 +775,116 @@ SessionEngine::FrameWait SessionEngine::waitBurstFrame(uint64_t tag, uint32_t re
     return FrameWait::Received;
 }
 
+uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
+    auto* controller = cameraControls_.controller();
+    if (!controller) return 0u;
+    // (maxFrames - 1) support frames from the ring, one full-size base; the journal cap applies to the total.
+    const uint32_t supportWanted =
+        std::min<uint32_t>(maxFrames > 1u ? maxFrames - 1u : 0u, capture::kMaxBurstFrames - 1u);
+    if (supportWanted < 2u) return 0u;
+    auto support = capture_.multiframe().freezeSupportFrames(supportWanted);
+    if (!support || support->frames.size() < 2u) return 0u;
+
+    rawrcam::metadata::CameraContextMetadataPtr context;
+    uint64_t tag = 0;
+    {
+        std::lock_guard<std::mutex> lock(fullSize_.mutex);
+        context = fullSize_.context;
+        if (!context) return 0u;
+        tag = nextFullSizeBurstTag_++;
+        fullSize_.burstTags.insert(tag);
+    }
+    const auto forgetTag = [&] {
+        std::lock_guard<std::mutex> lock(fullSize_.mutex);
+        fullSize_.burstTags.erase(tag);
+    };
+    if (!controller->captureFullSize(tag, 1u, true, false)) {
+        forgetTag();
+        return UINT32_MAX;
+    }
+    std::vector<FullSizeFrame> frames;
+    bool salvaged = false;
+    const auto wait = waitBurstFrame(tag, 1u, context,
+                                     std::chrono::steady_clock::now() + std::chrono::seconds(10), frames, 0, salvaged);
+    forgetTag();
+    if (wait != FrameWait::Received || frames.empty()) return UINT32_MAX;
+
+    const uint32_t width = context->geometry.rawBufferWidth;
+    const uint32_t height = context->geometry.rawBufferHeight;
+    std::vector<uint8_t> packed(size_t(width) * height * 2);
+    const auto baseColor = frames.back().color;
+    auto baseMetadata = frames.back().metadata;
+    auto& lease = frames.back().lease;
+    const auto copy =
+        imaging::copyCompletedRaw16AhbToPacked(lease.ahb(), width, height, packed, lease.fence(), lease.image());
+    lease = imaging::RawFrameLease(imaging::AcquiredRawFrame{});
+    captureFrameIngress_.resumeAfterRelease(context->cameraContextGeneration);
+    if (!copy.success) {
+        appendDiagnostic("HYBRID_BASE_COPY_FAILED " + copy.error);
+        return UINT32_MAX;
+    }
+
+    rawr::vk::OwnedImage binned;
+    try {
+        // Bin the 50 MP base on the GPU into its own image: no host readback, the merge keeps it on the device.
+        auto binContext = std::make_shared<rawrcam::metadata::CameraContextMetadata>(*context);
+        binContext->photoReduced = true;
+        binContext->photoReduced25 = false;
+        auto binMetadata = baseMetadata;
+        binMetadata.cameraContext = binContext;
+        capture::ReducedRaw reducer(vulkanContext_, *binContext, width, height, 1);
+        reducer.submit(0, packed, binMetadata);
+        if (!reducer.waitReady(0)) throw std::runtime_error("bin_not_ready");
+        binned = reducer.takeOutput(0);
+        capture::applyReducedRawMetadata(binMetadata);
+        binMetadata.cameraContext = binContext;
+        baseMetadata = std::move(binMetadata);
+    } catch (const std::exception& e) {
+        appendDiagnostic(std::string("HYBRID_BIN_FAILED ") + e.what());
+        return UINT32_MAX;
+    }
+
+    struct BinnedOwner {
+        rawr::vk::OwnedImage image;
+        VkDevice device;
+    };
+    const uint32_t baseWidth = binned.width, baseHeight = binned.height;
+    auto owner = std::shared_ptr<BinnedOwner>(
+        new BinnedOwner{std::move(binned), vulkanContext_.device()},
+        [](BinnedOwner* o) {
+            rawr::vk::destroyOwnedImage(o->device, o->image);
+            delete o;
+        });
+    support->recoveryImages = owner;
+
+    rawr::raw_gpu_pipeline::BurstFrame base{};
+    base.raw.ref = {support->frames.size() + 1, baseMetadata.timestampNs, baseWidth, baseHeight};
+    base.raw.image = owner->image.image;
+    base.raw.view = owner->image.view;
+    base.raw.format = owner->image.format;
+    const std::uint32_t cfa = context->rawPreviewCfa;
+    base.parameters.normalization.blackByPhase =
+        rawrcam::geometry::reorderRggbByCode(baseMetadata.blackLevelPhysicalRggb, cfa);
+    base.parameters.normalization.whiteLevel = baseMetadata.effectiveWhiteLevel;
+    base.parameters.whiteBalance = rawrcam::color::collapseRggbToRgb(baseColor.baselineWbRggb);
+    support->frames.push_back(base);
+    support->refs.push_back(base.raw.ref);
+    support->metadata.push_back(baseMetadata);
+    support->colors.push_back(baseColor);
+    support->referenceIndex = static_cast<std::uint32_t>(support->frames.size() - 1);
+    support->referenceMetadata = baseMetadata;
+    support->referenceColor = baseColor;
+    support->hybridSupport = true;
+    const auto total = static_cast<uint32_t>(support->frames.size());
+    appendDiagnostic("HYBRID_BURST_PREPARED support=" + std::to_string(total - 1u) + " base=1 total=" +
+                     std::to_string(total) + " source=" + std::to_string(baseWidth) + "x" + std::to_string(baseHeight));
+    std::lock_guard<std::mutex> lock(mu_);
+    return capture_.multiframe().adoptPreparedCapture(
+               std::make_unique<rawrcam::capture::multiframe::PendingMultiframeCapture>(std::move(*support)))
+               ? total
+               : UINT32_MAX;
+}
+
 uint32_t SessionEngine::prepareFullSizeBurst(uint32_t maxFrames) {
     auto* controller = cameraControls_.controller();
     if (!controller) return 0u;
