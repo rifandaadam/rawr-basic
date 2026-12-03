@@ -53,6 +53,10 @@ struct FrozenBurst {
     // A hybrid burst: DCG support frames from the ring plus a full-size base. Their exposures differ, so the merge
     // must be exposure-weighted (HDR+ Quality), never the equal-exposure Rexture.
     bool hybridSupport = false;
+    // Hybrid only: the full-size base pixels (packed RAW16) and their metadata, kept until the merge finishes so the
+    // detail injection can restore the 50 MP high frequencies on top of the 12.5 MP merged result.
+    std::shared_ptr<const std::vector<std::uint8_t>> hybridBasePacked;
+    rawrcam::metadata::FrameMetadataSnapshot hybridBaseMetadata{};
     // Their per-frame Bayer sharpness (NaN: not measured), index-aligned with frames.
     std::vector<float> pressWindowScores;
     rawrcam::metadata::FrameMetadataSnapshot referenceMetadata{};

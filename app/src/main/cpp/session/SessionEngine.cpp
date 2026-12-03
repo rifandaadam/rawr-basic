@@ -815,6 +815,7 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
     const uint32_t height = context->geometry.rawBufferHeight;
     std::vector<uint8_t> packed(size_t(width) * height * 2);
     const auto baseColor = frames.back().color;
+    const auto baseFullMetadata = frames.back().metadata;
     auto baseMetadata = frames.back().metadata;
     auto& lease = frames.back().lease;
     const auto copy =
@@ -877,6 +878,9 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
     support->referenceMetadata = baseMetadata;
     support->referenceColor = baseColor;
     support->hybridSupport = true;
+    // Keep the 50 MP pixels (and their metadata) for the detail injection after the 12.5 MP merge.
+    support->hybridBasePacked = std::make_shared<const std::vector<uint8_t>>(std::move(packed));
+    support->hybridBaseMetadata = baseFullMetadata;
     const auto total = static_cast<uint32_t>(support->frames.size());
     appendDiagnostic("HYBRID_BURST_PREPARED support=" + std::to_string(total - 1u) + " base=1 total=" +
                      std::to_string(total) + " source=" + std::to_string(baseWidth) + "x" + std::to_string(baseHeight));
