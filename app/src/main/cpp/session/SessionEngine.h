@@ -376,6 +376,18 @@ class SessionEngine {
     // Merged mode on a capture-stream lens: requests a burst of full-size
     // stills, waits for them, uploads them and prepares the merge. Frames, or 0.
     uint32_t prepareFullSizeBurst(uint32_t maxFrames);
+    // One full-size frame taken off the burst queue: the camera lease plus its metadata/colour.
+    struct FullSizeFrame {
+        imaging::RawFrameLease lease{imaging::AcquiredRawFrame{}};
+        metadata::FrameMetadataSnapshot metadata;
+        color::FrameColorTransform color;
+    };
+    enum class FrameWait { Received, Salvaged, Failed };
+    // Waits for one frame of burst `tag` and moves it into `frames`. The caller keeps the copy/processing so the
+    // interleaved submit/copy order (and its memory bound) is unchanged.
+    FrameWait waitBurstFrame(uint64_t tag, uint32_t requested, const metadata::CameraContextMetadataPtr& context,
+                             std::chrono::steady_clock::time_point deadline, std::vector<FullSizeFrame>& frames,
+                             uint32_t binnedCorners, bool& salvaged);
     // Long shutter on a viewfinder-stream lens: a burst of post-shutter
     // frames at that shutter, adopted as the prepared merge (0: none).
     uint32_t prepareLongExposureBurst(uint32_t maxFrames, int64_t exposureTimeNs);

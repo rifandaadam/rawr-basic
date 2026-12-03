@@ -218,46 +218,10 @@ uint32_t SessionEngine::prepareExperimentalMultiframe(uint32_t maxFrames) {
             total -= trimSupport;
             if (total > kHybridBurstCap) base -= std::min(total - kHybridBurstCap, base);
         }
-        if (support > 0u) {
-            if (auto frozen = capture_.multiframe().freezeSupportFrames(support)) {
-                LOGI("HYBRID_PLAN support=%zu base=%u total=%zu cap=%u requested=%u trimmed=%d",
-                     frozen->frames.size(), base, frozen->frames.size() + base, kHybridBurstCap, requestedTotal,
-                     requestedTotal > kHybridBurstCap ? 1 : 0);
-                // Stage 2c-1: prove the frozen ring frames can be materialized on the host through the existing
-                // readback adapter, so the journal-backed merge can consume them unchanged.
-                if (!frozen->frames.empty()) {
-                    const auto& first = frozen->frames.front().raw;
-                    const auto started = std::chrono::steady_clock::now();
-                    size_t bytes = 0;
-                    try {
-                        rawr::raw_multiframe_output::MultiframeOutputAdapter adapter;
-                        auto submit = [this](const VkSubmitInfo& info, VkFence fence) {
-                            std::lock_guard<std::mutex> lock(vulkanContext_.mfSubmitMutex());
-                            vkQueueSubmit(vulkanContext_.multiframeQueue(), 1, &info, fence);
-                        };
-                        adapter.initialize(vulkanContext_.physicalDevice(), vulkanContext_.device(),
-                                           vulkanContext_.queueFamily(), submit, first.ref.width, first.ref.height);
-                        for (const auto& frame : frozen->frames) {
-                            auto packed = adapter.readBase(frame.raw.image);
-                            bytes += packed.pixels.size();
-                        }
-                        const double ms =
-                            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started)
-                                .count();
-                        LOGI("HYBRID_MATERIALIZE frames=%zu bytes=%zu geometry=%ux%u ms=%.1f", frozen->frames.size(),
-                             bytes, first.ref.width, first.ref.height, ms);
-                    } catch (const std::exception& e) {
-                        LOGW("HYBRID_MATERIALIZE_FAIL error=%s", e.what());
-                    }
-                }
-            } else {
-                LOGI("HYBRID_PLAN support=0 base=%u total=%u cap=%u requested=%u trimmed=%d reason=ring_unavailable",
-                     base, base, kHybridBurstCap, requestedTotal, requestedTotal > kHybridBurstCap ? 1 : 0);
-            }
-        } else {
-            LOGI("HYBRID_PLAN support=0 base=%u total=%u cap=%u requested=%u trimmed=%d", base, base, kHybridBurstCap,
-                 requestedTotal, requestedTotal > kHybridBurstCap ? 1 : 0);
-        }
+        // Planning only for now: the assembly that freezes these support frames and appends the binned base is the
+        // next step, so no frame is pinned here and other full-size lenses run exactly as before.
+        LOGI("HYBRID_PLAN support=%u base=%u total=%u cap=%u requested=%u trimmed=%d", support, base, support + base,
+             kHybridBurstCap, requestedTotal, requestedTotal > kHybridBurstCap ? 1 : 0);
         LOGI("MULTIFRAME_FULL_SIZE_PLAN requested=%u profileLimit=%u effective=%u sequential=%d", maxFrames,
              profileLimit, base, controller->fullSizeBurstSequential() ? 1 : 0);
         // A lens whose HAL fails full-size bursts takes a single still instead.

@@ -722,6 +722,59 @@ void SessionEngine::observeFullSizeBurstFrame(const rawrcam::metadata::FrameMeta
     }
     fullSize_.arrived.notify_all();
 }
+SessionEngine::FrameWait SessionEngine::waitBurstFrame(uint64_t tag, uint32_t requested,
+                                                       const metadata::CameraContextMetadataPtr& context,
+                                                       std::chrono::steady_clock::time_point deadline,
+                                                       std::vector<FullSizeFrame>& frames, uint32_t binnedCorners,
+                                                       bool& salvaged) {
+    std::unique_lock<std::mutex> lock(fullSize_.mutex);
+    const auto ready = [&] {
+        uint32_t n = 0;
+        for (const auto& [ts, result] : fullSize_.burstResults) {
+            if (result.first.optimizedStillRequestId != tag) continue;
+            if (std::any_of(fullSize_.frames.begin(), fullSize_.frames.end(),
+                            [&, ts = ts](const auto& f) { return f.get().timestampNs == ts; }))
+                ++n;
+        }
+        return n;
+    };
+    const bool received = fullSize_.arrived.wait_until(lock, deadline, [&] {
+        return ready() >= 1 || fullSize_.failed || fullSize_.failures.count(tag) || fullSize_.context != context;
+    });
+    // A flushed, failed or timed-out burst keeps every frame the camera already delivered: frames in hand are
+    // still processed, and a burst that ends early with two or more saved frames merges those.
+    const bool contextLost = fullSize_.context != context;
+    const bool failedNow = fullSize_.failed || fullSize_.failures.count(tag) != 0;
+    if (contextLost || !received || (failedNow && (fullSize_.failed || ready() == 0))) {
+        lock.unlock();
+        failedCameraGeneration_.store(context->cameraContextGeneration);
+        if (!contextLost && frames.size() >= 2u) {
+            appendDiagnostic("FULL_SIZE_BURST_SALVAGED tag=" + std::to_string(tag) + " requested=" +
+                             std::to_string(requested) + " kept=" + std::to_string(frames.size()) +
+                             " binnedCorners=" + std::to_string(binnedCorners));
+            salvaged = true;
+            return FrameWait::Salvaged;
+        }
+        return FrameWait::Failed;
+    }
+    for (auto it = fullSize_.burstResults.begin(); it != fullSize_.burstResults.end();) {
+        if (it->second.first.optimizedStillRequestId != tag) {
+            ++it;
+            continue;
+        }
+        const auto frame = std::find_if(fullSize_.frames.begin(), fullSize_.frames.end(),
+                                        [&](const auto& f) { return f.get().timestampNs == it->first; });
+        if (frame != fullSize_.frames.end()) {
+            frames.push_back({std::move(*frame), std::move(it->second.first), it->second.second});
+            fullSize_.frames.erase(frame);
+            fullSize_.burstResults.erase(it);
+            break;
+        }
+        ++it;  // retain metadata whose RAW buffer has not arrived yet
+    }
+    return FrameWait::Received;
+}
+
 uint32_t SessionEngine::prepareFullSizeBurst(uint32_t maxFrames) {
     auto* controller = cameraControls_.controller();
     if (!controller) return 0u;
@@ -807,12 +860,7 @@ uint32_t SessionEngine::prepareFullSizeBurst(uint32_t maxFrames) {
     std::optional<imaging::QuadGainField> gainField;  // quad per-position response, fitted on the first frame
     bool gpuRemosaicTried = false;
     allocationTiming.finish();
-    struct Frame {
-        imaging::RawFrameLease lease{imaging::AcquiredRawFrame{}};
-        rawrcam::metadata::FrameMetadataSnapshot metadata;
-        rawrcam::color::FrameColorTransform color;
-    };
-    std::vector<Frame> frames;
+    std::vector<FullSizeFrame> frames;
     uint32_t binnedCorners = 0;
     const uint32_t requestedCount = count;
     bool salvaged = false;
@@ -836,54 +884,15 @@ uint32_t SessionEngine::prepareFullSizeBurst(uint32_t maxFrames) {
     for (uint32_t index = 0; index < count; ++index) {
         diagnostics::CaptureStageTimer frameTiming("fullres_frame", tag, index + 1);
         diagnostics::CaptureStageTimer waitTiming("fullres_wait_buffer_and_result", tag, index + 1);
-        std::unique_lock<std::mutex> lock(fullSize_.mutex);
-        const auto ready = [&] {
-            uint32_t n = 0;
-            for (const auto& [ts, result] : fullSize_.burstResults) {
-                if (result.first.optimizedStillRequestId != tag) continue;
-                if (std::any_of(fullSize_.frames.begin(), fullSize_.frames.end(),
-                                [&, ts = ts](const auto& f) { return f.get().timestampNs == ts; }))
-                    ++n;
-            }
-            return n;
-        };
-        const bool received = fullSize_.arrived.wait_until(lock, deadline, [&] {
-            return ready() >= 1 || fullSize_.failed || fullSize_.failures.count(tag) || fullSize_.context != context;
-        });
-        // A flushed, failed or timed-out burst keeps every frame the camera already delivered: frames in hand are
-        // still processed, and a burst that ends early with two or more saved frames merges those.
-        const bool contextLost = fullSize_.context != context;
-        const bool failedNow = fullSize_.failed || fullSize_.failures.count(tag) != 0;
-        if (contextLost || !received || (failedNow && (fullSize_.failed || ready() == 0))) {
-            lock.unlock();
-            failedCameraGeneration_.store(context->cameraContextGeneration);
-            if (!contextLost && frames.size() >= 2u) {
-                appendDiagnostic("FULL_SIZE_BURST_SALVAGED tag=" + std::to_string(tag) +
-                                 " requested=" + std::to_string(requestedCount) + " kept=" + std::to_string(frames.size()) +
-                                 " binnedCorners=" + std::to_string(binnedCorners));
-                for (; count > index; --count) journal->dropExpected();
-                salvaged = true;
-                break;
-            }
+        const auto wait = waitBurstFrame(tag, requestedCount, context, deadline, frames, binnedCorners, salvaged);
+        if (wait == FrameWait::Failed) {
             forget();
             return UINT32_MAX;
         }
-        for (auto it = fullSize_.burstResults.begin(); it != fullSize_.burstResults.end();) {
-            if (it->second.first.optimizedStillRequestId != tag) {
-                ++it;
-                continue;
-            }
-            const auto frame = std::find_if(fullSize_.frames.begin(), fullSize_.frames.end(),
-                                            [&](const auto& f) { return f.get().timestampNs == it->first; });
-            if (frame != fullSize_.frames.end()) {
-                frames.push_back({std::move(*frame), std::move(it->second.first), it->second.second});
-                fullSize_.frames.erase(frame);
-                fullSize_.burstResults.erase(it);
-                break;
-            }
-            ++it;  // retain metadata whose RAW buffer has not arrived yet
+        if (wait == FrameWait::Salvaged) {
+            for (; count > index; --count) journal->dropExpected();
+            break;
         }
-        lock.unlock();
         waitTiming.finish();
         if (frames.size() + binnedCorners != index + 1) return UINT32_MAX;
         // The journal buffer this frame uses: its last write (two frames back) must be done.
