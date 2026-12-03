@@ -32,11 +32,6 @@ std::size_t multiframeRingFrames(uint32_t width, uint32_t height) {
                                    kMultiframeRingFrames);
 }
 
-// Full-size lenses keep only a few binned preview frames as support for a still (7 DCG frames in the experiment),
-// plus one slot per frame still in flight so the shutter can pin all of them.
-constexpr std::size_t kFullSizeSupportFrames = 7u;
-constexpr std::size_t kFullSizeSupportRingFrames = kFullSizeSupportFrames + rawrcam::imaging::kRealtimeFramesInFlight;
-
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, kTag, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, kTag, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, kTag, __VA_ARGS__)
@@ -80,8 +75,8 @@ void MultiframeCaptureCoordinator::configureFullSize(uint32_t width, uint32_t he
     configured_ = true;
     fullSizeOnly_ = true;
     resetZsl();
-    // A support ring keeps the binned preview frames a still can use; the merge
-    // service itself is still sized for the full-size geometry below.
+    // The viewfinder ring is allocated here like on any other lens, at the binned preview geometry; the merge
+    // service itself keeps the full-size geometry below.
     initializeZslIfNeeded();
     // The service skips the warm arena when its layout would be several GiB:
     // a 50 MP frame needs ~3.1 GiB (HDR+ Quality) to ~3.4 GiB (Rexture)
@@ -129,13 +124,12 @@ void MultiframeCaptureCoordinator::setPersistZslRingEnabled(bool enabled) noexce
 }
 
 void MultiframeCaptureCoordinator::initializeZslIfNeeded() noexcept {
-    if (!configured_ || (fullSizeOnly_ && (zslWidth_ == 0 || zslHeight_ == 0))) return;
+    if (!configured_) return;
     try {
         if ((experimentalMultiframeEnabled_ || fullSizeOnly_) && !multiframeFrameRing_) {
             const uint32_t width = fullSizeOnly_ ? zslWidth_ : config_.rawWidth;
             const uint32_t height = fullSizeOnly_ ? zslHeight_ : config_.rawHeight;
-            const std::size_t ringFrames = fullSizeOnly_ ? kFullSizeSupportRingFrames
-                                                         : multiframeRingFrames(width, height);
+            const std::size_t ringFrames = multiframeRingFrames(width, height);
             multiframeFrameRing_ = std::make_unique<rawrcam::capture::multiframe::MultiframeFrameRing>(
                 vulkanContext_.physicalDevice(), vulkanContext_.device(), width, height, ringFrames);
             LOGI("ZSL_RING width=%u height=%u frames=%zu fullSizeSupport=%d", width, height, ringFrames,

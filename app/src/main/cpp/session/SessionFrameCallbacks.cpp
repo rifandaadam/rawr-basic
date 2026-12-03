@@ -410,11 +410,10 @@ void SessionFrameCallbacks::configureMultiframe(uint32_t width, uint32_t height,
 void SessionFrameCallbacks::resetMultiframe() noexcept { engine_->capture_.multiframe().reset(); }
 void SessionFrameCallbacks::shutdownMultiframe() noexcept { engine_->capture_.multiframe().shutdown(); }
 bool SessionFrameCallbacks::multiframeEnabled() const noexcept {
-    // A full-size lens keeps a small binned ring for support frames (DCG experiment), so the pipeline must retain the
-    // RAW copy before that ring is allocated.
+    // Full-size lenses keep the viewfinder ring too, so the pipeline must retain the RAW copy before it is allocated.
     const auto* controller = engine_->cameraControls_.controller();
     return engine_->capture_.multiframe().experimentalMultiframeEnabled() ||
-           engine_->capture_.multiframe().zslRingActive() || (controller && controller->profileUsesDcgPreview());
+           engine_->capture_.multiframe().zslRingActive() || (controller && controller->profileHasFullSizeCapture());
 }
 void SessionFrameCallbacks::recordMultiframeFrame(VkCommandBuffer command, VkImage rawCopy, uint64_t timestampNs,
                                                   const metadata::FrameMetadataSnapshot& metadata,
