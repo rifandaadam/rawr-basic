@@ -427,7 +427,17 @@
         "raw": {
           "format": "RAW16",
           "width": 4080,
-          "height": 3072
+          "height": 3072,
+          "levels": {
+            "static": true,
+            "black": [
+              1024,
+              1024,
+              1024,
+              1024
+            ],
+            "white": 16383
+          }
         },
         "photo": {
           "format": "RAW16",
@@ -441,6 +451,15 @@
         }
       },
       "vendorKeys": [
+        {
+          "tag": "org.codeaurora.qcamera3.sensor_meta_data.current_mode",
+          "type": "int32",
+          "scope": "request",
+          "values": [
+            6
+          ],
+          "enabled": true
+        },
         {
           "tag": "org.codeaurora.qcamera3.sensor_meta_data.current_mode",
           "type": "int32",
