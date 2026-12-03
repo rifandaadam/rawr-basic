@@ -153,6 +153,9 @@ SessionEngine::SessionEngine(std::string filesDir) : filesDir_(std::move(filesDi
                 context->binnedFallbackContext = lastCameraContext_;
                 context->cfaBlock = context->photoCfaBlock;
                 auto& g = context->geometry;
+                // The binned preview size, before the full-size geometry replaces it: the support ring lives here.
+                const uint32_t binnedWidth = g.rawBufferWidth;
+                const uint32_t binnedHeight = g.rawBufferHeight;
                 const uint32_t scale = g.pixelArrayWidth ? std::max(1u, width / g.pixelArrayWidth) : 1u;
                 g.rawBufferWidth = std::min(width, scale * g.pixelArrayWidth);
                 g.rawBufferHeight = std::min(height, scale * g.pixelArrayHeight);
@@ -180,7 +183,8 @@ SessionEngine::SessionEngine(std::string filesDir) : filesDir_(std::move(filesDi
                 const auto merged = capture::reducedRawRequested(*context)
                                         ? capture::reducedRawSize(*context, g.rawBufferWidth, g.rawBufferHeight)
                                         : capture::ReducedRawSize{g.rawBufferWidth, g.rawBufferHeight};
-                capture_.multiframe().configureFullSize(merged.width, merged.height, context->rawPreviewCfa);
+                capture_.multiframe().configureFullSize(merged.width, merged.height, context->rawPreviewCfa,
+                                                        binnedWidth, binnedHeight);
                 appendDiagnostic("FULL_SIZE_STILL_CONFIG raw=" + std::to_string(g.rawBufferWidth) + "x" +
                                  std::to_string(g.rawBufferHeight) + " buffer=" + std::to_string(width) + "x" +
                                  std::to_string(height));

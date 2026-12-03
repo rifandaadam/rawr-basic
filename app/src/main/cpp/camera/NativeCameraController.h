@@ -83,6 +83,9 @@ class NativeCameraController {
     bool waitFullSizeIdle(int64_t timeoutMs);
     void releaseFullSizeFocus();
     bool hasFullSizeCapture() const;
+    // The active route asks for a DCG (mode 6) preview: the pipeline then keeps the binned RAW copies the support
+    // ring uses. Read from the profile route, so it is known before the session streams are configured.
+    [[nodiscard]] bool profileUsesDcgPreview() const;
     // LensRoute::mergeFrameLimit of the open route (0 = no profile limit).
     uint32_t fullSizeBurstLimit() const;
     // LensRoute::mergeFramesOneByOne of the open route.

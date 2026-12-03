@@ -53,6 +53,24 @@ uint64_t SessionEngine::requestRawStillCapture(rawrcam::encoding::dng::DngCaptur
         return 0;
     }
     const bool fullSize = camera->hasFullSizeCapture();
+    // Experiment: the support ring keeps the binned preview frames a full-size still can use. Probe how many are
+    // ready at the press and how old they are; the still's own timestamp (CAMERA_FULL_SIZE_RESULT) gives the age.
+    if (fullSize) {
+        if (auto support = capture_.multiframe().freezeSupportFrames(7)) {
+            const auto& frames = support->metadata;
+            if (!frames.empty()) {
+                const uint64_t oldest = frames.front().timestampNs;
+                const uint64_t newest = frames.back().timestampNs;
+                LOGI("FULLSIZE_ZSL frames=%zu oldestNs=%llu newestNs=%llu spanMs=%llu", frames.size(),
+                     static_cast<unsigned long long>(oldest), static_cast<unsigned long long>(newest),
+                     static_cast<unsigned long long>((newest - oldest) / 1'000'000));
+            } else {
+                LOGI("FULLSIZE_ZSL frames=0");
+            }
+        } else {
+            LOGI("FULLSIZE_ZSL unavailable");
+        }
+    }
     const auto longExposure = fullSize ? std::nullopt : camera->deferredCaptureExposure();
     // A press while earlier stills still hold the capture budget (a 200 MP
     // frame is 382 MiB until saved) waits for it instead of being refused.

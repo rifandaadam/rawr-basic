@@ -19,8 +19,9 @@ class MultiframeCaptureCoordinator final {
     ~MultiframeCaptureCoordinator();
     void configure(uint32_t width, uint32_t height, uint32_t cfa);
     // Capture-stream lens: merges take full-size bursts (adoptPreparedCapture)
-    // at this size, and the viewfinder ZSL ring stays unallocated.
-    void configureFullSize(uint32_t width, uint32_t height, uint32_t cfa);
+    // at this size. A non-zero zslWidth/zslHeight also keeps a small viewfinder
+    // ring (the binned preview geometry) for support frames: see zslRingActive().
+    void configureFullSize(uint32_t width, uint32_t height, uint32_t cfa, uint32_t zslWidth, uint32_t zslHeight);
     void reset() noexcept;
     void shutdown() noexcept;
     void recordFrame(VkCommandBuffer command, VkImage rawCopy, uint64_t timestampNs,
@@ -31,6 +32,10 @@ class MultiframeCaptureCoordinator final {
     void setPersistZslRingEnabled(bool enabled) noexcept;
     void setExperimentalMultiframeEnabled(bool enabled) noexcept;
     bool experimentalMultiframeEnabled() const noexcept { return experimentalMultiframeEnabled_; }
+    // A ring is recording preview frames (live multiframe or the full-size support ring).
+    bool zslRingActive() const noexcept { return multiframeFrameRing_ != nullptr; }
+    // Freeze up to maxFrames preview frames for a probe or a support burst. Null when the ring cannot freeze.
+    std::optional<FrozenBurst> freezeSupportFrames(std::size_t maxFrames) noexcept;
     bool multiframeWorkActive() const noexcept { return mfsrService_ && mfsrService_->isWorkerActive(); }
     // A started burst not yet saved still needs the camera (see MfsrCaptureService::spoolingActive).
     bool holdsCameraFrames() const noexcept { return mfsrService_ && mfsrService_->spoolingActive(); }
@@ -82,6 +87,8 @@ class MultiframeCaptureCoordinator final {
     vulkan::VulkanContext& vulkanContext_;
     PostGain postGainFor_;
     MfsrCaptureService::Geometry config_{};
+    // Binned preview geometry; the full-size support ring lives at this size.
+    uint32_t zslWidth_ = 0, zslHeight_ = 0;
     bool configured_ = false;
     bool persistZslRingEnabled_ = false;
     bool fullSizeOnly_ = false;

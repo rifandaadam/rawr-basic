@@ -447,7 +447,7 @@
           "buffers": {
             "usage": "0x100003"
           },
-          "mergeFrameLimit": 30
+          "mergeFrameLimit": 1
         }
       },
       "vendorKeys": [
