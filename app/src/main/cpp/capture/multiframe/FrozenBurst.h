@@ -50,6 +50,9 @@ struct FrozenBurst {
     // base is the sharpest of their first frames (FullSizeBaseFrame.h): the closest to the press without trusting
     // the first one, which the press can shake. The middle one would land the moment about half a burst later.
     bool pressWindowBase = false;
+    // A hybrid burst: DCG support frames from the ring plus a full-size base. Their exposures differ, so the merge
+    // must be exposure-weighted (HDR+ Quality), never the equal-exposure Rexture.
+    bool hybridSupport = false;
     // Their per-frame Bayer sharpness (NaN: not measured), index-aligned with frames.
     std::vector<float> pressWindowScores;
     rawrcam::metadata::FrameMetadataSnapshot referenceMetadata{};

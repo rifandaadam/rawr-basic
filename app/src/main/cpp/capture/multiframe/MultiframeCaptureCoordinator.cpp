@@ -276,6 +276,10 @@ uint64_t MultiframeCaptureCoordinator::startPreparedMultiframeCapture(
         return 0u;
     }
 
+    // A hybrid burst mixes DCG support frames with a full-size base: their exposures differ, so the merge must be
+    // exposure-weighted (HDR+ Quality); the equal-exposure Rexture would be wrong.
+    if (pendingMultiframeCapture_->hybridSupport) tuning.mergeAlgorithm = kMergeAlgorithmHdrPlusQuality;
+
     // Admission must never throw out of this noexcept entry point: a failure
     // rejects the capture, and the contexts close their outputs on unwinding.
     try {
