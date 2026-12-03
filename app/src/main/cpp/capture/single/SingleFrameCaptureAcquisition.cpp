@@ -1,10 +1,13 @@
 #include "capture/single/SingleFrameCaptureAcquisition.h"
 
 #include <android/log.h>
+#include <sys/system_properties.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <stdexcept>
 
+#include "capture/ReducedRawMetadata.h"
 #include "capture/single/StillBinnedCorner.h"
 #include "capture/single/StillEdgeCrop.h"
 #include "capture/single/StillCfaRemosaic.h"
@@ -13,6 +16,32 @@
 #include "sys/resource.h"
 
 namespace rawrcam::capture {
+namespace {
+// Stage 1 of the DCG support merge: bin a copy of the full-size frame on the GPU and report it. The frame itself is
+// untouched; the binned copy is what the merge at 12.5 MP will consume.
+bool binCopyEnabled() {
+    char value[PROP_VALUE_MAX] = {};
+    return __system_property_get("debug.rawr.bin_copy", value) > 0 && value[0] == '1';
+}
+
+void logBinnedCopy(const char* stage, uint32_t width, uint32_t height, const std::vector<uint8_t>& bytes, double ms) {
+    const auto* samples = reinterpret_cast<const uint16_t*>(bytes.data());
+    const size_t count = bytes.size() / sizeof(uint16_t);
+    uint16_t lo = 65535, hi = 0;
+    double sum = 0.0;
+    size_t seen = 0;
+    for (size_t i = 0; i < count; i += 97) {
+        const uint16_t v = samples[i];
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
+        sum += v;
+        ++seen;
+    }
+    __android_log_print(ANDROID_LOG_INFO, "RawrCamNative",
+                        "BIN_COPY %s out=%ux%u samples=%zu mean=%.1f min=%u max=%u ms=%.1f", stage, width, height,
+                        count, seen ? sum / double(seen) : 0.0, unsigned(lo), unsigned(hi), ms);
+}
+}  // namespace
 void SingleFrameCaptureAcquisition::remosaicBlockCfaStillGpu(imaging::RawSnapshot& frame) {
     const auto& context = frame.metadata.cameraContext;
     std::unique_ptr<BlockRemosaicGpu> gpu;
@@ -27,6 +56,33 @@ void SingleFrameCaptureAcquisition::remosaicBlockCfaStillGpu(imaging::RawSnapsho
 }
 
 void SingleFrameCaptureAcquisition::remosaic(imaging::RawSnapshot& frame) {
+    // Stage 1: GPU bin a copy of the full-size frame (Bayer 2x) and report it; the still keeps its full size.
+    const auto* context = frame.metadata.cameraContext.get();
+    if (binCopyEnabled() && context && context->cfaBlock == 1 && context->binnedFallbackContext &&
+        !reducedRawRequested(*context)) {
+        const auto start = std::chrono::steady_clock::now();
+        try {
+            // The reducer validates its context as a reduced one; this is a copy, the still keeps photoReduced=false.
+            auto binContext = std::make_shared<metadata::CameraContextMetadata>(*context);
+            binContext->photoReduced = true;
+            binContext->photoReduced25 = false;
+            auto binMetadata = frame.metadata;
+            binMetadata.cameraContext = binContext;
+            ReducedRaw binned(vk_, *binContext, frame.width, frame.height, 1);
+            binned.submit(0, frame.raw16, binMetadata);
+            std::vector<uint8_t> copy;
+            binned.collect(0, copy);
+            const auto size = reducedRawSize(*binContext, frame.width, frame.height);
+            const double ms =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            logBinnedCopy("ok", size.width, size.height, copy, ms);
+        } catch (const std::exception& e) {
+            logBinnedCopy("fail", 0, 0, {}, 0.0);
+            __android_log_print(ANDROID_LOG_WARN, "RawrCamNative",
+                                "BIN_COPY error=%s frame=%ux%u raw=%zu expected=%zu", e.what(), frame.width, frame.height,
+                                frame.raw16.size(), size_t(frame.width) * frame.height * 2);
+        }
+    }
     if (!frame.metadata.cameraContext || !reducedRawRequested(*frame.metadata.cameraContext)) {
         remosaicBlockCfaStillGpu(frame);
         return;
