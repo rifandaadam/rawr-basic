@@ -778,12 +778,14 @@ SessionEngine::FrameWait SessionEngine::waitBurstFrame(uint64_t tag, uint32_t re
 uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
     auto* controller = cameraControls_.controller();
     if (!controller) return 0u;
-    // (maxFrames - 1) support frames from the ring, one full-size base; the journal cap applies to the total.
-    const uint32_t supportWanted =
-        std::min<uint32_t>(maxFrames > 1u ? maxFrames - 1u : 0u, capture::kMaxBurstFrames - 1u);
+    // maxFrames support frames from the ring plus one full-size base; the guard keeps room for the base under the
+    // journal cap (support + 1 <= kMaxBurstFrames).
+    const uint32_t supportWanted = std::min<uint32_t>(maxFrames, capture::kMaxBurstFrames - 1u);
     if (supportWanted < 2u) return 0u;
     auto support = capture_.multiframe().freezeSupportFrames(supportWanted);
     if (!support || support->frames.size() < 2u) return 0u;
+    LOGI("HYBRID_BURST support=%zu base=1 total=%zu cap=%u requested=%u", support->frames.size(),
+         support->frames.size() + 1u, capture::kMaxBurstFrames, maxFrames);
 
     rawrcam::metadata::CameraContextMetadataPtr context;
     uint64_t tag = 0;
