@@ -38,6 +38,10 @@ class ReducedRaw final {
     bool submitImported(uint32_t slot, AHardwareBuffer* ahb, uint32_t rowStrideBytes,
                         const metadata::FrameMetadataSnapshot&, std::string* error);
     void collect(uint32_t slot, std::vector<uint8_t>&);
+    // Zero copy: wait for the slot's GPU work and hand its reduced image to the caller (no host readback). The
+    // caller owns the image and must destroy it; the slot stops tracking it.
+    [[nodiscard]] bool waitReady(uint32_t slot);
+    [[nodiscard]] rawr::vk::OwnedImage takeOutput(uint32_t slot) noexcept;
 
    private:
     struct Buffer {

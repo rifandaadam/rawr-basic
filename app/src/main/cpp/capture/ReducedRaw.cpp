@@ -332,6 +332,20 @@ void ReducedRaw::collect(uint32_t index, std::vector<uint8_t>& pixels) {
     releaseImport(s);
     s.pending = false;
 }
+bool ReducedRaw::waitReady(uint32_t index) {
+    auto& s = slots_.at(index);
+    if (!s.pending) return false;
+    check(vkWaitForFences(vk_.device(), 1, &s.fence, VK_TRUE, UINT64_MAX));
+    releaseImport(s);
+    s.pending = false;
+    return true;
+}
+rawr::vk::OwnedImage ReducedRaw::takeOutput(uint32_t index) noexcept {
+    auto& s = slots_.at(index);
+    const auto out = s.output;
+    s.output = {};
+    return out;
+}
 void ReducedRaw::destroy() noexcept {
     for (auto& s : slots_)
         if (s.pending) vkWaitForFences(vk_.device(), 1, &s.fence, VK_TRUE, UINT64_MAX);
