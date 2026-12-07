@@ -44,6 +44,7 @@ enum class ShaderId : std::uint32_t {
     RxBlockMatchR1,
     RxBlockMatchR4,
     RxLk,
+    RxLkFine,
     RxFill,
     RxRobust,
     RxAccumulate,
