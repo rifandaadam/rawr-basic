@@ -58,6 +58,9 @@ struct MultiframeTuning {
     // Appended (journal prefix-compatible): Rexturation, Rexture's detail fit (1 = on; off by default). Journals without it
     // read the default (off: older builds had no such pass).
     std::uint32_t rextureDetailRestore = 0;
+    // Appended (journal prefix-compatible): Rexture CPU alignment, 0 = Auto (by the GPU's measured alignment cost), 1 = always on,
+    // 2 = off. Journals without it read Auto.
+    std::uint32_t cpuAlignMode = 0;
 };
 
 }  // namespace rawrcam::capture::multiframe

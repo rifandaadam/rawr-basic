@@ -2,6 +2,8 @@
 
 #include <stdexcept>
 
+#include "capture/multiframe/CpuAlignPolicy.h"
+#include "capture/multiframe/CpuFlowAligner.h"
 #include "capture/multiframe/MergeExposure.h"
 #include "capture/multiframe/MultiframeQueueHelpers.h"
 #include "diagnostics/logging/NativeLog.h"
@@ -65,6 +67,19 @@ rawr::raw_gpu_pipeline::BurstRunResult MergeProcessor::run(
     }
     LOGI("MULTIFRAME_QUEUE mode=%s lowpri=%d", useMfQueue ? "dualq" : "singleq",
          context.multiframeQueueLowPriority() ? 1 : 0);
+    // CPU alignment (trial): frames whose flow the CPU has finished skip the GPU alignment.
+    struct ClearExternalFlow {
+        rawr::raw_gpu_pipeline::AndroidBurstCoordinator& coordinator;
+        ~ClearExternalFlow() { coordinator.setExternalFlow({}, {}); }
+    } clearExternalFlow{coordinator};
+    const std::shared_ptr<CpuFlowAligner> cpuFlow = burst.cpuFlow;
+    if (cpuFlow && algorithm == rawr::raw_gpu_pipeline::MergeAlgorithm::Rexture && !burst.loadFrame)
+        coordinator.setExternalFlow([cpuFlow](float alpha, float beta) { cpuFlow->begin(alpha, beta); },
+                                    [cpuFlow](std::uint32_t frame, std::uint32_t gridW, std::uint32_t gridH) {
+                                        return cpuFlow->fetch(frame, gridW, gridH);
+                                    });
+    else
+        coordinator.setExternalFlow({}, {});
     auto result = coordinator.run(
         burst.frames, burst.referenceIndex,
         [&burst, dumpRzslRequested](std::uint32_t index) {
@@ -79,6 +94,24 @@ rawr::raw_gpu_pipeline::BurstRunResult MergeProcessor::run(
                               [&burst](std::uint32_t index) { burst.loadFrame(index); })
                         : rawr::raw_gpu_pipeline::AndroidBurstCoordinator::FrameLoad{});
 
+    if (cpuFlow) {
+        const auto stats = cpuFlow->stats();
+        LOGI("MULTIFRAME_CPU_ALIGN cpuFrames=%u gpuFrames=%u referenceMs=%.1f prepareMs=%.1f alignMs=%.1f waitMs=%.1f",
+             stats.cpuFrames, stats.gpuFrames, stats.referenceMs, stats.prepareMs, stats.alignMs, stats.waitMs);
+        burst.cpuAlignedFrames = int(stats.cpuFrames);
+        burst.gpuAlignedFrames = int(stats.gpuFrames);
+        burst.cpuFlow.reset();  // the journal keeps its own reference until it has read the last frame
+    }
+    // What the GPU's own alignment cost per companion and megapixel: the CPU-alignment gate learns it from the companions the GPU
+    // aligned (a handful at least; frames the CPU supplied are not in it).
+    if (algorithm == rawr::raw_gpu_pipeline::MergeAlgorithm::Rexture && result.timings.gpuAlignedCompanions >= 3u &&
+        burst.referenceIndex < burst.frames.size()) {
+        const auto& extent = burst.frames[burst.referenceIndex].raw.ref;
+        const double megapixels = double(extent.width) * double(extent.height) / 1.0e6;
+        if (megapixels > 0.0)
+            CpuAlignPolicy::instance().recordGpuAlignment(result.timings.gpuAlignedMs / double(result.timings.gpuAlignedCompanions) /
+                                                          megapixels);
+    }
     return result;
 }
 }  // namespace rawrcam::capture::multiframe
