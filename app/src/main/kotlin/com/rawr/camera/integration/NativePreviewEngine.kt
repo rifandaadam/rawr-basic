@@ -145,7 +145,7 @@ class NativePreviewEngine {
 
 
 
-    external fun prepareExperimentalMultiframe(handle: Long, maxFrames: Int): Int
+    external fun prepareExperimentalMultiframe(handle: Long, maxFrames: Int, rextureLongFrame: Boolean): Int
 
     external fun startPreparedMultiframeCapture(
         handle: Long,

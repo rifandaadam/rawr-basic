@@ -49,7 +49,7 @@ internal fun MultiframeSettings(state: SettingsUiState, dispatch: SettingsDispat
             title = "Merge Algorithm",
             description = "Both merges use the sharpest frame of the last quarter second before the shutter as the base. " +
                 "HDR+ Quality: per-frequency merge, cleaner with mild sharpening; a frame is left out of the tiles where it moved, so moving subjects stay sharp. " +
-                "Rexture: kernel-regression merge of the whole burst at native resolution, aligned and weighted per pixel. Equal-exposure bursts. Up to about 56 MP it merges the whole frame; above that it merges in overlapping strips and the JPEG is developed at half size. " +
+                "Rexture: kernel-regression merge of the whole burst at native resolution, aligned and weighted per pixel. Up to about 56 MP it merges the whole frame (JPEG and DNG); above that it merges in strips and saves DNG only. " +
                 "(Native resolution only.)"
         ) {
             MultiframeMergeAlgorithm.entries.forEachIndexed { index, candidate ->
@@ -89,6 +89,14 @@ internal fun MultiframeSettings(state: SettingsUiState, dispatch: SettingsDispat
                     enabled = enabled,
                     testTag = SettingsTestTags.row("Multiframe", "rexturation")
                 ) { dispatch.invoke(SetMultiframeRextureDetailRestore(it)) }
+                SettingDivider()
+                SettingsSwitchRow(
+                    title = "Long Frames",
+                    checked = state.values.multiframeRextureLongFrame,
+                    supportingText = "Experimental. Takes up to two longer exposures after the shutter for cleaner shadows on lenses that merge viewfinder frames. Maximum Frames includes the long frames.",
+                    enabled = enabled && tuning.maxFrames >= 3,
+                    testTag = SettingsTestTags.row("Multiframe", "long_frame")
+                ) { dispatch.invoke(SetMultiframeRextureLongFrame(it)) }
             }
             SettingDivider()
             MultiframeSlider(spec(MultiframeNumericParameter.MaxFrames), tuning, enabled, dispatch)

@@ -134,7 +134,7 @@ class SessionEngine {
     void setPersistZslRingEnabled(bool enabled);
     void setExperimentalMultiframeEnabled(bool enabled);
     void setPersistentEngineEnabled(bool enabled);
-    uint32_t prepareExperimentalMultiframe(uint32_t maxFrames);
+    uint32_t prepareExperimentalMultiframe(uint32_t maxFrames, bool rextureLongFrame);
     uint64_t startPreparedMultiframeCapture(rawrcam::encoding::dng::DngCaptureContext baseDng,
                                             rawrcam::encoding::dng::DngCaptureContext mergedDng,
                                             rawrcam::capture::JpegCaptureRequest mergedJpeg, bool dumpRzslRequested,

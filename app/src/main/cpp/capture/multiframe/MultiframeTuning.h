@@ -46,9 +46,9 @@ struct MultiframeTuning {
     // exposure over Camera2 AE (the user's exposure in manual) in EV; 0 = at
     // Camera2 AE. Always at least +1 EV over the ZSL reference.
     float longFrameEv = 0.0f;
-    // Set at the shutter, not from settings. 1 = underexposed ZSL burst plus
-    // post-shutter long frames; 0 = older journals' dark post-shutter frames.
-    std::uint32_t bracketCapture = 0;
+    // For Rexture, the number of validated post-shutter long frames at the end of the journal.
+    // This slot previously stored a flag used only by the retired HDR+ Bracketed algorithm.
+    std::uint32_t rextureLongFrameCount = 0;
     // Camera2 AE exposure the ZSL burst was underexposed from (exposure time
     // ns x ISO of the prepared reference, times 2^-headroom); 0 = unknown.
     // The merged DNGs lift their reference back to it.

@@ -67,7 +67,9 @@
 #include "mf_rx_lk_prod.h"
 #include "mf_rx_fill_prod.h"
 #include "mf_rx_robust_prod.h"
+#include "mf_rx_robust_shadow_prod.h"
 #include "mf_rx_accumulate_prod.h"
+#include "mf_rx_accumulate_shadow_prod.h"
 #include "mf_rx_finalize_prod.h"
 #include "mf_rx_rcd_direction_prod.h"
 #include "mf_rx_rcd_green_prod.h"
@@ -81,6 +83,7 @@
 #include "mf_rx_accumulate_lean_prod.h"
 #include "mf_rx_cand_select_lean_prod.h"
 #include "mf_rx_accumulate_lean_fit_prod.h"
+#include "mf_rx_accumulate_fit_uniform_black_prod.h"
 #include "mf_rx_fit_motion_prod.h"
 #include "mf_rx_merged_cfa_prod.h"
 namespace rawr::raw_gpu_pipeline {
@@ -96,6 +99,17 @@ struct Spec {
     const unsigned char* trace;
     size_t traceN;
     std::vector<B> b;
+};
+const std::vector<B> kRobustImages = {
+    {0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    {3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    {6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {7, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {8, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    {9, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}};
+const std::vector<B> kAccumulateImages = {
+    {0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    {4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {7, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    {8, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {9, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {10, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {11, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    {12, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {13, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {14, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {15, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
 };
 const std::array<Spec, static_cast<size_t>(ShaderId::Count)> specs{{{"noise_estimate",
                                    mf_noise_estimate_prod_spv,
@@ -270,7 +284,7 @@ const std::array<Spec, static_cast<size_t>(ShaderId::Count)> specs{{{"noise_esti
                                   {"rx_fill", mf_rx_fill_prod_spv, mf_rx_fill_prod_spv_size, mf_rx_fill_prod_spv, mf_rx_fill_prod_spv_size,
                                    {{0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}}},
                                   {"rx_robust", mf_rx_robust_prod_spv, mf_rx_robust_prod_spv_size, mf_rx_robust_prod_spv, mf_rx_robust_prod_spv_size,
-                                   {{0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {7, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {8, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {9, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}}},
+                                   kRobustImages},
                                   {"rx_accumulate", mf_rx_accumulate_prod_spv, mf_rx_accumulate_prod_spv_size, mf_rx_accumulate_prod_spv, mf_rx_accumulate_prod_spv_size,
                                    {{0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {7, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {8, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {9, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {10, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {11, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {12, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {13, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {14, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {15, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}}},
                                   {"rx_finalize", mf_rx_finalize_prod_spv, mf_rx_finalize_prod_spv_size, mf_rx_finalize_prod_spv, mf_rx_finalize_prod_spv_size,
@@ -302,7 +316,13 @@ const std::array<Spec, static_cast<size_t>(ShaderId::Count)> specs{{{"noise_esti
                                   {"rx_fit_motion", mf_rx_fit_motion_prod_spv, mf_rx_fit_motion_prod_spv_size, mf_rx_fit_motion_prod_spv, mf_rx_fit_motion_prod_spv_size,
                                    {{0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}}},
                                   {"rx_merged_cfa", mf_rx_merged_cfa_prod_spv, mf_rx_merged_cfa_prod_spv_size, mf_rx_merged_cfa_prod_spv, mf_rx_merged_cfa_prod_spv_size,
-                                   {{0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {7, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {8, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {9, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {10, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {11, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {12, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}}}}};
+                                   {{0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {5, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {6, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {7, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {8, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {9, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {10, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {11, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {12, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}}},
+                                  {"rx_accumulate_fit_uniform_black", mf_rx_accumulate_fit_uniform_black_prod_spv, mf_rx_accumulate_fit_uniform_black_prod_spv_size, mf_rx_accumulate_fit_uniform_black_prod_spv, mf_rx_accumulate_fit_uniform_black_prod_spv_size,
+                                   kAccumulateImages},
+                                  {"rx_robust_shadow", mf_rx_robust_shadow_prod_spv, mf_rx_robust_shadow_prod_spv_size,
+                                   mf_rx_robust_shadow_prod_spv, mf_rx_robust_shadow_prod_spv_size, kRobustImages},
+                                  {"rx_accumulate_shadow", mf_rx_accumulate_shadow_prod_spv, mf_rx_accumulate_shadow_prod_spv_size,
+                                   mf_rx_accumulate_shadow_prod_spv, mf_rx_accumulate_shadow_prod_spv_size, kAccumulateImages}}};
 void ck(VkResult r, const char* w) {
     if (r != VK_SUCCESS) throw std::runtime_error(std::string(w) + " VkResult=" + std::to_string(r));
 }
@@ -314,6 +334,21 @@ VkShaderModule sm(VkDevice d, const unsigned char* p, size_t n) {
     VkShaderModule m = VK_NULL_HANDLE;
     ck(vkCreateShaderModule(d, &c, nullptr, &m), "mf shader module");
     return m;
+}
+void mkPipeline(VkDevice d, VkPipelineLayout layout, const unsigned char* bytes, size_t n, VkPipeline* out) {
+    auto m = sm(d, bytes, n);
+    VkPipelineShaderStageCreateInfo st{};
+    st.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    st.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    st.module = m;
+    st.pName = "main";
+    VkComputePipelineCreateInfo pc{};
+    pc.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+    pc.stage = st;
+    pc.layout = layout;
+    auto r = vkCreateComputePipelines(d, VK_NULL_HANDLE, 1, &pc, nullptr, out);
+    vkDestroyShaderModule(d, m, nullptr);
+    ck(r, "mf compute pipeline");
 }
 }  // namespace
 void VulkanExecutor::initialize(VkDevice d, bool wantTrace) {
@@ -355,6 +390,9 @@ void VulkanExecutor::initialize(VkDevice d, bool wantTrace) {
         "rx_accumulate_lean_fit",
         "rx_fit_motion",
         "rx_merged_cfa",
+        "rx_accumulate_fit_uniform_black",
+        "rx_robust_shadow",
+        "rx_accumulate_shadow",
     };
     static_assert(sizeof(kOrder) / sizeof(kOrder[0]) == static_cast<size_t>(ShaderId::Count),
                   "executor spec order table out of sync with ShaderId");
@@ -385,23 +423,12 @@ void VulkanExecutor::initialize(VkDevice d, bool wantTrace) {
         lc.pushConstantRangeCount = 1;
         lc.pPushConstantRanges = &pr;
         ck(vkCreatePipelineLayout(d, &lc, nullptr, &p.layout), "mf pipeline layout");
-        auto mk = [&](const unsigned char* bytes, size_t n, VkPipeline* out) {
-            auto m = sm(d, bytes, n);
-            VkPipelineShaderStageCreateInfo st{};
-            st.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-            st.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-            st.module = m;
-            st.pName = "main";
-            VkComputePipelineCreateInfo pc{};
-            pc.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-            pc.stage = st;
-            pc.layout = p.layout;
-            auto r = vkCreateComputePipelines(d, VK_NULL_HANDLE, 1, &pc, nullptr, out);
-            vkDestroyShaderModule(d, m, nullptr);
-            ck(r, "mf compute pipeline");
-        };
-        mk(s.prod, s.prodN, &p.prod);
-        if (wantTrace) mk(s.trace, s.traceN, &p.trace);
+        // The uniform-black fit is the common path and is warmed here; the per-phase fit and the experimental shadow
+        // variants are compiled on demand by record(), so a burst that never uses them never pays for them.
+        const auto shader = static_cast<ShaderId>(i);
+        if (shader != ShaderId::RxAccumulateLeanFit && shader != ShaderId::RxRobustShadow && shader != ShaderId::RxAccumulateShadow)
+            mkPipeline(d, p.layout, s.prod, s.prodN, &p.prod);
+        if (wantTrace) mkPipeline(d, p.layout, s.trace, s.traceN, &p.trace);
         std::vector<VkDescriptorPoolSize> ps;
         uint32_t ni = 0, nb = 0;
         for (auto b : s.b) (b.t == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ? ni : nb)++;
@@ -429,6 +456,8 @@ void VulkanExecutor::record(VkCommandBuffer cmd, ShaderId id, const DispatchBind
     auto& p = programs_[i];
     bool useTrace = tr && tr->buffer;
     if (useTrace && !trace_) throw std::logic_error("multiframe executor: trace pipeline not initialized");
+    // The per-phase fit and the shadow variants are not warmed at initialize: compile the one this dispatch needs.
+    if (!useTrace && !p.prod) mkPipeline(device_, p.layout, s.prod, s.prodN, &p.prod);
     for (const auto expected : s.b) {
         uint32_t count = 0;
         for (const auto& x : in.images)

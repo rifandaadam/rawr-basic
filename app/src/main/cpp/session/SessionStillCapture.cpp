@@ -186,7 +186,7 @@ void SessionEngine::setPersistentEngineEnabled(bool enabled) {
     capture_.multiframe().setPersistentEngineEnabled(enabled);
     LOGI("PERSISTENT_ENGINE enabled=%s", enabled ? "true" : "false");
 }
-uint32_t SessionEngine::prepareExperimentalMultiframe(uint32_t maxFrames) {
+uint32_t SessionEngine::prepareExperimentalMultiframe(uint32_t maxFrames, bool rextureLongFrame) {
     // Long exposure (shutter past the viewfinder cap): the ZSL ring holds only
     // viewfinder frames, so the merge takes a burst
     // of post-shutter frames at that shutter (full-size stills below on a
@@ -211,10 +211,35 @@ uint32_t SessionEngine::prepareExperimentalMultiframe(uint32_t maxFrames) {
         }
         return prepareFullSizeBurst(cap);
     }
-    std::lock_guard<std::mutex> lock(mu_);
-    uint32_t burst = std::min<uint32_t>(maxFrames, capture::kMaxBurstFrames);
-    // The streaming RAW ring enforces its own byte budget; do not impose a separate resolution-based count.
-    return capture_.multiframe().prepareExperimentalMultiframeOnShutter(burst);
+    const uint32_t limit = std::min<uint32_t>(maxFrames, capture::kMaxBurstFrames);
+    auto* controller = cameraControls_.controller();
+    std::unique_lock<std::mutex> lock(mu_);
+    auto& multiframe = capture_.multiframe();
+    const uint32_t normalCount = multiframe.prepareExperimentalMultiframeOnShutter(limit);
+    if (normalCount < 2u || !rextureLongFrame || limit < 3u || !controller) return normalCount;
+    const auto base = multiframe.preparedReferenceMetadata();
+    if (!base || base->sensitivity <= 0 || base->exposureTimeNs <= 0) return normalCount;
+    const auto collector = multiframe.armRextureLongFrames(limit);
+    if (!collector) return normalCount;
+    const auto requestId = collector->requestId();
+    lock.unlock();
+    std::vector<capture::multiframe::FrozenBurst> frames;
+    try {
+        if (controller->captureRextureLongFrames(requestId, *base, collector->expected())) {
+            // Up to two capped handheld exposures, plus preview requests already in flight.
+            frames = collector->take(std::chrono::steady_clock::now() + std::chrono::milliseconds(650));
+        }
+    } catch (const std::exception& e) {
+        LOGW("MULTIFRAME_REXTURE_LONG_FRAME_ACQUIRE_FAIL %s", e.what());
+    }
+    lock.lock();
+    multiframe.abandonBracket(requestId);
+    std::uint32_t appended = 0;
+    for (auto& frame : frames)
+        if (multiframe.appendRextureLongFrame(std::move(frame), limit)) ++appended;
+    LOGI("MULTIFRAME_REXTURE_LONG_FRAME_RESULT request=%llu expected=%u received=%zu accepted=%u",
+         static_cast<unsigned long long>(requestId), collector->expected(), frames.size(), appended);
+    return multiframe.preparedFrameCount();
 }
 uint32_t SessionEngine::prepareLongExposureBurst(uint32_t maxFrames, int64_t exposureTimeNs) {
     auto* controller = cameraControls_.controller();
