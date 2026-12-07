@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <filesystem>
@@ -150,9 +151,25 @@ void testProfileMatching() {
     m = matchBuiltInProfile(props({{"ro.product.model", "25010PN30G"}}));
     assert(m.profileId == "xiaomi_15_ultra" && m.rule == "model" && !m.verified);
     const auto x17 = builtInCameraProfile("xiaomi_17_ultra");
-    for (const char* id : {"1x 50MP", "0.6x 50MP", "3.2x 50MP", "4.3x 50MP", "3.2x 200>50", "4.3x 200>25"}) {
+    for (const char* id : {"1x 50MP", "0.6x 50MP", "3.2x 50MP", "3.2x 50DCG", "4.3x 50MP", "3.2x 200>50",
+                           "4.3x 200>25"}) {
         const auto lens = routeForLens(x17, id);
         assert(lens && lens->photoStream);
+    }
+    {
+        // "3.2x 50DCG" keeps the hybrid burst: a DCG-preview request mode over a one-frame photo stream. The plain
+        // 50 MP lens stays a same-mode still so it never takes the hybrid path.
+        const auto hybrid = routeForLens(x17, "3.2x 50DCG");
+        const bool dcgPreview = std::any_of(hybrid->vendorKeys.begin(), hybrid->vendorKeys.end(), [](const auto& k) {
+            return k.tag == "org.codeaurora.qcamera3.sensor_meta_data.current_mode" &&
+                   k.scope == CameraKeySetting::Scope::Request && !k.values.empty() && k.values.front() == 6.0;
+        });
+        assert(dcgPreview && hybrid->mergeFrameLimit == 1);
+        const auto plain = routeForLens(x17, "3.2x 50MP");
+        assert(std::none_of(plain->vendorKeys.begin(), plain->vendorKeys.end(), [](const auto& k) {
+            return k.scope == CameraKeySetting::Scope::Request;
+        }));
+        assert(plain->mergeFrameLimit == 30);
     }
     const auto x17Tele200 = routeForLens(x17, "3.2x 200>50");
     assert(x17Tele200->photoStream->width == 16320 && x17Tele200->photoStream->height == 12288 && x17Tele200->photoReduced);

@@ -22,6 +22,8 @@
 #include "capture/multiframe/MergeExposure.h"
 #include "capture/multiframe/MergeArenaEstimate.h"
 #include "capture/multiframe/MergedEdgeCrop.h"
+#include "capture/multiframe/hybrid_detail/HybridDetailGpu.h"
+#include "capture/multiframe/hybrid_detail/HybridDetailPlan.h"
 #include "capture/multiframe/MultiframeDescription.h"
 #include "capture/multiframe/MultiframeQueueHelpers.h"
 #include "capture/multiframe/RzslCaptureWriter.h"
@@ -78,6 +80,23 @@ void vkCheck(VkResult r, const char* what) {
     if (r != VK_SUCCESS) {
         throw std::runtime_error(std::string(what) + " VkResult=" + std::to_string(r));
     }
+}
+
+// `debug.rawr.hybrid_detail=0` turns the 50 MP detail injection off (A/B against
+// the plain 12.5 MP merge); `debug.rawr.hybrid_detail_gain` overrides the gain.
+HybridDetailPlan hybridDetailPlanFor(const FrozenBurst& burst, bool stripMerge) {
+    char value[PROP_VALUE_MAX] = {};
+    bool enabled = true;
+    if (__system_property_get("debug.rawr.hybrid_detail", value) > 0) enabled = std::strcmp(value, "0") != 0;
+    value[0] = '\0';
+    float gain = kHybridDetailDefaultGain;
+    if (__system_property_get("debug.rawr.hybrid_detail_gain", value) > 0) {
+        char* end = nullptr;
+        const float parsed = std::strtof(value, &end);
+        if (end && end != value) gain = parsed;  // unparsable keeps the default
+    }
+    return planHybridDetail(burst.hybridSupport, burst.hybridBasePacked && !burst.hybridBasePacked->empty(), enabled,
+                            stripMerge, gain);
 }
 
 // /proc MemAvailable; 0 when unreadable (callers log it, never gate on 0).
@@ -372,7 +391,53 @@ void MfsrCaptureJob::runStages(Published& published) {
     };
     MultiframeOutputAdapter outputAdapter;
     bool outputAdapterReady = false;
-    if (baseRequested) try {
+    const HybridDetailPlan hybridPlan = hybridDetailPlanFor(*job, stripMode);
+    // A hybrid burst's full-size base: its geometry comes from the base frame's own
+    // metadata (the merge runs on the 2x binned support grid), and its pixels are
+    // copied into the base DNG while the originals stay for the detail injection.
+    const rawrcam::metadata::FrameMetadataSnapshot* hybridBaseMeta =
+        hybridPlan.inject ? &job->hybridBaseMetadata : nullptr;
+    const rawrcam::metadata::CameraContextMetadata* hybridBaseContext =
+        hybridBaseMeta ? hybridBaseMeta->cameraContext.get() : nullptr;
+    const std::uint32_t hybridBaseWidth = hybridBaseContext ? hybridBaseContext->geometry.rawBufferWidth : 0;
+    const std::uint32_t hybridBaseHeight = hybridBaseContext ? hybridBaseContext->geometry.rawBufferHeight : 0;
+    if (baseRequested && hybridPlan.inject && hybridBaseMeta && hybridBaseWidth && hybridBaseHeight &&
+        job->hybridBasePacked) try {
+            const auto baseBegin = std::chrono::steady_clock::now();
+            auto baseFrame = std::make_shared<rawrcam::imaging::RawSnapshot>();
+            baseFrame->requestId = requestId;
+            baseFrame->timestampNs = hybridBaseMeta->timestampNs;
+            baseFrame->width = hybridBaseWidth;
+            baseFrame->height = hybridBaseHeight;
+            baseFrame->packedRowStrideBytes = hybridBaseWidth * sizeof(std::uint16_t);
+            baseFrame->sourceRowStrideBytes = static_cast<int32_t>(baseFrame->packedRowStrideBytes);
+            baseFrame->sourcePixelStrideBytes = static_cast<int32_t>(sizeof(std::uint16_t));
+            baseFrame->metadata = *hybridBaseMeta;
+            baseFrame->colorState = job->referenceColor;
+            const std::size_t baseBytes =
+                std::size_t(baseFrame->packedRowStrideBytes) * baseFrame->height;
+            if (job->hybridBasePacked->size() < baseBytes) throw std::runtime_error("hybrid_base_geometry");
+            baseFrame->raw16.assign(job->hybridBasePacked->begin(), job->hybridBasePacked->begin() + baseBytes);
+            rawrcam::capture::keepCroppedEdges(*baseFrame);
+            baseReadMs = wallMs(baseBegin);
+            baseDng.imageDescription =
+                std::string(rawrcam::encoding::kCapturedWith) + "\nMultiframe base frame (full size)\n";
+            auto context = std::move(baseDng);
+            rawrcam::capture::persistence::attachFrameRecipes(context, *baseFrame);
+            LOGI("MULTIFRAME_BASE_FULL requestId=%llu raw=%ux%u",
+                 static_cast<unsigned long long>(requestId), baseFrame->width, baseFrame->height);
+            if (work->awaitDurable) work->awaitDurable();  // publishing: the journal must be durable first
+            baseStarted = baseWriter.start(baseFrame, std::move(context));
+            if (!baseStarted) {
+                failDng(baseDisplayName, "base_dng_start_rejected");
+                basePublished = true;
+            }
+        } catch (const std::exception& e) {
+            baseDng.outputFd.reset();
+            failDng(baseDisplayName, std::string("base_output_failed: ") + e.what());
+            basePublished = true;
+        }
+    else if (baseRequested) try {
             outputAdapter.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(), ctx.vulkan.queueFamily(),
                                      queueSubmit, ctx.rawWidth, ctx.rawHeight);
             outputAdapterReady = true;
@@ -425,6 +490,8 @@ void MfsrCaptureJob::runStages(Published& published) {
     // merge's sub-code precision: on a 10-bit sensor the denoised shadows collapse onto black and one-code steps
     // (flat black patches and single-colour speckle once the render lifts them).
     std::shared_ptr<rawrcam::imaging::RawSnapshot> stripJpegFrame;
+    // Hybrid burst: the 50 MP detail-injected CFA the JPEG develops from, in place of the 12.5 MP merge RGB path.
+    std::shared_ptr<rawrcam::imaging::RawSnapshot> hybridJpegFrame;
     auto stripWideCodes = [&](const rawr::raw_multiframe_output::PackedRaw16& full) {
         auto captured = makeCaptured(full);
         const float codeScale =
@@ -433,7 +500,14 @@ void MfsrCaptureJob::runStages(Published& published) {
         captured->metadata.effectiveWhiteLevel *= codeScale;
         return captured;
     };
-    auto renderStripJpeg = [&](std::shared_ptr<rawrcam::imaging::RawSnapshot> captured) {
+    struct CfaJpegSpec {
+        const char* errorTag;
+        const char* demosaicLabel;
+        const char* jpegInput;
+        std::uint32_t width;
+        std::uint32_t height;
+    };
+    auto renderCfaJpeg = [&](std::shared_ptr<rawrcam::imaging::RawSnapshot> captured, const CfaJpegSpec& spec) {
         const auto begin = std::chrono::steady_clock::now();
         rawrcam::capture::SingleFrameCaptureDevelop develop(
             ctx.vulkan, ctx.queue0Mutex, ctx.filesDir,
@@ -441,28 +515,28 @@ void MfsrCaptureJob::runStages(Published& published) {
         develop.setAssetManager(ctx.assetManager);
         if (!develop.start(captured, frozenTonemap, frozenTonemap.aePostGain, work->filmEnabled, work->filmLook,
                            mergedJpeg)) {
-            throw std::runtime_error("strip_jpeg_develop_rejected");
+            throw std::runtime_error(std::string(spec.errorTag) + "_develop_rejected");
         }
         std::optional<rawrcam::capture::SingleFrameDevelopResult> result;
         while (!(result = develop.pollCompletion())) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         const auto& completed = result->completion;
         if (!completed.success) {
             develop.shutdown();
-            throw std::runtime_error("strip_jpeg_render_failed: " + completed.error);
+            throw std::runtime_error(std::string(spec.errorTag) + "_render_failed: " + completed.error);
         }
         auto jpegContext = std::move(mergedJpeg);
-        // EXIF orientation, exposure and lens tags (the merged-JPEG block that sets them does not run for strips).
+        // EXIF orientation, exposure and lens tags (the merged-JPEG block that sets them does not run for these).
         rawrcam::capture::applySingleFrameCaptureMetadata(jpegContext.output, *captured);
         jpegContext.output.appliedLensShadingCorrection = jpegContext.develop.lensShadingCorrectionEnabled;
         jpegContext.output.appliedFccSteps = jpegContext.develop.fccSteps;
-        outputInfo.demosaicLabel = "single-frame demosaic on the stitched merge";
-        outputInfo.jpegInput = "stitched strip merge CFA";
+        outputInfo.demosaicLabel = spec.demosaicLabel;
+        outputInfo.jpegInput = spec.jpegInput;
         {
             const bool filmActual = completed.filmRendered && !jpegContext.output.filmDescription.empty();
             jpegContext.output.imageDescription =
                 buildExifHeader() +
                 buildParametersBlock(tuningView, outputInfo, toneUi, filmActual ? jpegContext.output.filmDescription : "",
-                                     filmActual, mergeResult->frameCount, ctx.rawWidth, ctx.rawHeight) +
+                                     filmActual, mergeResult->frameCount, spec.width, spec.height) +
                 buildSharpnessSection(baseFrameMode, job->pressWindowBase ? job->pressWindowScores : sharpnessScores, job->referenceIndex,
                                       static_cast<std::uint32_t>(job->frames.size()),
                                       tuning.mergeAlgorithm == kMergeAlgorithmRexture, job->pressWindowBase);
@@ -484,15 +558,20 @@ void MfsrCaptureJob::runStages(Published& published) {
                                     std::move(jpegContext.output));
         if (!accepted) {
             develop.shutdown();
-            throw std::runtime_error("strip_jpeg_writer_start_rejected");
+            throw std::runtime_error(std::string(spec.errorTag) + "_writer_start_rejected");
         }
         std::optional<JpegWriteCompletion> done;
         while (!(done = writer.pollCompletion())) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         develop.releasePixels();
         develop.shutdown();
         publishJpeg(*done);
-        LOGI("MULTIFRAME_STRIP_JPEG requestId=%llu success=%d totalMs=%.1f", static_cast<unsigned long long>(requestId),
-             done->success ? 1 : 0, wallMs(begin));
+        LOGI("MULTIFRAME_CFA_JPEG requestId=%llu tag=%s success=%d totalMs=%.1f", static_cast<unsigned long long>(requestId),
+             spec.errorTag, done->success ? 1 : 0, wallMs(begin));
+    };
+    auto renderStripJpeg = [&](std::shared_ptr<rawrcam::imaging::RawSnapshot> captured) {
+        renderCfaJpeg(std::move(captured),
+                      CfaJpegSpec{"strip_jpeg", "single-frame demosaic on the stitched merge", "stitched strip merge CFA",
+                                  ctx.rawWidth, ctx.rawHeight});
     };
     auto runStripJpeg = [&]() {
         if (!stripJpegFrame) return;
@@ -631,6 +710,58 @@ void MfsrCaptureJob::runStages(Published& published) {
                                     ? "pipelines warm"
                                     : (mergeResult->pipelineCacheReused ? "pipeline cache reused" : "cold");
         }
+        // 50 MP detail injection (hybrid burst): add the base's high frequencies
+        // onto the 12.5 MP merge, on the CFA grid, at the base's full geometry.
+        // The result replaces the merged DNG and feeds the JPEG; a failure leaves
+        // the 12.5 MP merge outputs in place.
+        std::shared_ptr<rawrcam::imaging::RawSnapshot> detailFrame;
+        if (hybridPlan.inject) {
+            try {
+                rawrcam::capture::multiframe::hybrid_detail::HybridDetailGpu detail;
+                detail.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(), ctx.vulkan.queueFamily(),
+                                  mergeSubmit);
+                rawrcam::capture::multiframe::hybrid_detail::Params params{};
+                params.baseWidth = hybridBaseWidth;
+                params.baseHeight = hybridBaseHeight;
+                params.mergedWidth = mergeResult->outputExtent.width;
+                params.mergedHeight = mergeResult->outputExtent.height;
+                params.cfa = ctx.cfa;
+                params.blackByPhase =
+                    rawrcam::geometry::reorderRggbByCode(hybridBaseMeta->blackLevelPhysicalRggb, ctx.cfa);
+                params.whiteLevel = hybridBaseMeta->effectiveWhiteLevel;
+                params.codeScale = rawr::raw_multiframe_output::sixteenBitCodeScale(params.whiteLevel);
+                params.detailGain = hybridPlan.gain;
+                rawrcam::capture::multiframe::hybrid_detail::Result result;
+                const auto detailBegin = std::chrono::steady_clock::now();
+                const bool ok = detail.run(job->hybridBasePacked->data(), params, mergeResult->output,
+                                           mergeResult->outputView, &result);
+                detail.reset();
+                if (!ok) throw std::runtime_error("hybrid_detail_failed");
+                // The base's own frame metadata, on the full grid. The injection output is already in widened
+                // codes (Params::codeScale), so black/white are widened with it for the DNG.
+                detailFrame = std::make_shared<rawrcam::imaging::RawSnapshot>();
+                detailFrame->requestId = requestId;
+                detailFrame->timestampNs = hybridBaseMeta->timestampNs;
+                detailFrame->width = result.width;
+                detailFrame->height = result.height;
+                detailFrame->packedRowStrideBytes = result.width * sizeof(std::uint16_t);
+                detailFrame->sourceRowStrideBytes = static_cast<int32_t>(detailFrame->packedRowStrideBytes);
+                detailFrame->sourcePixelStrideBytes = static_cast<int32_t>(sizeof(std::uint16_t));
+                detailFrame->metadata = *hybridBaseMeta;
+                detailFrame->colorState = job->referenceColor;
+                detailFrame->raw16 = std::move(result.packed16);
+                // Padded raw edges, exactly as the base DNG was cropped: the injection ran on the uncropped grid.
+                rawrcam::capture::keepCroppedEdges(*detailFrame);
+                for (auto& black : detailFrame->metadata.blackLevelPhysicalRggb) black *= params.codeScale;
+                detailFrame->metadata.effectiveWhiteLevel *= params.codeScale;
+                LOGI("MULTIFRAME_HYBRID_DETAIL gain=%.2f raw=%ux%u merged=%ux%u ms=%.1f", hybridPlan.gain,
+                     detailFrame->width, detailFrame->height, params.mergedWidth, params.mergedHeight,
+                     wallMs(detailBegin));
+            } catch (const std::exception& e) {
+                LOGE("MULTIFRAME_HYBRID_DETAIL_FAIL %s", e.what());
+                detailFrame.reset();
+            }
+        }
         // 1A: the reference RAW stays pinned until prepareRgb consumes it for
         // the sensor-clip OR below. Non-reference frames were released by the
         // run callback; the reference release happens after prepareRgb (or
@@ -649,9 +780,10 @@ void MfsrCaptureJob::runStages(Published& published) {
                            mergeResult->frameCount,
                            static_cast<int64_t>((mergeResult->physicalImageBytes * 1000ull) / (1024ull * 1024ull)));
 
-        if (!stripMode) try {
+        if (!stripMode && !detailFrame) try {
             // Projection reads merge-arena output: keep it on the merge queue
             // so no cross-queue handoff is needed (host fence covers readback).
+            // The hybrid path replaces this projection with the 50 MP injection.
             outputAdapter.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(), ctx.vulkan.queueFamily(),
                                      mergeSubmit, mergeResult->outputExtent.width, mergeResult->outputExtent.height);
             outputAdapterReady = true;
@@ -659,25 +791,38 @@ void MfsrCaptureJob::runStages(Published& published) {
             LOGE("MULTIFRAME_OUTPUT_INIT_FAIL %s", e.what());
         }
 
-        if (mergedRequested && outputAdapterReady) {
+        if (mergedRequested && (outputAdapterReady || detailFrame)) {
             try {
                 const auto projection = projectionFor(*mergeResult);
                 const auto projectBegin = std::chrono::steady_clock::now();
-                auto mergedPacked = stitched ? std::move(*stitched) : projectMerged(*mergeResult);
-                if (!stitched) projectMs = wallMs(projectBegin);
-                mergedFrame = makeCaptured(std::move(mergedPacked));
-                // DNG BlackLevel/WhiteLevel follow the widened code range.
-                for (auto& black : mergedFrame->metadata.blackLevelPhysicalRggb) black *= projection.codeScale;
-                mergedFrame->metadata.effectiveWhiteLevel *= projection.codeScale;
-                LOGI("MULTIFRAME_DNG_16BIT scale=%.3f white=%.0f source=%s", projection.codeScale,
-                     mergedFrame->metadata.effectiveWhiteLevel, projection.sourceIsCfaR32f ? "r32f" : "rgba16f");
-                mergedDng.reconstructedGeometry = false;
-                // HDR+ Quality is an exposure-weighted mean on the raw grid; Rexture (per-pixel weights) has no
-                // closed-form noise, keep the reference profile there.
-                if (tuning.mergeAlgorithm != kMergeAlgorithmRexture && job->metadata.size() == job->frames.size()) {
-                    mergedDng.noiseVarianceScale = mergedNoiseVarianceScale(job->metadata, job->referenceIndex);
-                    LOGI("MULTIFRAME_DNG_NOISE shot=%.4f read=%.4f", (*mergedDng.noiseVarianceScale)[0],
-                         (*mergedDng.noiseVarianceScale)[1]);
+                if (detailFrame) {
+                    mergedFrame = detailFrame;
+                    mergedDng.reconstructedGeometry = false;
+                    // The detail output keeps the base's single-frame high frequencies, but its colour and
+                    // low-frequency noise come from the merge: scale the base profile by the burst averaging.
+                    if (tuning.mergeAlgorithm != kMergeAlgorithmRexture && job->metadata.size() == job->frames.size())
+                        mergedDng.noiseVarianceScale = mergedNoiseVarianceScale(job->metadata, job->referenceIndex);
+                    LOGI("MULTIFRAME_DNG_16BIT scale=%.3f white=%.0f source=hybrid detail=1",
+                         rawr::raw_multiframe_output::sixteenBitCodeScale(hybridBaseMeta->effectiveWhiteLevel),
+                         mergedFrame->metadata.effectiveWhiteLevel);
+                } else {
+                    auto mergedPacked = stitched ? std::move(*stitched) : projectMerged(*mergeResult);
+                    if (!stitched) projectMs = wallMs(projectBegin);
+                    mergedFrame = makeCaptured(std::move(mergedPacked));
+                    // DNG BlackLevel/WhiteLevel follow the widened code range.
+                    for (auto& black : mergedFrame->metadata.blackLevelPhysicalRggb) black *= projection.codeScale;
+                    mergedFrame->metadata.effectiveWhiteLevel *= projection.codeScale;
+                    mergedDng.reconstructedGeometry = false;
+                    // HDR+ Quality is an exposure-weighted mean on the raw grid; Rexture (per-pixel weights) has no
+                    // closed-form noise, keep the reference profile there.
+                    if (tuning.mergeAlgorithm != kMergeAlgorithmRexture && job->metadata.size() == job->frames.size()) {
+                        mergedDng.noiseVarianceScale = mergedNoiseVarianceScale(job->metadata, job->referenceIndex);
+                        LOGI("MULTIFRAME_DNG_NOISE shot=%.4f read=%.4f", (*mergedDng.noiseVarianceScale)[0],
+                             (*mergedDng.noiseVarianceScale)[1]);
+                    }
+                    LOGI("MULTIFRAME_DNG_16BIT scale=%.3f white=%.0f source=%s detail=0", projection.codeScale,
+                         mergedFrame->metadata.effectiveWhiteLevel,
+                         projection.sourceIsCfaR32f ? "r32f" : "rgba16f");
                 }
                 {
                     // Core merge/alignment stages were populated right after
@@ -688,11 +833,14 @@ void MfsrCaptureJob::runStages(Published& published) {
                     const std::string filmBlock = (work->filmEnabled && !mergedJpeg.output.filmDescription.empty())
                                                       ? mergedJpeg.output.filmDescription
                                                       : "";
+                    const std::uint32_t outWidth =
+                        detailFrame ? mergedFrame->width : mergeResult->outputExtent.width;
+                    const std::uint32_t outHeight =
+                        detailFrame ? mergedFrame->height : mergeResult->outputExtent.height;
                     mergedDng.imageDescription =
                         buildExifHeader() +
                         buildParametersBlock(tuningView, outputInfo, toneUi, filmBlock, work->filmEnabled,
-                                             mergeResult->frameCount, mergeResult->outputExtent.width,
-                                             mergeResult->outputExtent.height) +
+                                             mergeResult->frameCount, outWidth, outHeight) +
                         buildSharpnessSection(baseFrameMode, job->pressWindowBase ? job->pressWindowScores : sharpnessScores, job->referenceIndex,
                                               static_cast<std::uint32_t>(job->frames.size()),
                                               tuning.mergeAlgorithm == kMergeAlgorithmRexture, job->pressWindowBase) +
@@ -724,6 +872,8 @@ void MfsrCaptureJob::runStages(Published& published) {
             failDng(mergedDisplayName, "merged_projection_unavailable");
             mergedPublished = true;
         }
+        // The hybrid JPEG develops from the 50 MP detail-injected CFA instead of the 12.5 MP merge RGB path.
+        if (detailFrame && jpegRequested) hybridJpegFrame = detailFrame;
 
         // Keep only the packed merged CFA + clip mask for multiframe JPEG, so merge
         // scratch can be released before the demosaic/render allocations. The
@@ -735,7 +885,7 @@ void MfsrCaptureJob::runStages(Published& published) {
         // outer catch (which would mark the DNG as merge_failed).
         bool rgbPrepareFailed = false;
         bool sensorClipOrApplied = false;
-        if (jpegRequested && outputAdapterReady) {
+        if (jpegRequested && outputAdapterReady && !hybridJpegFrame) {
             try {
                 const auto lsc = rawrcam::develop::highlight::LensShadingMapSnapshot::fromMetadata(
                     job->referenceMetadata, mergedJpeg.develop.lensShadingCorrectionEnabled);
@@ -841,7 +991,9 @@ void MfsrCaptureJob::runStages(Published& published) {
             if (!retainArena || stripJpeg) coordinator.releaseScratch();
         }
 
-        if (jpegRequested) {
+        // A hybrid burst renders its JPEG from the 50 MP CFA later; running the
+        // 12.5 MP merge-RGB path here would consume the JPEG output fd.
+        if (jpegRequested && !hybridJpegFrame) {
             // Declared outside try so the catch below can release mapped
             // pixels after a worker exception (persistent-engine poison).
             develop::rendered::StillImageRenderer localRendered(ctx.filesDir);
@@ -1271,6 +1423,23 @@ void MfsrCaptureJob::runStages(Published& published) {
         mergedFrame.reset();
         stitched.reset();
         runStripJpeg();
+    }
+    // Hybrid burst: the JPEG develops from the 50 MP detail-injected CFA, after the merge arena is released.
+    if (hybridJpegFrame) {
+        try {
+            const std::uint32_t hybridW = hybridJpegFrame->width;
+            const std::uint32_t hybridH = hybridJpegFrame->height;
+            mergedFrame.reset();
+            renderCfaJpeg(std::move(hybridJpegFrame),
+                          CfaJpegSpec{"hybrid_jpeg", "single-frame demosaic on the 50 MP detail merge",
+                                      "50 MP hybrid CFA (12.5 MP merge + base detail)", hybridW, hybridH});
+        } catch (const std::exception& e) {
+            mergedJpeg.output.outputFd.reset();
+            failJpeg(std::string("hybrid_jpeg_failed: ") + e.what());
+            LOGE("MULTIFRAME_HYBRID_JPEG_FAIL %s", e.what());
+        }
+        hybridJpegFrame.reset();
+        jpegPublished = true;
     }
     awaitDng(baseWriter, baseStarted, basePublished);
     awaitDng(mergedWriter, mergedStarted, mergedPublished);

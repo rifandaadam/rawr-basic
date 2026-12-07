@@ -80,6 +80,27 @@ lenses and all other lenses behave as before, with one exception: the session-ke
 
 **Unrelated, small:** lens name limit raised to 12 (`LENS_NAME_MAX_LENGTH`, test updated).
 
+## 50 MP hybrid detail: `3.2x 50DCG`
+
+The hybrid burst (DCG 12.5 MP ring merged, then the 50 MP base's detail injected back) is opt-in
+through its own lens: `3.2x 50DCG`. It is `3.2x 50MP` plus a `current_mode` 6 request key and
+`mergeFrameLimit` 1; `3.2x 50MP` stays the plain 50 MP still with the sensor switching mode for the
+single frame only. `profileUsesDcgPreview()` returns true for the DCG-preview request key, so the
+lens name is irrelevant to the pipeline — any lens carrying that key takes the hybrid path.
+
+The experiment's design notes, pipeline stages, device logs and open questions live in
+[`hybrid_detail.md`](hybrid_detail.md). Read that before touching the hybrid path.
+
+- Outputs are 50 MP: the base DNG is written from the hybrid base, the merged DNG from the
+  detail-injected CFA (16-bit, black/white shifted by `codeScale`), and the JPEG is developed from
+  that same CFA with the burst's noise metadata.
+- `adb shell setprop debug.rawr.hybrid_detail 0` drops back to the plain 12.5 MP merge (base DNG
+  returns to 12.5 MP too), and `debug.rawr.hybrid_detail_gain` overrides the detail gain (default 1.5,
+  accepted 0-4).
+- 200 MP lenses never inject: a strip merge has no whole merged CFA, so `planHybridDetail()` refuses
+  it. `hybrid_detail_plan_test` pins that and `hybrid_detail_check` verifies the GPU stage against the
+  CPU prototype.
+
 ## 200 MP capture: zero copy
 
 `200>50` (3.2x and 4.3x) reduces every 200 MP frame on the GPU (`ReducedRaw`, hexadeca to quad) before the

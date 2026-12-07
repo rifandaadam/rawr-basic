@@ -93,6 +93,9 @@ the unadvertised size. The session also needs a small companion output (without 
 the still request carries the full-size and companion outputs only; adding the binned RAW stalls the HAL.
 Details, logs and the failed attempts are in [`docs/xiaomi-17u-50mp.md`](docs/xiaomi-17u-50mp.md).
 
+The experimental hybrid path — a 12.5 MP DCG merge with the 50 MP still's detail injected back, on
+its own `3.2x 50DCG` lens — is documented in [`docs/hybrid_detail.md`](docs/hybrid_detail.md).
+
 An Android RAW based camera application with GPU image processing, film simulation, JPEG/DNG
 capture, video recording, and DNG renderer.
 

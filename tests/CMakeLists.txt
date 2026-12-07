@@ -380,6 +380,9 @@ target_include_directories(hybrid_detail_check PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}/generated" "${RAWR_ROOT}/tests/native/capture_stubs")
 target_link_libraries(hybrid_detail_check PRIVATE Vulkan::Vulkan rawr_tinydng)
 
+# The pure decision logic behind the 50 MP injection (no Vulkan, no Android).
+rawr_test(hybrid_detail_plan_test native/hybrid_detail_plan_test.cpp)
+
 # The production DCP shader, exercised on a host Vulkan device.
 find_program(GLSLC glslc REQUIRED)
 include("${RAWR_ROOT}/native/vk_common/cmake/EmbedSpirv.cmake")
