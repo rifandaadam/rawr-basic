@@ -223,6 +223,7 @@ rawrcam_module(capture
     capture/multiframe/mfsr/MfsrCaptureService.cpp
     capture/multiframe/mfsr/MfsrCaptureJob.cpp
     capture/multiframe/mfsr/MergeProcessor.cpp
+    capture/multiframe/hybrid_detail/HybridDetailGpu.cpp
     capture/multiframe/RzslCaptureWriter.cpp
     capture/multiframe/MultiframeFrameRing.cpp
     capture/multiframe/MultiframeCaptureCoordinator.cpp

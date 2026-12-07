@@ -355,6 +355,31 @@ rawr_test(bayer_bin_vulkan_test "${RAWR_ROOT}/tests/native/bayer_bin_vulkan_test
 target_include_directories(bayer_bin_vulkan_test PRIVATE "${RAWR_ROOT}/native/vk_common/testing")
 target_link_libraries(bayer_bin_vulkan_test PRIVATE rawr::raw_ingress)
 
+# The 50 MP hybrid detail stage (alpha map + CFA detail injection) on a host
+# Vulkan device, run against a real hybrid capture's base/merged DNG pair.
+set(HYBRID_DETAIL_SHADER_DIR "${APP}/capture/multiframe/hybrid_detail/shaders")
+set(HYBRID_DETAIL_EMBED_DEPENDS
+  "${RAWR_ROOT}/native/shader_common/shaders/cfa_common.glsl"
+  "${HYBRID_DETAIL_SHADER_DIR}/hybrid_detail_common.glsl")
+foreach(HYBRID_DETAIL_PASS motion blur hp stats apply)
+  embed_spirv(hybrid_detail_${HYBRID_DETAIL_PASS}
+    "${HYBRID_DETAIL_SHADER_DIR}/hybrid_detail_${HYBRID_DETAIL_PASS}.comp"
+    hybrid_detail_${HYBRID_DETAIL_PASS}_spv
+    OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated"
+    FLAGS -I${RAWR_ROOT}/native/shader_common/shaders -I${HYBRID_DETAIL_SHADER_DIR}
+    DEPENDS ${HYBRID_DETAIL_EMBED_DEPENDS})
+endforeach()
+rawr_test(hybrid_detail_check native/hybrid_detail_check.cpp
+  "${APP}/capture/multiframe/hybrid_detail/HybridDetailGpu.cpp"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/hybrid_detail_motion.h"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/hybrid_detail_blur.h"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/hybrid_detail_hp.h"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/hybrid_detail_stats.h"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/hybrid_detail_apply.h")
+target_include_directories(hybrid_detail_check PRIVATE
+  "${CMAKE_CURRENT_BINARY_DIR}/generated" "${RAWR_ROOT}/tests/native/capture_stubs")
+target_link_libraries(hybrid_detail_check PRIVATE Vulkan::Vulkan rawr_tinydng)
+
 # The production DCP shader, exercised on a host Vulkan device.
 find_program(GLSLC glslc REQUIRED)
 include("${RAWR_ROOT}/native/vk_common/cmake/EmbedSpirv.cmake")

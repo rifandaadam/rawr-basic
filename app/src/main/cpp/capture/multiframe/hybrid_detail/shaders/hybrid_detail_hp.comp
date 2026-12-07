@@ -1,0 +1,66 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "hybrid_detail_common.glsl"
+
+// Full-size base luma high-pass, matching the prototype's
+//   detail = guide - Gaussian(guide, sigma)
+// after an optional light bilateral denoise of the guide (step 4). A 16x16 tile
+// with an 8 px halo covers both radii in shared memory:
+//   sL offsets -10..25 (36x36) raw luma      -> bilateral denoise (radius 1)
+//   sD offsets  -8..23 (32x32) denoised luma -> Gaussian low-pass (radius 3)
+// The 5x5 hp variance the alpha map needs is computed on demand from hpImage in
+// the stats and apply passes, so only the single high-pass channel is stored.
+shared float sL[36 * 36];
+shared float sD[32 * 32];
+
+float sLat(int x, int y) { return sL[(y + 10) * 36 + x + 10]; }
+float sDat(int x, int y) { return sD[(y + 8) * 32 + x + 8]; }
+
+void main() {
+    const ivec2 origin = ivec2(gl_WorkGroupID.xy) << 4;
+    const int li = int(gl_LocalInvocationIndex);
+
+    for (int i = li; i < 36 * 36; i += 256) sL[i] = baseLuma(origin + ivec2(i % 36 - 10, i / 36 - 10));
+    barrier();
+
+    const float denoiseDenom = max(2.0 * p.denoiseRange * p.denoiseRange, 1.0e-8);
+    for (int i = li; i < 32 * 32; i += 256) {
+        const int x = i % 32 - 8;
+        const int y = i / 32 - 8;
+        const float center = sLat(x, y);
+        if ((p.flags & 1u) == 0u) {
+            sD[i] = center;
+            continue;
+        }
+        float sum = 0.0;
+        float weightSum = 0.0;
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                const float v = sLat(x + dx, y + dy);
+                const float spatial = (dx == 0 && dy == 0) ? 4.0 : ((dx == 0 || dy == 0) ? 2.0 : 1.0);
+                const float dv = v - center;
+                const float w = spatial * exp(-(dv * dv) / denoiseDenom);
+                sum += w * v;
+                weightSum += w;
+            }
+        }
+        sD[i] = sum / max(weightSum, 1.0e-6);
+    }
+    barrier();
+
+    const ivec2 local = ivec2(gl_LocalInvocationID.xy);
+    const ivec2 q = origin + local;
+    if (any(greaterThanEqual(q, imageSize(hpImage)))) return;
+
+    const float denom = max(2.0 * p.sigma * p.sigma, 1.0e-6);
+    float sum = 0.0;
+    float weightSum = 0.0;
+    for (int dy = -3; dy <= 3; ++dy) {
+        for (int dx = -3; dx <= 3; ++dx) {
+            const float w = exp(-float(dx * dx + dy * dy) / denom);
+            sum += w * sDat(local.x + dx, local.y + dy);
+            weightSum += w;
+        }
+    }
+    imageStore(hpImage, q, vec4(sDat(local.x, local.y) - sum / max(weightSum, 1.0e-6)));
+}

@@ -1,0 +1,718 @@
+#include "capture/multiframe/hybrid_detail/HybridDetailGpu.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+
+#include "diagnostics/logging/NativeLog.h"
+#include "hybrid_detail_apply.h"
+#include "hybrid_detail_blur.h"
+#include "hybrid_detail_hp.h"
+#include "hybrid_detail_motion.h"
+#include "hybrid_detail_stats.h"
+
+namespace rawrcam::capture::multiframe::hybrid_detail {
+namespace {
+void check(VkResult result, const char* operation) {
+    if (result != VK_SUCCESS) throw std::runtime_error(std::string(operation) + " VkResult=" + std::to_string(result));
+}
+
+constexpr std::uint32_t kTile = 16;
+constexpr std::uint32_t kHistogramBins = 512;
+// Two 512-bin uint histograms share one storage buffer.
+constexpr VkDeviceSize kHistogramBytes = 2 * kHistogramBins * sizeof(std::uint32_t);
+// A 50 MP strip is 8160 * rows * 2 B: 512 rows is ~8 MB, small next to the
+// 100 MB result while keeping the run to a dozen submissions instead of a
+// hundred (each one costs a host round trip on Adreno).
+constexpr std::uint32_t kStripRows = 512;
+constexpr float kHpLogMin = -40.0f;
+constexpr float kHpLogSpan = 40.0f;
+
+double wallMs(std::chrono::steady_clock::time_point begin) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+}
+}  // namespace
+
+// Mirrors the push_constant block in hybrid_detail_common.glsl exactly.
+namespace {
+struct PushLayout {
+    std::uint32_t baseW;
+    std::uint32_t baseH;
+    std::uint32_t mergedW;
+    std::uint32_t mergedH;
+    std::uint32_t cfa;
+    std::uint32_t stripY0;
+    std::uint32_t stripRows;
+    std::uint32_t mode;
+    std::uint32_t flags;
+    float black[4];
+    float white;
+    float codeScale;
+    float floorValue;
+    float tau;
+    float gain;
+    float alphaPower;
+    float denoiseRange;
+    float sigma;
+};
+static_assert(sizeof(PushLayout) == 84, "push block must match hybrid_detail_common.glsl");
+static_assert(offsetof(PushLayout, black) == 36, "black must follow the 9 uints unpadded");
+static_assert(offsetof(PushLayout, sigma) == 80, "scalar tail must stay tightly packed");
+static_assert(sizeof(PushLayout) <= 128, "push block exceeds the guaranteed limit");
+}  // namespace
+
+struct HybridDetailGpu::Push : PushLayout {};
+
+HybridDetailGpu::~HybridDetailGpu() { reset(); }
+
+std::uint32_t HybridDetailGpu::memoryType(std::uint32_t bits, VkMemoryPropertyFlags flags) const {
+    VkPhysicalDeviceMemoryProperties properties{};
+    vkGetPhysicalDeviceMemoryProperties(physical_, &properties);
+    for (std::uint32_t i = 0; i < properties.memoryTypeCount; ++i) {
+        if ((bits & (1u << i)) && (properties.memoryTypes[i].propertyFlags & flags) == flags) return i;
+    }
+    throw std::runtime_error("hybrid detail: no matching memory type");
+}
+
+void HybridDetailGpu::initialize(VkPhysicalDevice physical, VkDevice device, std::uint32_t queueFamily, Submit submit) {
+    reset();
+    if (!physical || !device || !submit) throw std::invalid_argument("hybrid detail: invalid initialize");
+    physical_ = physical;
+    device_ = device;
+    queueFamily_ = queueFamily;
+    submit_ = std::move(submit);
+
+    VkDescriptorSetLayoutBinding bindings[8]{};
+    for (std::uint32_t i = 0; i < 8; ++i) {
+        bindings[i].binding = i;
+        bindings[i].descriptorType = i >= 6 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        bindings[i].descriptorCount = 1;
+        bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    }
+    VkDescriptorSetLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    layoutInfo.bindingCount = 8;
+    layoutInfo.pBindings = bindings;
+    check(vkCreateDescriptorSetLayout(device_, &layoutInfo, nullptr, &descriptorLayout_), "hybrid detail descriptor layout");
+
+    VkPushConstantRange pushRange{};
+    pushRange.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    pushRange.size = sizeof(Push);
+    VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
+    pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    pipelineLayoutInfo.setLayoutCount = 1;
+    pipelineLayoutInfo.pSetLayouts = &descriptorLayout_;
+    pipelineLayoutInfo.pushConstantRangeCount = 1;
+    pipelineLayoutInfo.pPushConstantRanges = &pushRange;
+    check(vkCreatePipelineLayout(device_, &pipelineLayoutInfo, nullptr, &pipelineLayout_),
+          "hybrid detail pipeline layout");
+
+    const auto makePipeline = [&](const unsigned char* spv, std::size_t bytes, VkPipeline* out) {
+        VkShaderModuleCreateInfo moduleInfo{};
+        moduleInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        moduleInfo.codeSize = bytes;
+        moduleInfo.pCode = reinterpret_cast<const std::uint32_t*>(spv);
+        VkShaderModule module = VK_NULL_HANDLE;
+        check(vkCreateShaderModule(device_, &moduleInfo, nullptr, &module), "hybrid detail shader module");
+        VkPipelineShaderStageCreateInfo stage{};
+        stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        stage.module = module;
+        stage.pName = "main";
+        VkComputePipelineCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        info.stage = stage;
+        info.layout = pipelineLayout_;
+        const VkResult result = vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, out);
+        vkDestroyShaderModule(device_, module, nullptr);
+        check(result, "hybrid detail compute pipeline");
+    };
+    makePipeline(hybrid_detail_motion_spv, hybrid_detail_motion_spv_size, &motionPipeline_);
+    makePipeline(hybrid_detail_blur_spv, hybrid_detail_blur_spv_size, &blurPipeline_);
+    makePipeline(hybrid_detail_hp_spv, hybrid_detail_hp_spv_size, &hpPipeline_);
+    makePipeline(hybrid_detail_stats_spv, hybrid_detail_stats_spv_size, &statsPipeline_);
+    makePipeline(hybrid_detail_apply_spv, hybrid_detail_apply_spv_size, &applyPipeline_);
+
+    VkDescriptorPoolSize poolSizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 6}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2}};
+    VkDescriptorPoolCreateInfo poolInfo{};
+    poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    poolInfo.maxSets = 1;
+    poolInfo.poolSizeCount = 2;
+    poolInfo.pPoolSizes = poolSizes;
+    check(vkCreateDescriptorPool(device_, &poolInfo, nullptr, &descriptorPool_), "hybrid detail descriptor pool");
+    VkDescriptorSetAllocateInfo setInfo{};
+    setInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    setInfo.descriptorPool = descriptorPool_;
+    setInfo.descriptorSetCount = 1;
+    setInfo.pSetLayouts = &descriptorLayout_;
+    check(vkAllocateDescriptorSets(device_, &setInfo, &descriptorSet_), "hybrid detail descriptor set");
+
+    VkCommandPoolCreateInfo commandPoolInfo{};
+    commandPoolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    commandPoolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    commandPoolInfo.queueFamilyIndex = queueFamily_;
+    check(vkCreateCommandPool(device_, &commandPoolInfo, nullptr, &commandPool_), "hybrid detail command pool");
+    VkCommandBufferAllocateInfo commandInfo{};
+    commandInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    commandInfo.commandPool = commandPool_;
+    commandInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    commandInfo.commandBufferCount = 1;
+    check(vkAllocateCommandBuffers(device_, &commandInfo, &command_), "hybrid detail command buffer");
+    VkFenceCreateInfo fenceInfo{};
+    fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+    check(vkCreateFence(device_, &fenceInfo, nullptr, &fence_), "hybrid detail fence");
+
+    VkBufferCreateInfo histInfo{};
+    histInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    histInfo.size = kHistogramBytes;
+    histInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    histInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    check(vkCreateBuffer(device_, &histInfo, nullptr, &histograms_), "hybrid detail histogram buffer");
+    VkMemoryRequirements histRequirements{};
+    vkGetBufferMemoryRequirements(device_, histograms_, &histRequirements);
+    VkMemoryAllocateInfo histAllocation{};
+    histAllocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    histAllocation.allocationSize = histRequirements.size;
+    histAllocation.memoryTypeIndex =
+        memoryType(histRequirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    check(vkAllocateMemory(device_, &histAllocation, nullptr, &histogramsMemory_), "hybrid detail histogram memory");
+    check(vkBindBufferMemory(device_, histograms_, histogramsMemory_, 0), "hybrid detail histogram bind");
+    check(vkMapMemory(device_, histogramsMemory_, 0, kHistogramBytes, 0, &histogramsMapped_), "hybrid detail histogram map");
+    histogramsBytes_ = kHistogramBytes;
+}
+
+void HybridDetailGpu::ensureResources(const Params& params) {
+    const bool geometryChanged =
+        params.baseWidth != baseWidth_ || params.baseHeight != baseHeight_ ||
+        params.mergedWidth != mergedWidth_ || params.mergedHeight != mergedHeight_;
+    if (!geometryChanged && staging_) return;
+    releaseGeometry();
+    baseWidth_ = params.baseWidth;
+    baseHeight_ = params.baseHeight;
+    mergedWidth_ = params.mergedWidth;
+    mergedHeight_ = params.mergedHeight;
+    stripRows_ = std::min<std::uint32_t>(kStripRows, baseHeight_);
+
+    const auto createImage = [&](VkFormat format, std::uint32_t width, std::uint32_t height, VkImageUsageFlags usage,
+                                 VkImage& image, VkDeviceMemory& memory, VkImageView& view) {
+        VkImageCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        info.imageType = VK_IMAGE_TYPE_2D;
+        info.format = format;
+        info.extent = {width, height, 1};
+        info.mipLevels = 1;
+        info.arrayLayers = 1;
+        info.samples = VK_SAMPLE_COUNT_1_BIT;
+        info.tiling = VK_IMAGE_TILING_OPTIMAL;
+        info.usage = usage;
+        info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        check(vkCreateImage(device_, &info, nullptr, &image), "hybrid detail create image");
+        VkMemoryRequirements requirements{};
+        vkGetImageMemoryRequirements(device_, image, &requirements);
+        VkMemoryAllocateInfo allocation{};
+        allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        allocation.allocationSize = requirements.size;
+        allocation.memoryTypeIndex = memoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        check(vkAllocateMemory(device_, &allocation, nullptr, &memory), "hybrid detail allocate image memory");
+        check(vkBindImageMemory(device_, image, memory, 0), "hybrid detail bind image memory");
+        VkImageViewCreateInfo viewInfo{};
+        viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        viewInfo.image = image;
+        viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        viewInfo.format = format;
+        viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        viewInfo.subresourceRange.levelCount = 1;
+        viewInfo.subresourceRange.layerCount = 1;
+        check(vkCreateImageView(device_, &viewInfo, nullptr, &view), "hybrid detail create image view");
+    };
+
+    const VkImageUsageFlags storage = VK_IMAGE_USAGE_STORAGE_BIT;
+    createImage(VK_FORMAT_R16_UINT, baseWidth_, baseHeight_, storage | VK_IMAGE_USAGE_TRANSFER_DST_BIT, base_,
+                baseMemory_, baseView_);
+    createImage(VK_FORMAT_R16_SFLOAT, baseWidth_, baseHeight_, storage, hp_, hpMemory_, hpView_);
+    const std::uint32_t cellWidth = mergedWidth_ / 2, cellHeight = mergedHeight_ / 2;
+    createImage(VK_FORMAT_R16_SFLOAT, cellWidth, cellHeight, storage, motionA_, motionAMemory_, motionAView_);
+    createImage(VK_FORMAT_R16_SFLOAT, cellWidth, cellHeight, storage, motionB_, motionBMemory_, motionBView_);
+    createImage(VK_FORMAT_R16_UINT, baseWidth_, stripRows_, storage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, out_,
+                outMemory_, outView_);
+
+    const auto createBuffer = [&](VkDeviceSize bytes, VkBufferUsageFlags usage, VkMemoryPropertyFlags flags,
+                                  VkBuffer& buffer, VkDeviceMemory& memory, void** mapped) {
+        VkBufferCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        info.size = bytes;
+        info.usage = usage;
+        info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        check(vkCreateBuffer(device_, &info, nullptr, &buffer), "hybrid detail create buffer");
+        VkMemoryRequirements requirements{};
+        vkGetBufferMemoryRequirements(device_, buffer, &requirements);
+        VkMemoryAllocateInfo allocation{};
+        allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        allocation.allocationSize = requirements.size;
+        allocation.memoryTypeIndex = memoryType(requirements.memoryTypeBits, flags);
+        check(vkAllocateMemory(device_, &allocation, nullptr, &memory), "hybrid detail allocate buffer memory");
+        check(vkBindBufferMemory(device_, buffer, memory, 0), "hybrid detail bind buffer memory");
+        if (mapped) check(vkMapMemory(device_, memory, 0, bytes, 0, mapped), "hybrid detail map buffer");
+    };
+    stagingBytes_ = VkDeviceSize(baseWidth_) * baseHeight_ * sizeof(std::uint16_t);
+    createBuffer(stagingBytes_, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, staging_,
+                 stagingMemory_, &stagingMapped_);
+    outReadbackBytes_ = VkDeviceSize(baseWidth_) * stripRows_ * sizeof(std::uint16_t);
+    createBuffer(outReadbackBytes_, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, outReadback_,
+                 outReadbackMemory_, &outReadbackMapped_);
+}
+
+void HybridDetailGpu::uploadBase(const std::uint8_t* packed, std::uint32_t width, std::uint32_t height) {
+    const VkDeviceSize bytes = VkDeviceSize(width) * height * sizeof(std::uint16_t);
+    std::memcpy(stagingMapped_, packed, static_cast<std::size_t>(bytes));
+    transition(base_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
+               VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, true);
+    VkBufferImageCopy copy{};
+    copy.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    copy.imageSubresource.layerCount = 1;
+    copy.imageExtent = {width, height, 1};
+    vkCmdCopyBufferToImage(command_, staging_, base_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    transition(base_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+               VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, false);
+}
+
+void HybridDetailGpu::bindDescriptors(VkImageView mergedView) {
+    VkDescriptorImageInfo mergedInfo{};
+    mergedInfo.imageView = mergedView;
+    mergedInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    VkDescriptorImageInfo baseInfo{};
+    baseInfo.imageView = baseView_;
+    baseInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    VkDescriptorImageInfo hpInfo{};
+    hpInfo.imageView = hpView_;
+    hpInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    VkDescriptorImageInfo motionAInfo{};
+    motionAInfo.imageView = motionAView_;
+    motionAInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    VkDescriptorImageInfo motionBInfo{};
+    motionBInfo.imageView = motionBView_;
+    motionBInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    VkDescriptorImageInfo outInfo{};
+    outInfo.imageView = outView_;
+    outInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    VkDescriptorBufferInfo hist0{};
+    hist0.buffer = histograms_;
+    hist0.offset = 0;
+    hist0.range = kHistogramBins * sizeof(std::uint32_t);
+    VkDescriptorBufferInfo hist1 = hist0;
+    hist1.offset = kHistogramBins * sizeof(std::uint32_t);
+
+    VkWriteDescriptorSet writes[8]{};
+    const VkDescriptorImageInfo* images[6] = {&mergedInfo, &baseInfo, &hpInfo, &motionAInfo, &motionBInfo, &outInfo};
+    for (std::uint32_t i = 0; i < 6; ++i) {
+        writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[i].dstSet = descriptorSet_;
+        writes[i].dstBinding = i;
+        writes[i].descriptorCount = 1;
+        writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        writes[i].pImageInfo = images[i];
+    }
+    for (std::uint32_t i = 6; i < 8; ++i) {
+        writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[i].dstSet = descriptorSet_;
+        writes[i].dstBinding = i;
+        writes[i].descriptorCount = 1;
+        writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        writes[i].pBufferInfo = i == 6 ? &hist0 : &hist1;
+    }
+    vkUpdateDescriptorSets(device_, 8, writes, 0, nullptr);
+}
+
+void HybridDetailGpu::releasePipeline() noexcept {
+    const auto destroyPipeline = [&](VkPipeline& pipeline) {
+        if (pipeline) vkDestroyPipeline(device_, pipeline, nullptr);
+        pipeline = VK_NULL_HANDLE;
+    };
+    destroyPipeline(motionPipeline_);
+    destroyPipeline(blurPipeline_);
+    destroyPipeline(hpPipeline_);
+    destroyPipeline(statsPipeline_);
+    destroyPipeline(applyPipeline_);
+    if (descriptorPool_) vkDestroyDescriptorPool(device_, descriptorPool_, nullptr);
+    descriptorPool_ = VK_NULL_HANDLE;
+    descriptorSet_ = VK_NULL_HANDLE;
+    if (pipelineLayout_) vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr);
+    pipelineLayout_ = VK_NULL_HANDLE;
+    if (descriptorLayout_) vkDestroyDescriptorSetLayout(device_, descriptorLayout_, nullptr);
+    descriptorLayout_ = VK_NULL_HANDLE;
+    if (command_) vkFreeCommandBuffers(device_, commandPool_, 1, &command_);
+    command_ = VK_NULL_HANDLE;
+    if (commandPool_) vkDestroyCommandPool(device_, commandPool_, nullptr);
+    commandPool_ = VK_NULL_HANDLE;
+    if (fence_) vkDestroyFence(device_, fence_, nullptr);
+    fence_ = VK_NULL_HANDLE;
+    if (histogramsMapped_) vkUnmapMemory(device_, histogramsMemory_);
+    histogramsMapped_ = nullptr;
+    if (histograms_) vkDestroyBuffer(device_, histograms_, nullptr);
+    histograms_ = VK_NULL_HANDLE;
+    if (histogramsMemory_) vkFreeMemory(device_, histogramsMemory_, nullptr);
+    histogramsMemory_ = VK_NULL_HANDLE;
+    histogramsBytes_ = 0;
+}
+
+void HybridDetailGpu::releaseGeometry() noexcept {
+    if (baseView_) vkDestroyImageView(device_, baseView_, nullptr);
+    baseView_ = VK_NULL_HANDLE;
+    if (base_) vkDestroyImage(device_, base_, nullptr);
+    base_ = VK_NULL_HANDLE;
+    if (baseMemory_) vkFreeMemory(device_, baseMemory_, nullptr);
+    baseMemory_ = VK_NULL_HANDLE;
+    for (auto* pair : {&hpView_, &motionAView_, &motionBView_, &outView_}) {
+        if (*pair) vkDestroyImageView(device_, *pair, nullptr);
+        *pair = VK_NULL_HANDLE;
+    }
+    for (auto* pair : {&hp_, &motionA_, &motionB_, &out_}) {
+        if (*pair) vkDestroyImage(device_, *pair, nullptr);
+        *pair = VK_NULL_HANDLE;
+    }
+    for (auto* pair : {&hpMemory_, &motionAMemory_, &motionBMemory_, &outMemory_}) {
+        if (*pair) vkFreeMemory(device_, *pair, nullptr);
+        *pair = VK_NULL_HANDLE;
+    }
+    if (stagingMapped_) vkUnmapMemory(device_, stagingMemory_);
+    stagingMapped_ = nullptr;
+    if (staging_) vkDestroyBuffer(device_, staging_, nullptr);
+    staging_ = VK_NULL_HANDLE;
+    if (stagingMemory_) vkFreeMemory(device_, stagingMemory_, nullptr);
+    stagingMemory_ = VK_NULL_HANDLE;
+    stagingBytes_ = 0;
+    if (outReadbackMapped_) vkUnmapMemory(device_, outReadbackMemory_);
+    outReadbackMapped_ = nullptr;
+    if (outReadback_) vkDestroyBuffer(device_, outReadback_, nullptr);
+    outReadback_ = VK_NULL_HANDLE;
+    if (outReadbackMemory_) vkFreeMemory(device_, outReadbackMemory_, nullptr);
+    outReadbackMemory_ = VK_NULL_HANDLE;
+    outReadbackBytes_ = 0;
+    baseWidth_ = baseHeight_ = mergedWidth_ = mergedHeight_ = 0;
+    descriptorWidth_ = descriptorHeight_ = 0;
+}
+
+void HybridDetailGpu::reset() noexcept {
+    if (!device_) return;
+    releaseGeometry();
+    releasePipeline();
+    device_ = VK_NULL_HANDLE;
+    physical_ = VK_NULL_HANDLE;
+    submit_ = {};
+}
+
+void HybridDetailGpu::transition(VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout, VkAccessFlags src,
+                                 VkAccessFlags dst, VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage,
+                                 bool init) {
+    VkImageMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.srcAccessMask = src;
+    barrier.dstAccessMask = dst;
+    barrier.oldLayout = init ? VK_IMAGE_LAYOUT_UNDEFINED : oldLayout;
+    barrier.newLayout = newLayout;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    barrier.subresourceRange.levelCount = 1;
+    barrier.subresourceRange.layerCount = 1;
+    vkCmdPipelineBarrier(command_, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+}
+
+void HybridDetailGpu::beginCommand() {
+    check(vkResetCommandBuffer(command_, 0), "hybrid detail reset command");
+    VkCommandBufferBeginInfo beginInfo{};
+    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    check(vkBeginCommandBuffer(command_, &beginInfo), "hybrid detail begin command");
+}
+
+void HybridDetailGpu::submitAndWait() {
+    check(vkEndCommandBuffer(command_), "hybrid detail end command");
+    check(vkResetFences(device_, 1, &fence_), "hybrid detail reset fence");
+    VkSubmitInfo submitInfo{};
+    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submitInfo.commandBufferCount = 1;
+    submitInfo.pCommandBuffers = &command_;
+    submit_(submitInfo, fence_);
+    check(vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX), "hybrid detail fence");
+}
+
+void HybridDetailGpu::dispatch(VkPipeline pipeline, std::uint32_t groupsX, std::uint32_t groupsY, const Push& push) {
+    vkCmdBindPipeline(command_, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+    vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout_, 0, 1, &descriptorSet_, 0,
+                            nullptr);
+    vkCmdPushConstants(command_, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Push), &push);
+    vkCmdDispatch(command_, groupsX, groupsY, 1);
+}
+
+void HybridDetailGpu::readHistograms(std::uint32_t* first, std::uint32_t* second) {
+    const auto* bins = static_cast<const std::uint32_t*>(histogramsMapped_);
+    std::memcpy(first, bins, kHistogramBins * sizeof(std::uint32_t));
+    if (second) std::memcpy(second, bins + kHistogramBins, kHistogramBins * sizeof(std::uint32_t));
+}
+
+void HybridDetailGpu::clearHistograms() {
+    VkBufferMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_HOST_READ_BIT;
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.buffer = histograms_;
+    barrier.size = histogramsBytes_;
+    vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 1, &barrier, 0, nullptr);
+    vkCmdFillBuffer(command_, histograms_, 0, histogramsBytes_, 0u);
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0,
+                         nullptr, 1, &barrier, 0, nullptr);
+}
+
+std::uint32_t HybridDetailGpu::histogramPercentile(const std::uint32_t* bins, float fraction) {
+    std::uint64_t total = 0;
+    for (std::uint32_t i = 0; i < kHistogramBins; ++i) total += bins[i];
+    if (total == 0) return 0;
+    const auto target = static_cast<std::uint64_t>(double(total) * double(fraction));
+    std::uint64_t running = 0;
+    for (std::uint32_t i = 0; i < kHistogramBins; ++i) {
+        running += bins[i];
+        if (running > target) return i;
+    }
+    return kHistogramBins - 1;
+}
+
+float HybridDetailGpu::meanOf(const std::uint32_t* bins) {
+    std::uint64_t total = 0;
+    std::uint64_t weighted = 0;
+    for (std::uint32_t i = 0; i < kHistogramBins; ++i) {
+        total += bins[i];
+        weighted += std::uint64_t(bins[i]) * i;
+    }
+    if (total == 0) return 0.0f;
+    return ((float(weighted) / float(total)) + 0.5f) / float(kHistogramBins);
+}
+
+void HybridDetailGpu::logStats(const Stats& stats) {
+    LOGI("HYBRID_DETAIL alpha mean=%.3f p10=%.3f p90=%.3f hpMedian=%.3e tau=%.4f motionMean=%.4f", stats.alphaMean,
+         stats.alphaP10, stats.alphaP90, stats.hpMedian, stats.motionTau, stats.motionMean);
+    LOGI("HYBRID_DETAIL ms motion+hp+blur=%.1f stats=%.1f apply=%.1f", stats.motionMs, stats.statsMs,
+         stats.applyMs);
+}
+
+bool HybridDetailGpu::run(const std::uint8_t* basePacked, const Params& params, VkImage merged,
+                          VkImageView mergedView, Result* result) {
+    if (!basePacked || !result || merged == VK_NULL_HANDLE || mergedView == VK_NULL_HANDLE) return false;
+    if (params.baseWidth == 0 || params.baseHeight == 0 || params.mergedWidth == 0 || params.mergedHeight == 0)
+        return false;
+    if (params.mergedWidth * 2 != params.baseWidth || params.mergedHeight * 2 != params.baseHeight) {
+        LOGE("HYBRID_DETAIL geometry %ux%u is not a 2x bin of %ux%u", params.mergedWidth, params.mergedHeight,
+             params.baseWidth, params.baseHeight);
+        return false;
+    }
+    if (params.cfa > 3) return false;
+
+    try {
+        ensureResources(params);
+        const std::uint32_t cellWidth = mergedWidth_ / 2, cellHeight = mergedHeight_ / 2;
+        const std::uint32_t groupsCellX = (cellWidth + kTile - 1) / kTile;
+        const std::uint32_t groupsCellY = (cellHeight + kTile - 1) / kTile;
+        const std::uint32_t groupsBaseX = (baseWidth_ + kTile - 1) / kTile;
+        const std::uint32_t groupsBaseY = (baseHeight_ + kTile - 1) / kTile;
+
+        Push push{};
+        push.baseW = baseWidth_;
+        push.baseH = baseHeight_;
+        push.mergedW = mergedWidth_;
+        push.mergedH = mergedHeight_;
+        push.cfa = params.cfa;
+        for (std::uint32_t i = 0; i < 4; ++i) push.black[i] = params.blackByPhase[i];
+        push.white = params.whiteLevel;
+        push.codeScale = params.codeScale;
+        push.gain = params.detailGain;
+        push.alphaPower = params.alphaPower;
+        push.denoiseRange = params.denoiseRange;
+        push.sigma = params.sigma;
+        push.flags = params.denoiseBase ? 1u : 0u;
+
+        Stats stats{};
+        const auto begin = std::chrono::steady_clock::now();
+
+        // Pass 1: motion gate, high-pass of the base, and the statistics that
+        // calibrate floor/tau. All three land in device images; only the
+        // histograms come back to the host.
+        beginCommand();
+        uploadBase(basePacked, baseWidth_, baseHeight_);
+        bindDescriptors(mergedView);
+        transition(hp_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_WRITE_BIT,
+                   VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, true);
+        transition(motionA_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_WRITE_BIT,
+                   VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, true);
+        transition(motionB_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_WRITE_BIT,
+                   VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, true);
+
+        dispatch(motionPipeline_, groupsCellX, groupsCellY, push);
+        barrier(VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, motionA_);
+        dispatch(hpPipeline_, groupsBaseX, groupsBaseY, push);
+        barrier(VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, hp_);
+
+        // Blur the motion map: horizontal into motionB, vertical back into motionA.
+        Push blurred = push;
+        blurred.mode = 0;
+        dispatch(blurPipeline_, groupsCellX, groupsCellY, blurred);
+        barrier(VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, motionB_);
+        blurred.mode = 1;
+        dispatch(blurPipeline_, groupsCellX, groupsCellY, blurred);
+        barrier(VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, motionA_);
+
+        Push measured = push;
+        measured.mode = 0;
+        clearHistograms();
+        dispatch(statsPipeline_, groupsBaseX, groupsBaseY, measured);
+        hostVisibleBarrier();
+        submitAndWait();
+
+        std::uint32_t hpBins[kHistogramBins];
+        std::uint32_t motionBins[kHistogramBins];
+        readHistograms(hpBins, motionBins);
+        const std::uint32_t hpIndex = histogramPercentile(hpBins, 0.5f);
+        const std::uint32_t motionIndex = histogramPercentile(motionBins, params.motionPercentile);
+        stats.hpMedian = std::exp2(kHpLogMin + kHpLogSpan * (float(hpIndex) + 0.5f) / float(kHistogramBins));
+        stats.motionTau = 0.25f * (float(motionIndex) + 0.5f) / float(kHistogramBins) + 1.0e-4f;
+        // The motion histogram is linear over 0..0.25, so its mean is a plain
+        // weighted average of the bin indices.
+        stats.motionMean = 0.25f * meanOf(motionBins);
+        const float floorValue = std::max(params.floorFactor * stats.hpMedian, 1.0e-12f);
+        stats.floorValue = floorValue;
+        stats.motionMs = wallMs(begin);
+
+        // Pass 2: alpha histogram with the calibrated floor/tau, for the logs.
+        const auto statsBegin = std::chrono::steady_clock::now();
+        Push alpha = push;
+        alpha.mode = 1;
+        alpha.floorValue = floorValue;
+        alpha.tau = stats.motionTau;
+        beginCommand();
+        bindDescriptors(mergedView);
+        clearHistograms();
+        dispatch(statsPipeline_, groupsBaseX, groupsBaseY, alpha);
+        hostVisibleBarrier();
+        submitAndWait();
+        std::uint32_t alphaBins[kHistogramBins];
+        readHistograms(alphaBins, nullptr);
+        const auto binValue = [](std::uint32_t index) { return (float(index) + 0.5f) / float(kHistogramBins); };
+        stats.alphaMean = meanOf(alphaBins);
+        stats.alphaP10 = binValue(histogramPercentile(alphaBins, 0.1f));
+        stats.alphaP90 = binValue(histogramPercentile(alphaBins, 0.9f));
+        stats.statsMs = wallMs(statsBegin);
+
+        // Pass 3: the 50 MP output, one strip at a time, read back as we go so
+        // only one strip image and one strip buffer exist.
+        result->packed16.clear();
+        result->packed16.resize(static_cast<std::size_t>(baseWidth_) * baseHeight_ * sizeof(std::uint16_t));
+        const auto applyBegin = std::chrono::steady_clock::now();
+        for (std::uint32_t y0 = 0; y0 < baseHeight_; y0 += stripRows_) {
+            const std::uint32_t rows = std::min(stripRows_, baseHeight_ - y0);
+            Push apply = push;
+            apply.stripY0 = y0;
+            apply.stripRows = rows;
+            apply.floorValue = floorValue;
+            apply.tau = stats.motionTau;
+            beginCommand();
+            bindDescriptors(mergedView);
+            transition(out_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_WRITE_BIT,
+                       VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, true);
+            dispatch(applyPipeline_, (baseWidth_ + kTile - 1) / kTile, (rows + kTile - 1) / kTile, apply);
+            readbackStrip(rows);
+            submitAndWait();
+            std::memcpy(result->packed16.data() + static_cast<std::size_t>(y0) * baseWidth_ * sizeof(std::uint16_t),
+                        outReadbackMapped_, static_cast<std::size_t>(baseWidth_) * rows * sizeof(std::uint16_t));
+        }
+        stats.applyMs = wallMs(applyBegin);
+        result->width = baseWidth_;
+        result->height = baseHeight_;
+        result->stats = stats;
+        logStats(stats);
+        return true;
+    } catch (const std::exception& error) {
+        LOGE("HYBRID_DETAIL_FAILED %s", error.what());
+        releaseGeometry();
+        return false;
+    }
+}
+
+void HybridDetailGpu::readbackStrip(std::uint32_t rows) {
+    VkImageMemoryBarrier toTransfer{};
+    toTransfer.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    toTransfer.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    toTransfer.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    toTransfer.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+    toTransfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    toTransfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    toTransfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    toTransfer.image = out_;
+    toTransfer.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    toTransfer.subresourceRange.levelCount = 1;
+    toTransfer.subresourceRange.layerCount = 1;
+    vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
+                         nullptr, 0, nullptr, 1, &toTransfer);
+    VkBufferImageCopy copy{};
+    copy.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    copy.imageSubresource.layerCount = 1;
+    copy.imageExtent = {baseWidth_, rows, 1};
+    vkCmdCopyImageToBuffer(command_, out_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, outReadback_, 1, &copy);
+    VkBufferMemoryBarrier hostBarrier{};
+    hostBarrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+    hostBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    hostBarrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    hostBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    hostBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    hostBarrier.buffer = outReadback_;
+    hostBarrier.size = outReadbackBytes_;
+    vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr, 1,
+                         &hostBarrier, 0, nullptr);
+}
+
+void HybridDetailGpu::barrier(VkAccessFlags src, VkAccessFlags dst, VkPipelineStageFlags srcStage,
+                              VkPipelineStageFlags dstStage, VkImage image) {
+    VkImageMemoryBarrier memoryBarrier{};
+    memoryBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    memoryBarrier.srcAccessMask = src;
+    memoryBarrier.dstAccessMask = dst;
+    memoryBarrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+    memoryBarrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    memoryBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    memoryBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    memoryBarrier.image = image;
+    memoryBarrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    memoryBarrier.subresourceRange.levelCount = 1;
+    memoryBarrier.subresourceRange.layerCount = 1;
+    vkCmdPipelineBarrier(command_, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &memoryBarrier);
+}
+
+void HybridDetailGpu::hostVisibleBarrier() {
+    VkBufferMemoryBarrier bufferBarrier{};
+    bufferBarrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+    bufferBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    bufferBarrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    bufferBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    bufferBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    bufferBarrier.buffer = histograms_;
+    bufferBarrier.size = histogramsBytes_;
+    vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr, 1,
+                         &bufferBarrier, 0, nullptr);
+}
+
+}  // namespace rawrcam::capture::multiframe::hybrid_detail

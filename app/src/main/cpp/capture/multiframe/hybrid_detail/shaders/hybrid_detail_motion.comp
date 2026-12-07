@@ -1,0 +1,27 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "hybrid_detail_common.glsl"
+
+// Motion gate on the merged *cell* grid (3.1 MP at 50 MP), matching the
+// prototype: merged luma vs the binned base's green plane, differenced and then
+// blurred. A merged 2x2 cell covers a 4x4 base block, and the prototype's
+// base_bin green value for it is the mean of that block's eight green samples,
+// so that is what is compared here (not a corner sample: a corner would measure
+// texture as motion and close the gate on real detail).
+float baseBlockGreen(ivec2 cell) {
+    float sum = 0.0;
+    for (int j = 0; j < 2; ++j) {
+        for (int i = 0; i < 2; ++i) {
+            ivec2 qr, qg1, qg2, qb;
+            rawrCfaCellCoordinates(p.cfa, ivec2(cell.x * 2 + i, cell.y * 2 + j), qr, qg1, qg2, qb);
+            sum += 0.5 * (baseNormalized(qg1) + baseNormalized(qg2));
+        }
+    }
+    return sum * 0.25;
+}
+
+void main() {
+    const ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(cell, cellSize()))) return;
+    imageStore(motionA, cell, vec4(abs(mergedCellLuma(cell) - baseBlockGreen(cell))));
+}

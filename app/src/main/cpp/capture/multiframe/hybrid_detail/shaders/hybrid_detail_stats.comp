@@ -1,0 +1,32 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "hybrid_detail_common.glsl"
+
+// Global statistics, one sample per 16x16 tile (~196k samples at 50 MP), used
+// only to derive the floor and tau the apply pass then runs with:
+//   mode 0: hp-variance histogram (log2 over kHpLogSpan) into hist0, motion
+//           histogram (linear 0..0.25) into hist1. The host reads the variance
+//           median to scale p.floorFactor and the motion p75 to set tau,
+//           matching the prototype's median(hp_var) and percentile(diff, 75).
+//   mode 1: alpha histogram (linear 0..1) into hist0, for the logged
+//           mean/p10/p90 once floorValue and tau are known.
+void main() {
+    const ivec2 q = ivec2(gl_GlobalInvocationID.xy) << 4;
+    const ivec2 hpSize = imageSize(hpImage);
+    if (any(greaterThanEqual(q, hpSize))) return;
+
+    const ivec2 cell = clamp(q >> 2, ivec2(0), cellSize() - ivec2(1));
+    const float variance = hpVariance(q, hpSize);
+    const float motion = imageLoad(motionA, cell).r;
+
+    if (p.mode == 0u) {
+        const float logVar = clamp((log2(max(variance, 1.0e-12)) - kHpLogMin) / kHpLogSpan, 0.0, 1.0);
+        atomicAdd(hist0[int(logVar * 511.0)], 1u);
+        atomicAdd(hist1[int(clamp(motion / 0.25, 0.0, 1.0) * 511.0)], 1u);
+    } else {
+        const float motionWeight = exp(-(motion * motion) / max(p.tau * p.tau, 1.0e-12));
+        const float detailWeight = variance / (variance + max(p.floorValue, 1.0e-12));
+        const float alpha = pow(clamp(motionWeight * detailWeight, 0.0, 1.0), p.alphaPower);
+        atomicAdd(hist0[int(clamp(alpha, 0.0, 1.0) * 511.0)], 1u);
+    }
+}

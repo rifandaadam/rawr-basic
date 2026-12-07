@@ -1,0 +1,35 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "hybrid_detail_common.glsl"
+
+// One 50 MP output strip:
+//   channel(q) = bilinear_cell(merged channel) + gain * alpha(q) * hp(q)
+//   alpha = pow(motionWeight * hpVar/(hpVar+floor), alphaPower)
+// The detail is a luma term and the luma weights sum to 1, so adding it to the
+// site's own channel is the prototype's "add to Y, keep merge chroma" in the
+// CFA domain. outStrip holds only this strip's rows; hpImage and the motion map
+// are full-size, so p.stripY0 offsets the global row.
+void main() {
+    const ivec2 local = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(local, imageSize(outStrip)))) return;
+
+    const ivec2 q = ivec2(local.x, local.y + int(p.stripY0));
+    const ivec2 hpSize = imageSize(hpImage);
+    const float hp = imageLoad(hpImage, clampTo(q, hpSize)).r;
+    const float variance = hpVariance(q, hpSize);
+    const float motion = sampleMotionAtOutput(q);
+    const float motionWeight = exp(-(motion * motion) / max(p.tau * p.tau, 1.0e-12));
+    const float detailWeight = variance / (variance + max(p.floorValue, 1.0e-12));
+    const float alpha = pow(clamp(motionWeight * detailWeight, 0.0, 1.0), p.alphaPower);
+
+    const int channel = siteChannel(q);
+    const int rgbIndex = channel == 0 ? 0 : (channel == 3 ? 2 : 1);
+    const float merged = mergedCellChannelAtOutput(q, rgbIndex);
+    const float value = clamp(merged + p.gain * alpha * hp, 0.0, 1.0);
+
+    const float black = p.black[sitePhase(q)];
+    const float range = max(1.0, p.white - black);
+    precise float code = fma(value, range, black) * p.codeScale;
+    const uint packed = uint(roundEven(clamp(code + tpdf(q), 0.0, 65535.0)));
+    imageStore(outStrip, local, uvec4(packed, 0u, 0u, 0u));
+}

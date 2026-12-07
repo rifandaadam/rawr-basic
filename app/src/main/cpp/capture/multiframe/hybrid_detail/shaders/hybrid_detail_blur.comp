@@ -1,0 +1,28 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "hybrid_detail_common.glsl"
+
+// Separable 7-tap Gaussian over the motion map. Mode 0 reads motionA and writes
+// motionB; mode 1 reads motionB and writes motionA. The final blurred map ends
+// up in motionA, which is what stats and apply sample.
+void main() {
+    const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(q, cellSize()))) return;
+
+    const bool horizontal = p.mode == 0u;
+    const float denom = max(2.0 * p.sigma * p.sigma, 1.0e-6);
+    float sum = 0.0;
+    float weightSum = 0.0;
+    for (int d = -3; d <= 3; ++d) {
+        const float w = exp(-float(d * d) / denom);
+        const ivec2 s = horizontal ? q + ivec2(d, 0) : q + ivec2(0, d);
+        const ivec2 c = clamp(s, ivec2(0), cellSize() - ivec2(1));
+        sum += w * (horizontal ? imageLoad(motionA, c).r : imageLoad(motionB, c).r);
+        weightSum += w;
+    }
+    const float v = sum / max(weightSum, 1.0e-6);
+    if (horizontal)
+        imageStore(motionB, q, vec4(v));
+    else
+        imageStore(motionA, q, vec4(v));
+}
