@@ -83,9 +83,12 @@ class HdrPlusFrequencyRecorder final {
     // companion to the reference before alignment and merge, as upstream's
     // prepare_texture does; the merge itself stays the uniform one.
     void setExposureNormalization(std::vector<float> gains) { normalizationGains_ = std::move(gains); }
-    // Noise variance of one RGBA channel in the merge's raw units: slope * (signal - black) + offset. Calibrates the
-    // displacement statistic that gates a frame out of tiles where it moved, and the shrinkage of the reference there.
-    void setNoise(float slope, float offset) noexcept {
+    // Noise variance in the merge's raw units: slope * (signal - black) + offset, one pair per CFA site (the RGBA
+    // channels of hdrq_mismatch / hdrq_merge are the 2x2 cell's sites, see hdrq_to_rgba). Calibrates the displacement
+    // statistic that gates a frame out of tiles where it moved, and the shrinkage of the reference there. Keeping the
+    // sites apart matters on mixed-exposure bursts: the chroma sites are noisier than the greens, and a single mean
+    // would under-estimate them, leaving companions un-rejected in exactly the bins the reference is noisiest.
+    void setNoise(const std::array<float, 4>& slope, const std::array<float, 4>& offset) noexcept {
         noiseSlope_ = slope;
         noiseOffset_ = offset;
     }
@@ -123,7 +126,7 @@ class HdrPlusFrequencyRecorder final {
     HdrPlusRecorder align_;
     std::uint32_t pass_ = 0;
     std::vector<float> normalizationGains_{};
-    float noiseSlope_ = 0.0f, noiseOffset_ = 1.0f;
+    std::array<float, 4> noiseSlope_{}, noiseOffset_{1.0f, 1.0f, 1.0f, 1.0f};
     // Spectra are stored as fp16. A tile's DC bin sums up to 16 * white over the window and the running merge adds one
     // such term per frame, so the stored values are scaled to keep the burst sum far below the fp16 maximum while
     // small bins stay well above its subnormal range.

@@ -696,6 +696,12 @@ void MfsrCaptureJob::runStages(Published& published) {
                 .25f * (n.offsetBySite[0] + n.offsetBySite[1] + n.offsetBySite[2] + n.offsetBySite[3]),
                 double(mergeResult->physicalImageBytes) / (1024.0 * 1024.0),
                 double(mergeResult->physicalBufferBytes) / (1024.0 * 1024.0));
+            // Per CFA site: the merge weights each channel by its own noise now, and chroma vs green is the whole
+            // point (see docs/hybrid_detail.md, "Chroma noise"). site0..3 are the 2x2 cell in hdrq_to_rgba order.
+            if (mergeResult->noiseEstimated)
+                LOGI("MULTIFRAME_NOISE_SITES slope=%.4g/%.4g/%.4g/%.4g offset=%.4g/%.4g/%.4g/%.4g",
+                     n.slopeBySite[0], n.slopeBySite[1], n.slopeBySite[2], n.slopeBySite[3], n.offsetBySite[0],
+                     n.offsetBySite[1], n.offsetBySite[2], n.offsetBySite[3]);
             // Wall time versus the GPU-timestamp stages above: chunks = submissions, gpu = summed GPU intervals, wait =
             // host blocked on the fence (GPU work plus queue latency), rec/sub = host recording and queue submit,
             // between = host time outside any submission.

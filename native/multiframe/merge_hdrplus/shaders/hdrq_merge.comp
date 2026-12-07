@@ -20,13 +20,16 @@ layout(set = 0, binding = 4, r32f) readonly uniform image2D mismatch;
 layout(set = 0, binding = 6, r32f) readonly uniform image2D zmap;
 layout(std430, set = 0, binding = 5) readonly buffer ShiftTable { vec2 v[]; } shiftTable;
 layout(push_constant) uniform P {
+    // Per RGBA channel, i.e. per CFA site of the 2x2 cell (see hdrq_to_rgba): variance in raw units,
+    // slope * (signal - black) + offset. The chroma sites are noisier than the greens, and a mean slope would
+    // shrink the shrinkage denominator there, keeping the reference's own chroma noise in bins it should reject.
+    vec4 noiseSlope;
+    vec4 noiseOffset;
     ivec2 tiles;
     float wienerNoise;  // Wiener noise term over the bin's noise power of the difference (HdrPlusRecorder.cpp kWienerNoise)
     float maxMotionNorm;
     float gateLo;  // displacement statistic where the frame starts to be rejected
     float gateHi;  // ... and where it is rejected outright
-    float noiseSlope;   // per-channel noise variance in raw units: slope * (signal - black) + offset
-    float noiseOffset;
     float black;
     float frameInv;       // 1 / fp16 storage scale of the frames
     float spectrumScale;  // storage scale of the fp16 spectra

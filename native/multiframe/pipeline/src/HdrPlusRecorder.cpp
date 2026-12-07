@@ -210,7 +210,7 @@ struct WarpRgbaPc {
 VkDeviceSize alignUp256(VkDeviceSize v) { return (v + 255u) / 256u * 256u; }
 struct MismatchPc {
     std::int32_t tilesX, tilesY, rgbaWidth, rgbaHeight;
-    float noiseSlope, noiseOffset, black, frameInv;
+    float noiseSlope[4], noiseOffset[4], black, frameInv;
     float energyGain, energyDead, energyScale;
 };
 struct RegionPc {
@@ -222,8 +222,9 @@ struct MismatchNormPc {
     float gateLo, gateHi;
 };
 struct FreqMergePc {
+    float noiseSlope[4], noiseOffset[4];  // first: vec4 members are 16-byte aligned in the GLSL block
     std::int32_t tilesX, tilesY;
-    float wienerNoise, maxMotionNorm, gateLo, gateHi, noiseSlope, noiseOffset, black, frameInv, spectrumScale, binNoise;
+    float wienerNoise, maxMotionNorm, gateLo, gateHi, black, frameInv, spectrumScale, binNoise;
 };
 // Wiener shrinkage of each frequency bin: weight = d^2 / (d^2 + kWienerNoise x the bin's noise power of the difference, 18 sigma^2
 // per channel from the burst noise model at the tile's level). It replaced upstream's (tile RMS + read noise) x 64 x robustness
@@ -446,7 +447,11 @@ void HdrPlusFrequencyRecorder::recordCompanionMerge(VkCommandBuffer c, std::uint
     const auto& black = align_.referenceBlack();
     const float meanBlack = .25f * (black[0] + black[1] + black[2] + black[3]);
     MismatchPc mp{std::int32_t(tx), std::int32_t(ty), std::int32_t(geometry_.rgbaWidth), std::int32_t(geometry_.rgbaHeight),
-                  noiseSlope_, noiseOffset_, meanBlack, 1.0f / frameScale(), kEnergyGain, kEnergyDead, kEnergyScale};
+                  {}, {}, meanBlack, 1.0f / frameScale(), kEnergyGain, kEnergyDead, kEnergyScale};
+    for (std::uint32_t i = 0; i < 4u; ++i) {
+        mp.noiseSlope[i] = noiseSlope_[i];
+        mp.noiseOffset[i] = noiseOffset_[i];
+    }
     executor_.record(c, ShaderId::HdrqMismatch,
                      {{ib(0, refRgba), ib(1, alignedRgba), ib(2, arena_.image("hdrq_rms")), ib(3, mismatch),
                        ib(4, arena_.image("hdrq_zmap"))},
@@ -478,8 +483,12 @@ void HdrPlusFrequencyRecorder::recordCompanionMerge(VkCommandBuffer c, std::uint
     computeWriteBarrier(c);
     if (mark) mark(3u);
     const auto norms = hp::frequencyNorms(config_.strength);
-    FreqMergePc fm{std::int32_t(tx), std::int32_t(ty), kWienerNoise, norms.maxMotionNorm,
-                   kGateLow, kGateHigh, noiseSlope_, noiseOffset_, meanBlack, 1.0f / frameScale(), spectrumScale(), kGateBinNoise};
+    FreqMergePc fm{{}, {}, std::int32_t(tx), std::int32_t(ty), kWienerNoise, norms.maxMotionNorm,
+                   kGateLow, kGateHigh, meanBlack, 1.0f / frameScale(), spectrumScale(), kGateBinNoise};
+    for (std::uint32_t i = 0; i < 4u; ++i) {
+        fm.noiseSlope[i] = noiseSlope_[i];
+        fm.noiseOffset[i] = noiseOffset_[i];
+    }
     executor_.record(c, ShaderId::HdrqMerge,
                      {{ib(0, arena_.image("hdrq_ref_ft")), ib(1, alignedRgba),
                        ib(2, arena_.image("hdrq_final_ft")), ib(3, arena_.image("hdrq_rms")), ib(4, mismatch),

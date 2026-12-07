@@ -689,16 +689,24 @@ BurstRunResult AndroidBurstCoordinator::runHdrPlusFrequency(const std::vector<Bu
         } restoreMerge{merge_, merge_};
         noiseFitted = estimateNoiseFromBurst(frames, ref, frameLoad, timings);
         if (noiseFitted && merge_.sensorNoiseProfile) fittedNoise = *merge_.sensorNoiseProfile;
-        float alpha = merge_.noiseAlpha, beta = merge_.noiseBeta;
+        std::array<float, 4> alpha{merge_.noiseAlpha, merge_.noiseAlpha, merge_.noiseAlpha, merge_.noiseAlpha};
+        std::array<float, 4> beta{merge_.noiseBeta, merge_.noiseBeta, merge_.noiseBeta, merge_.noiseBeta};
         if (merge_.sensorNoiseProfile) {
-            const auto& n = *merge_.sensorNoiseProfile;
-            alpha = .25f * (n.slopeBySite[0] + n.slopeBySite[1] + n.slopeBySite[2] + n.slopeBySite[3]);
-            beta = .25f * (n.offsetBySite[0] + n.offsetBySite[1] + n.offsetBySite[2] + n.offsetBySite[3]);
+            // Per site, not the mean: the merge's RGBA channels are the 2x2 cell's sites (hdrq_to_rgba) and the
+            // chroma sites are noisier than the greens. Collapsing them under-estimates chroma and keeps the
+            // reference's own chroma noise in bins the companions should otherwise win.
+            alpha = merge_.sensorNoiseProfile->slopeBySite;
+            beta = merge_.sensorNoiseProfile->offsetBySite;
         }
         const auto& norm = frames[ref].parameters.normalization;
         const float black = .25f * (norm.blackByPhase[0] + norm.blackByPhase[1] + norm.blackByPhase[2] + norm.blackByPhase[3]);
         const float range = std::max(1.0f, norm.whiteLevel - black);
-        recorder.setNoise(alpha * range, beta * range * range);
+        std::array<float, 4> slope{}, offset{};
+        for (std::uint32_t i = 0; i < 4u; ++i) {
+            slope[i] = alpha[i] * range;
+            offset[i] = beta[i] * range * range;
+        }
+        recorder.setNoise(slope, offset);
     }
     {
         std::vector<float> gains(frames.size(), 1.0f);

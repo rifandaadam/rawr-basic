@@ -80,7 +80,7 @@ uint16_t toHalf(float f) {
 
 struct MismatchPc {  // as hdrq_mismatch.comp declares it
     int32_t tilesX, tilesY, width, height;
-    float noiseSlope, noiseOffset, black, frameInv;
+    float noiseSlope[4], noiseOffset[4], black, frameInv;
     float energyGain, energyDead, energyScale;
 };
 constexpr float kGateLow = 1.6f, kGateHigh = 2.6f;  // HdrPlusRecorder.cpp
@@ -178,7 +178,8 @@ int main() {
                     ref[(y * w + x) * 4 + ch] = toHalf(level + r + sigma * nz.next());
                     al[(y * w + x) * 4 + ch] = toHalf(level + a + sigma * nz.next());
                 }
-        MismatchPc pc{int32_t(tx), int32_t(ty), int32_t(w), int32_t(h), 0.0f, sigma * sigma, 0.0f, 1.0f, 0.0f, 1.0f, 0.5f};
+        MismatchPc pc{int32_t(tx), int32_t(ty), int32_t(w), int32_t(h), {}, {}, 0.0f, 1.0f, 0.0f, 1.0f, 0.5f};
+        for (int i = 0; i < 4; ++i) pc.noiseOffset[i] = sigma * sigma;
         const auto meanOnly = run(gpu, ref, al, w, h, pc);
         pc.energyGain = 1.0f;
         const auto withEnergy = run(gpu, ref, al, w, h, pc);
@@ -191,6 +192,28 @@ int main() {
         if (std::fabs(noiseEnergy - noiseMean) > 0.1f) throw std::runtime_error("the energy test responds to noise");
         if (!(rippleEnergy >= kGateHigh)) throw std::runtime_error("the energy test does not gate displaced ripples");
         if (!(rippleEnergy > rippleMean + 1.0f)) throw std::runtime_error("the energy test adds nothing over the mean test on ripples");
+        // The noise model is per CFA site, not one mean: pixels differ only by noise, so the statistic must scale as
+        // 1/sigma of each channel. Four times the variance on every channel halves it, and a vector that is *skewed*
+        // while keeping the mean variance must not read the same as that mean applied uniformly (z is convex in 1/sigma,
+        // so the site-wise mean is above the mean-site value). A shader that collapsed the vec4 to one scalar would
+        // make the last two runs identical.
+        pc.noiseOffset[0] = pc.noiseOffset[1] = pc.noiseOffset[2] = pc.noiseOffset[3] = 4.0f * sigma * sigma;
+        const auto fourTimes = run(gpu, ref, al, w, h, pc);
+        const float noiseFourTimes = meanRegion(fourTimes, tx, 1, 6, 2, 6);
+        const float skewMean = (4.0f + 1.0f + 1.0f + 1.0f) / 4.0f * sigma * sigma;
+        pc.noiseOffset[0] = 4.0f * sigma * sigma;
+        pc.noiseOffset[1] = pc.noiseOffset[2] = pc.noiseOffset[3] = sigma * sigma;
+        const auto skewed = run(gpu, ref, al, w, h, pc);
+        pc.noiseOffset[0] = pc.noiseOffset[1] = pc.noiseOffset[2] = pc.noiseOffset[3] = skewMean;
+        const auto uniformMean = run(gpu, ref, al, w, h, pc);
+        const float noiseSkewed = meanRegion(skewed, tx, 1, 6, 2, 6);
+        const float noiseUniformMean = meanRegion(uniformMean, tx, 1, 6, 2, 6);
+        std::printf("per-site noise: 4x variance %.2f (was %.2f) | skewed %.2f vs mean-site %.2f\n", noiseFourTimes,
+                    noiseMean, noiseSkewed, noiseUniformMean);
+        if (!(noiseFourTimes < 0.75f * noiseMean && noiseFourTimes > 0.35f * noiseMean))
+            throw std::runtime_error("the statistic does not follow the per-channel noise level");
+        if (!(std::fabs(noiseSkewed - noiseUniformMean) > 0.03f * noiseUniformMean))
+            throw std::runtime_error("the statistic reads one mean, not the per-channel noise");
         std::puts("hdrplus_energy_gate_vulkan_test passed");
         return 0;
     } catch (const std::exception& e) {

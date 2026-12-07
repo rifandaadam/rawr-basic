@@ -13,8 +13,10 @@ layout(set = 0, binding = 4, r32f) writeonly uniform image2D zmap;
 layout(push_constant) uniform P {
     ivec2 tiles;
     ivec2 rgbaSize;
-    float noiseSlope;   // raw-unit shot-noise variance per signal unit (per RGBA channel)
-    float noiseOffset;  // raw-unit read-noise variance
+    // Per RGBA channel, i.e. per CFA site of the 2x2 cell (see hdrq_to_rgba): the burst fit is per site and the
+    // chroma sites carry more noise than the greens, so one mean would under-estimate them and keep frames un-rejected.
+    vec4 noiseSlope;   // raw-unit shot-noise variance per signal unit
+    vec4 noiseOffset;  // raw-unit read-noise variance
     float black;        // the frames keep their black level: signal = value - black
     float frameInv;     // 1 / fp16 storage scale of the frames
     float energyGain;   // weight of the energy test in the displacement statistic (0 = off)
