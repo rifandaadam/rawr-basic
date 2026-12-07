@@ -431,6 +431,10 @@ void MfsrCaptureJob::runStages(Published& published) {
     };
     const std::uint32_t hybridFullCount = job->hybridFullJournal ? job->hybridFullCount
                                                                 : std::uint32_t(job->hybridFullFrames.size());
+    // The base DNG is published like every output, only once the journal is durable. The journal is written while the
+    // merge runs, so the base writer starts after the merge (or on the way out when the merge fails) instead of holding
+    // the merge back until the journal is in.
+    std::function<void()> startBaseDng;
     if (baseRequested && hybridPlan.inject && hybridBaseMeta && hybridBaseWidth && hybridBaseHeight &&
         hybridFullCount > 0 && job->hybridBaseIndex < hybridFullCount) try {
             const auto baseBegin = std::chrono::steady_clock::now();
@@ -453,16 +457,24 @@ void MfsrCaptureJob::runStages(Published& published) {
             baseReadMs = wallMs(baseBegin);
             baseDng.imageDescription =
                 std::string(rawrcam::encoding::kCapturedWith) + "\nMultiframe base frame (full size)\n";
-            auto context = std::move(baseDng);
-            rawrcam::capture::persistence::attachFrameRecipes(context, *baseFrame);
+            auto context = std::make_shared<rawrcam::encoding::dng::DngCaptureContext>(std::move(baseDng));
+            rawrcam::capture::persistence::attachFrameRecipes(*context, *baseFrame);
             LOGI("MULTIFRAME_BASE_FULL requestId=%llu raw=%ux%u",
                  static_cast<unsigned long long>(requestId), baseFrame->width, baseFrame->height);
-            if (work->awaitDurable) work->awaitDurable();  // publishing: the journal must be durable first
-            baseStarted = baseWriter.start(baseFrame, std::move(context));
-            if (!baseStarted) {
-                failDng(baseDisplayName, "base_dng_start_rejected");
-                basePublished = true;
-            }
+            startBaseDng = [&, baseFrame, context] {
+                if (work->awaitDurable) work->awaitDurable();  // publishing: the journal must be durable first
+                try {
+                    baseStarted = baseWriter.start(baseFrame, std::move(*context));
+                    if (!baseStarted) {
+                        failDng(baseDisplayName, "base_dng_start_rejected");
+                        basePublished = true;
+                    }
+                } catch (const std::exception& e) {
+                    context->outputFd.reset();
+                    failDng(baseDisplayName, std::string("base_output_failed: ") + e.what());
+                    basePublished = true;
+                }
+            };
         } catch (const std::exception& e) {
             baseDng.outputFd.reset();
             failDng(baseDisplayName, std::string("base_output_failed: ") + e.what());
@@ -479,14 +491,22 @@ void MfsrCaptureJob::runStages(Published& published) {
             outputAdapterReady = false;
             auto baseFrame = makeCaptured(std::move(basePacked));
             baseDng.imageDescription = std::string(rawrcam::encoding::kCapturedWith) + "\nMultiframe base frame\n";
-            auto context = std::move(baseDng);
-            rawrcam::capture::persistence::attachFrameRecipes(context, *baseFrame);
-            if (work->awaitDurable) work->awaitDurable();  // publishing: the journal must be durable first
-            baseStarted = baseWriter.start(baseFrame, std::move(context));
-            if (!baseStarted) {
-                failDng(baseDisplayName, "base_dng_start_rejected");
-                basePublished = true;
-            }
+            auto context = std::make_shared<rawrcam::encoding::dng::DngCaptureContext>(std::move(baseDng));
+            rawrcam::capture::persistence::attachFrameRecipes(*context, *baseFrame);
+            startBaseDng = [&, baseFrame, context] {
+                if (work->awaitDurable) work->awaitDurable();  // publishing: the journal must be durable first
+                try {
+                    baseStarted = baseWriter.start(baseFrame, std::move(*context));
+                    if (!baseStarted) {
+                        failDng(baseDisplayName, "base_dng_start_rejected");
+                        basePublished = true;
+                    }
+                } catch (const std::exception& e) {
+                    context->outputFd.reset();
+                    failDng(baseDisplayName, std::string("base_output_failed: ") + e.what());
+                    basePublished = true;
+                }
+            };
         } catch (const std::exception& e) {
             baseDng.outputFd.reset();
             failDng(baseDisplayName, std::string("base_output_failed: ") + e.what());
@@ -689,6 +709,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                                               tuning, dumpRzslRequested, queueSubmit, mergeSubmit);
         }
         if (work->awaitDurable) work->awaitDurable();  // outputs follow: the journal must be durable first
+        if (startBaseDng) std::exchange(startBaseDng, {})();
         if (stripJpeg && stitched) try {
                 stripJpegFrame = stripWideCodes(*stitched);  // before the merged DNG consumes the stitched CFA
                 outputAdapter.releaseDngResources();  // per-strip projection buffers: nothing reads them any more
@@ -1796,6 +1817,7 @@ void MfsrCaptureJob::runStages(Published& published) {
         hybridJpegFrame.reset();
         jpegPublished = true;
     }
+    if (startBaseDng) std::exchange(startBaseDng, {})();  // the merge failed before it: the base frame still goes out
     awaitDng(baseWriter, baseStarted, basePublished);
     awaitDng(mergedWriter, mergedStarted, mergedPublished);
     if (!basePublished) failDng(baseDisplayName, "base_dng_not_started");
