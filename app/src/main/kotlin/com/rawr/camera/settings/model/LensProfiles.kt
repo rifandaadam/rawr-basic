@@ -215,6 +215,32 @@ data class BufferSettings(
     val fallBack: Boolean = false
 )
 
+/**
+ * Still-capture pipeline of a lens route, stored per lens ([PhotoStreamSettings.mergeRoute]).
+ *
+ * An explicit profile field rather than a vendor-key detection: the key that marks a DCG preview stream differs per
+ * vendor and per device, so inferring the pipeline from it made the hybrid path appear on lenses that never asked for
+ * it and never appear on ones that did.
+ */
+enum class StillMergeRoute(val wireName: String, val label: String) {
+    /** The merge chosen in the multiframe settings (HDR+ Quality or Rexture). */
+    Standard("standard", "Single Route Merge"),
+
+    /**
+     * Hybrid DCG burst: viewfinder support frames plus one binned full-size base, merged as HDR+ Quality and then
+     * detail-injected. Selecting it pins the merge to HDR+ Quality, which is the only one it supports.
+     */
+    HybridDcg("hybridDcg", "Hybrid HDR-Q Route");
+
+    /** The merge this route forces, or null when the multiframe setting decides. */
+    val forcedMerge: MultiframeMergeAlgorithm?
+        get() = if (this == HybridDcg) MultiframeMergeAlgorithm.HdrPlusQuality else null
+
+    companion object {
+        fun fromWire(value: String?): StillMergeRoute? = entries.firstOrNull { it.wireName == value }
+    }
+}
+
 data class PhotoStreamSettings(
     val choice: RawStreamChoice,
     val useCase: Int = 0,
@@ -224,6 +250,8 @@ data class PhotoStreamSettings(
     val mergeFrameLimit: Int = 0,
     /** Merged frames go in one by one, each after the previous frame (HAL fails queued ones). */
     val mergeFramesOneByOne: Boolean = false,
+    /** Which still pipeline this lens runs; see [StillMergeRoute]. */
+    val mergeRoute: StillMergeRoute = StillMergeRoute.Standard,
     val levels: LensLevels? = null,
     /** Include the viewfinder RAW target in each photo request (legacy behaviour). */
     val includePreview: Boolean = true,

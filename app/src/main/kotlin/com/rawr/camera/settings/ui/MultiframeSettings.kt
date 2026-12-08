@@ -15,6 +15,9 @@ internal fun MultiframeSettings(state: SettingsUiState, dispatch: SettingsDispat
     val lensFrameLimit = state.values.activeLensMergeFrameLimit(LocalLensHardware.current.deviceDefaults)
     val spec = { parameter: MultiframeNumericParameter -> MultiframeSpecs.forParameter(parameter) }
     val rexture = tuning.mergeAlgorithm == MultiframeMergeAlgorithm.Rexture
+    // A lens whose route forces a merge (the hybrid HDR-Q route) shows only that merge: the others cannot run it.
+    val forcedMerge = state.values.activeLensForcedMergeAlgorithm(LocalLensHardware.current.deviceDefaults)
+    val mergeChoices = forcedMerge?.let { listOf(it) } ?: MultiframeMergeAlgorithm.entries.toList()
     SettingsPageContainer {
         SettingsGroup(
             description = "Multiframe still pipeline. Off leaves the existing single-frame capture path untouched."
@@ -47,17 +50,20 @@ internal fun MultiframeSettings(state: SettingsUiState, dispatch: SettingsDispat
         }
         SettingsGroup(
             title = "Merge Algorithm",
-            description = "Both merges use the sharpest frame of the last quarter second before the shutter as the base. " +
+            description = if (forcedMerge != null)
+                "This lens's still merge route sets the algorithm, so it is the only one offered here. " +
+                    "Change the lens's merge route in Settings → Lens to use another merge."
+            else "Both merges use the sharpest frame of the last quarter second before the shutter as the base. " +
                 "HDR+ Quality: per-frequency merge, cleaner with mild sharpening; a frame is left out of the tiles where it moved, so moving subjects stay sharp. " +
                 "Rexture: kernel-regression merge of the whole burst at native resolution, aligned and weighted per pixel. Equal-exposure bursts. Up to about 56 MP it merges the whole frame; above that it merges in overlapping strips and the JPEG is developed at half size. " +
                 "(Native resolution only.)"
         ) {
-            MultiframeMergeAlgorithm.entries.forEachIndexed { index, candidate ->
+            mergeChoices.forEachIndexed { index, candidate ->
                 if (index > 0) SettingDivider()
                 SettingsSelectionRow(
                     title = candidate.label,
-                    selected = tuning.mergeAlgorithm == candidate,
-                    enabled = enabled
+                    selected = forcedMerge == candidate || (forcedMerge == null && tuning.mergeAlgorithm == candidate),
+                    enabled = enabled && forcedMerge == null
                 ) { dispatch.invoke(SetMultiframeMergeAlgorithm(candidate)) }
             }
         }

@@ -199,10 +199,10 @@ uint32_t SessionEngine::prepareExperimentalMultiframe(uint32_t maxFrames) {
                 return prepareLongExposureBurst(maxFrames, exposure->exposureTimeNs);
         }
     }
-    // Capture-stream lens: a DCG-preview route runs the hybrid burst (ring support + one binned base); every other
+    // Capture-stream lens: a hybrid route runs the hybrid burst (ring support + one binned base); every other
     // full-size lens keeps the plain full-size burst below.
     if (const auto* controller = cameraControls_.controller();
-        controller && controller->hasFullSizeCapture() && controller->profileUsesDcgPreview()) {
+        controller && controller->hasFullSizeCapture() && controller->profileUsesHybridMergeRoute()) {
         LOGI("HYBRID_BURST requested=%u profileLimit=%u", maxFrames, controller->fullSizeBurstLimit());
         return prepareHybridBurst(maxFrames);
     }

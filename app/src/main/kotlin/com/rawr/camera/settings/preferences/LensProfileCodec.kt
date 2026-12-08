@@ -18,6 +18,7 @@ import com.rawr.camera.settings.model.EXTENDED_SHUTTER_MAX_NS
 import com.rawr.camera.settings.model.MAX_FRAME_RATE
 import com.rawr.camera.settings.model.AuxJpegSettings
 import com.rawr.camera.settings.model.PhotoStreamSettings
+import com.rawr.camera.settings.model.StillMergeRoute
 import com.rawr.camera.settings.model.CompanionMode
 import com.rawr.camera.settings.model.CompanionSettings
 import com.rawr.camera.settings.model.LensCamera
@@ -275,6 +276,7 @@ internal object LensProfileCodec {
                 buffers(photo, count = true)
                 number(photo, "mergeFrameLimit", 0.0..30.0, true)
                 flags(photo, "mergeFramesOneByOne", "includePreview")
+                choice(photo, "mergeRoute", StillMergeRoute.entries.map { it.wireName })
                 levels(photo)
             }
             objectField(streams, "companion")?.let { c ->
@@ -409,6 +411,7 @@ internal object LensProfileCodec {
                 if (!photo.includePreview) put("includePreview", false)
                 if (photo.mergeFrameLimit > 0) put("mergeFrameLimit", photo.mergeFrameLimit)
                 if (photo.mergeFramesOneByOne) put("mergeFramesOneByOne", true)
+                if (photo.mergeRoute != StillMergeRoute.Standard) put("mergeRoute", photo.mergeRoute.wireName)
                 photo.levels?.let { put("levels", encodeLevels(it)) }
             })
         }
@@ -563,6 +566,7 @@ internal object LensProfileCodec {
                         bufferUsage = bufferUsage(p),
                         mergeFrameLimit = p.optInt("mergeFrameLimit").coerceIn(0, 30),
                         mergeFramesOneByOne = p.optBoolean("mergeFramesOneByOne"),
+                        mergeRoute = StillMergeRoute.fromWire(p.optString("mergeRoute")) ?: StillMergeRoute.Standard,
                         includePreview = p.optBoolean("includePreview", true),
                         bufferCount = p.optJSONObject("buffers")?.optInt("count", 0) ?: 0,
                         levels = p.optJSONObject("levels")?.let { decodeLevels(it) }

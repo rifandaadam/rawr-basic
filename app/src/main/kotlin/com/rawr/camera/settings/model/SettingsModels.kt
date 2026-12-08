@@ -611,6 +611,20 @@ fun SettingsValues.activeLensMergeFrameLimit(lenses: List<LensProfile>): Int {
     return effectiveLensProfiles(lenses).firstOrNull { it.name.trim() == id }?.streams?.photo?.mergeFrameLimit ?: 0
 }
 
+/** The still merge route of the lens in use; [StillMergeRoute.Standard] when it has none. */
+fun SettingsValues.activeLensMergeRoute(lenses: List<LensProfile>): StillMergeRoute {
+    val id = lastLensId ?: return StillMergeRoute.Standard
+    return effectiveLensProfiles(lenses).firstOrNull { it.name.trim() == id }?.streams?.photo?.mergeRoute
+        ?: StillMergeRoute.Standard
+}
+
+/**
+ * The merge the active lens's route forces, or null when the multiframe setting decides. The hybrid route only runs
+ * HDR+ Quality, so the merge menu shows that one and nothing else.
+ */
+fun SettingsValues.activeLensForcedMergeAlgorithm(lenses: List<LensProfile>): MultiframeMergeAlgorithm? =
+    activeLensMergeRoute(lenses).forcedMerge
+
 /** Frames the next merged photo on the lens in use takes: the setting, capped by the lens profile. */
 fun SettingsValues.activeMultiframeFrames(lenses: List<LensProfile>): Int {
     val wanted = activeMultiframeTuning.maxFrames

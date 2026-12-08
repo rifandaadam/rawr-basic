@@ -612,6 +612,7 @@ std::string serializeCameraProfile(const CameraProfile& profile) {
             if (!r.photoIncludePreview) photo.flag("includePreview", false);
             if (r.mergeFrameLimit) photo.number("mergeFrameLimit", r.mergeFrameLimit);
             if (r.mergeFramesOneByOne) photo.flag("mergeFramesOneByOne", true);
+            if (r.stillMergeRoute != StillMergeRoute::Standard) photo.text("mergeRoute", "hybridDcg");
             if (r.photoLevels) photo.raw("levels", levelsJson(*r.photoLevels));
             streams.raw("photo", appendStreamFields(streamJson(*r.photoStream), photo));
         }
@@ -1020,6 +1021,16 @@ std::optional<LensRoute> readLens(const Json& l, std::string* error) {
         r.photoIncludePreview = p->flag("includePreview", true);
         r.mergeFrameLimit = uint32_t(std::clamp(p->num("mergeFrameLimit"), 0.0, 30.0));
         r.mergeFramesOneByOne = p->flag("mergeFramesOneByOne", false);
+        // Explicit still pipeline. Replaces the old implicit detection of the DCG vendor key, which was per-vendor.
+        const std::string route = p->str("mergeRoute", "standard");
+        if (route == "standard") {
+            r.stillMergeRoute = StillMergeRoute::Standard;
+        } else if (route == "hybridDcg") {
+            r.stillMergeRoute = StillMergeRoute::HybridDcg;
+        } else {
+            if (error) *error = "invalid mergeRoute \"" + route + "\" for lens " + r.lensId + " (standard, hybridDcg)";
+            return std::nullopt;
+        }
         r.photoStream = photo;
     }
 

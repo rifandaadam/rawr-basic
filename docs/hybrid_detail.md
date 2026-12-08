@@ -39,19 +39,36 @@ has a full-size photo stream (`multiframeEnabled` decided from the route, not th
 Cost: ~830 MB of GPU memory at the normal 12.5 MP capacity. That is the price of having a
 normal ring on a full-size lens.
 
-### 2. The trigger: `profileUsesDcgPreview()`
+### 2. The trigger: the lens profile's merge route
 
-`SessionStillCapture` sends a lens to `prepareHybridBurst` when the route has a full-size
-capture **and** `profileUsesDcgPreview()`. That function only looks for a `current_mode` key with
-value 6 in **Request** scope. The lens *name* is irrelevant — any lens carrying that key takes the
-hybrid path, and a lens without it always takes the plain full-size path.
+`SessionStillCapture` sends a lens to `prepareHybridBurst` when the route has a full-size capture
+**and** `profileUsesHybridMergeRoute()`. That reads `LensRoute::stillMergeRoute`, an explicit field
+in the lens profile:
 
-This is why the hybrid configuration lives in its own profile (`3.2x 50DCG`) instead of on
-`3.2x 50MP`. `3.2x 50MP` is back to the plain single-mode 50 MP still with
-`mergeFrameLimit` 30; `3.2x 50DCG` is that plus the mode-6 request key and `mergeFrameLimit` 1.
-Its raw stream also pins static levels 1024/16383, because DCG frames report black 1024 with a
-10-bit white level and would otherwise render the preview white (the photo stream keeps the
-lens's dynamic levels).
+```json
+"photo": { "width": 8160, "height": 6144, "mergeRoute": "hybridDcg" }
+```
+
+It used to look for a `current_mode` key with value 6 in **Request** scope. That was a vendor tag:
+a different vendor never matches, and a lens that carries the key for another reason silently took
+the hybrid path. The field is `standard` (default) or `hybridDcg`; `CameraProfileJson` rejects any
+other value.
+
+Two consequences of the field being explicit:
+
+- A hybrid route needs **no** `mergeFrameLimit`. Its burst is support frames plus exactly one
+  full-size base, so `fullSizeBurstLimit` is reported as 0 (unlimited) for it; stating `1` there
+  would read as "single photos only" and disable the burst — which is exactly what happened until
+  the route field existed.
+- The merge menu follows the route. A lens whose route forces a merge shows only that merge and
+  disables the choice (`StillMergeRoute::forcedMerge`, `MultiframeSettings.kt`), so a hybrid lens
+  offers HDR+ Quality and nothing else. Adding another hybrid route means adding an enum value and
+  its `forcedMerge`.
+
+`3.2x 50DCG` is the hybrid profile; `3.2x 50MP` stays `standard` with `mergeFrameLimit` 30. The
+hybrid raw stream also pins static levels 1024/16383, because DCG frames report black 1024 with a
+10-bit white level and would otherwise render the preview white (the photo stream keeps the lens's
+dynamic levels).
 
 ### 3. Burst assembly: `SessionEngine::prepareHybridBurst`
 
@@ -141,8 +158,8 @@ to 12.5 MP because the base is then read from the merge arena.
 |---|---|
 | `app/src/main/cpp/camera/profiles/xiaomi_17_ultra.json` | `3.2x 50DCG` lens (mode-6 request key, `mergeFrameLimit` 1); `3.2x 50MP` restored |
 | `app/src/main/cpp/session/SessionEngine.cpp` | `prepareHybridBurst`: freeze + full-size wait + GPU bin |
-| `app/src/main/cpp/session/SessionStillCapture.cpp` | chooses the hybrid path from `profileUsesDcgPreview()` |
-| `app/src/main/cpp/camera/NativeCameraController.cpp` | `profileUsesDcgPreview()` |
+| `app/src/main/cpp/session/SessionStillCapture.cpp` | chooses the hybrid path from `profileUsesHybridMergeRoute()` |
+| `app/src/main/cpp/camera/NativeCameraController.cpp` | `profileUsesHybridMergeRoute()` |
 | `app/src/main/cpp/capture/multiframe/MultiframeCaptureCoordinator.cpp` | ring allocation, HDR+ Quality for hybrid |
 | `app/src/main/cpp/capture/multiframe/FrozenBurst.h` | `hybridSupport`, `hybridBasePacked`, `hybridBaseMetadata` |
 | `app/src/main/cpp/capture/multiframe/hybrid_detail/` | `HybridDetailGpu`, `HybridDetailPlan.h`, 5 shaders |

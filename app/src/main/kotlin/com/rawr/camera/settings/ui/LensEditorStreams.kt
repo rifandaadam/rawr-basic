@@ -66,6 +66,7 @@ import com.rawr.camera.settings.model.PHOTO_REMOSAIC_QUALITIES
 import com.rawr.camera.settings.model.CAMERA_API_CHOICES
 import com.rawr.camera.settings.model.CAMERA_WORKAROUNDS
 import com.rawr.camera.settings.model.COMPANION_FALLBACKS
+import com.rawr.camera.settings.model.StillMergeRoute
 import com.rawr.camera.settings.model.AuxJpegSettings
 import com.rawr.camera.settings.model.PhotoStreamSettings
 import com.rawr.camera.settings.model.CompanionMode
@@ -309,6 +310,22 @@ internal fun CaptureGroup(lens: LensProfile, camera: ProbedCamera?, onPickStream
                         onSelect = { update { copy(mergeFramesOneByOne = it) } }
                     )
                 }
+                SettingDivider()
+                DropdownChoiceRow(
+                    title = "Still merge route",
+                    selected = capture.mergeRoute,
+                    values = StillMergeRoute.entries.toList(),
+                    label = { it.label },
+                    supportingText = when (capture.mergeRoute) {
+                        StillMergeRoute.Standard ->
+                            "Uses the merge selected in Multiframe settings (HDR+ Quality or Rexture)."
+                        StillMergeRoute.HybridDcg ->
+                            "Hybrid DCG burst: viewfinder support frames plus one binned full-size base, merged as " +
+                                "HDR+ Quality and detail-injected back to full size. Pins the merge to HDR+ Quality."
+                    },
+                    onSelect = { update { copy(mergeRoute = it) } },
+                    testTag = lensEditorTag("merge_route")
+                )
                 SettingDivider()
                 DropdownChoiceRow(
                     title = "Photo levels",

@@ -107,6 +107,14 @@ inline constexpr int64_t kExtendedShutterMaxNs = 25'000'000'000LL;
 inline constexpr uint64_t kReaderUsageGpuDataBuffer = 1ull << 24;
 inline constexpr int32_t kExtendedIsoMax = 409'600;
 
+// Which still-capture pipeline a route uses when multiframe is enabled. This is an explicit profile field rather than a
+// detection of a vendor key: the key that marks a DCG preview stream differs per vendor and per device, so inferring the
+// pipeline from it made the hybrid path appear on lenses that never asked for it, and never appear on ones that did.
+enum class StillMergeRoute : uint8_t {
+    Standard,  // the merge selected in the multiframe settings (HDR+ Quality or Rexture)
+    HybridDcg, // hybrid DCG burst: viewfinder support frames + one binned full-size base, merged as HDR+ Quality
+};
+
 // How one UI lens maps onto the device. A camera profile is the full set of
 // these for a device: either a built-in default or the user's configuration.
 struct LensRoute {
@@ -156,6 +164,8 @@ struct LensRoute {
     // Most full-size stills one merge may request (1 = none: the HAL fails
     // bursts); 0 = the app's own cap.
     uint32_t mergeFrameLimit = 0;
+    // Still-capture pipeline for this route; see StillMergeRoute. Standard keeps the multiframe setting's merge.
+    StillMergeRoute stillMergeRoute = StillMergeRoute::Standard;
     // Submit a burst one still at a time, each after the previous frame is in
     // (the HAL fails queued full-size stills but takes them back to back).
     bool mergeFramesOneByOne = false;

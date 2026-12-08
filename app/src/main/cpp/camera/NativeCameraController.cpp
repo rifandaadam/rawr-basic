@@ -686,17 +686,15 @@ struct NativeCameraController::Impl final : CameraEventSink {
         return route && route->photoStream.has_value();
     }
 
-    bool profileUsesDcgPreview() const {
+    bool profileUsesHybridMergeRoute() const {
         std::lock_guard<std::mutex> lock(mutex);
         auto route = routeForLens(profile, lensId);
         if (!route && !profile.lenses.empty()) route = defaultLensRoute(profile);
         if (!route) return false;
-        for (const auto& key : route->vendorKeys) {
-            if (!key.enabled || key.values.empty() || key.scope != CameraKeySetting::Scope::Request) continue;
-            if (key.tag == "org.codeaurora.qcamera3.sensor_meta_data.current_mode" && key.values.front() == 6.0)
-                return true;
-        }
-        return false;
+        // The profile says so directly (LensRoute::stillMergeRoute). It used to look for
+        // org.codeaurora...sensor_meta_data.current_mode == 6, which is a vendor tag: a different vendor never matches,
+        // and a lens that carries the key for another reason silently took the hybrid path.
+        return route->stillMergeRoute == StillMergeRoute::HybridDcg;
     }
 
     bool captureLongExposure(uint64_t requestId, NativeCameraController::LongExposure* submitted, uint32_t count) {
@@ -1189,7 +1187,10 @@ struct NativeCameraController::Impl final : CameraEventSink {
         }
         deviceSession.setRawWindow(window);
         deviceSession.setCaptureWindow(captureWindow);
-        fullSizeBurstLimit = route.mergeFrameLimit;
+        // The limit is how many full-size stills one merge may request. A hybrid route requests exactly one full-size
+        // frame by design (its burst is made of viewfinder support frames), so the profile does not have to state a
+        // limit for it — and stating 1 there would otherwise read as "single photos only" and disable the burst.
+        fullSizeBurstLimit = route.stillMergeRoute == StillMergeRoute::HybridDcg ? 0u : route.mergeFrameLimit;
         fullSizeBurstSequential = route.mergeFramesOneByOne;
         const auto stillCurrent = [&] {
             return active && !shutDown && setupGeneration == deviceSession.generation();
@@ -2483,7 +2484,7 @@ void NativeCameraController::releaseFullSizeFocus() {
 }
 bool NativeCameraController::hasFullSizeCapture() const { return impl_->hasFullSizeCapture(); }
 bool NativeCameraController::profileHasFullSizeCapture() const { return impl_->profileHasFullSizeCapture(); }
-bool NativeCameraController::profileUsesDcgPreview() const { return impl_->profileUsesDcgPreview(); }
+bool NativeCameraController::profileUsesHybridMergeRoute() const { return impl_->profileUsesHybridMergeRoute(); }
 uint32_t NativeCameraController::fullSizeBurstLimit() const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     return impl_->fullSizeBurstLimit;

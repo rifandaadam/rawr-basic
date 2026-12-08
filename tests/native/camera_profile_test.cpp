@@ -157,18 +157,13 @@ void testProfileMatching() {
         assert(lens && lens->photoStream);
     }
     {
-        // "3.2x 50DCG" keeps the hybrid burst: a DCG-preview request mode over a one-frame photo stream. The plain
-        // 50 MP lens stays a same-mode still so it never takes the hybrid path.
+        // "3.2x 50DCG" selects the hybrid burst by an explicit route field — not by the DCG vendor key, which differs per
+        // vendor. The plain 50 MP lens stays on the standard route so it never takes the hybrid path, and a hybrid route
+        // does not need a mergeFrameLimit (its burst is support frames plus exactly one full-size base).
         const auto hybrid = routeForLens(x17, "3.2x 50DCG");
-        const bool dcgPreview = std::any_of(hybrid->vendorKeys.begin(), hybrid->vendorKeys.end(), [](const auto& k) {
-            return k.tag == "org.codeaurora.qcamera3.sensor_meta_data.current_mode" &&
-                   k.scope == CameraKeySetting::Scope::Request && !k.values.empty() && k.values.front() == 6.0;
-        });
-        assert(dcgPreview && hybrid->mergeFrameLimit == 1);
+        assert(hybrid->stillMergeRoute == StillMergeRoute::HybridDcg);
         const auto plain = routeForLens(x17, "3.2x 50MP");
-        assert(std::none_of(plain->vendorKeys.begin(), plain->vendorKeys.end(), [](const auto& k) {
-            return k.scope == CameraKeySetting::Scope::Request;
-        }));
+        assert(plain->stillMergeRoute == StillMergeRoute::Standard);
         assert(plain->mergeFrameLimit == 30);
     }
     const auto x17Tele200 = routeForLens(x17, "3.2x 200>50");
