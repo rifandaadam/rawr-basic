@@ -611,3 +611,199 @@ a flat-patch chroma variance comparison against a build without this change (`gi
   rejects the allocation.
 - 50 MP *streaming* (full-size as the viewfinder stream) still has no working AF on this HAL, so
   the hybrid path always works from a binned preview.
+
+## Plan: multi-frame full-res detail (rewritten after the limiter work)
+
+> **Status:** plan only, nothing here is implemented yet. This section is written to be read on
+> its own by a later session; the sections above describe the code as it stands today.
+
+### Why this is the next step
+
+Two Rexture-style limits are now in the injection and they are not enough:
+
+- **step bound** (`|step| <= 0.12 * value + 2 * noiseSd`, `noiseSd` from the burst's fitted noise
+  profile at 18 % gray) and **support gate** (`* (1 + frames merged) / frameCount` per merge tile)
+  are live and safe on device — no `VK_ERROR_UNKNOWN`, no crash;
+- measured on the 17U between the build with only the step bound (`145714`) and the build with
+  both (`150247`), `dotty` was unchanged (2.01e-07 → 2.08e-07) and `detail` moved only with the
+  scene (7.56e-05 → 8.91e-05). The support gate is inert on a static scene (share mean 0.971,
+  min 0.056, max 1.000) because the gate rejects almost nothing there.
+
+So the limiters bound the *amplitude* of the injected high-pass but cannot change *what* is being
+injected. The dots survive because **hp comes from a single full-res frame**. Its own high-frequency
+noise is added to a merge that is several frames cleaner, and at a gain of 1.5 that noise is
+comparable to real detail. Rexturation does not do this: it fits detail over *all* companions and
+lets the support of many frames decide each step. The fix is therefore structural — more than one
+full-res frame — not a stronger clamp on the one frame we have.
+
+### What changes vs today
+
+| | today | plan |
+|---|---|---|
+| support (DCG 12.5 MP) frames | `maxFrames`, one clamp `-1` for the base | `maxFrames`, **no** `-1` |
+| full-res (50 MP) frames | exactly **1** (`captureFullSize(tag, 1u, …)`) | **N** = lens profile `mergeFrameLimit` |
+| base | that one frame, and it is also the merge reference | sharpest full-res frame, `referenceIndex` = its index (`pickFullSizeBase`) |
+| detail source | hp of the one frame | weighted hp of **all N** full-res frames |
+| full-res storage | host RAM (`hybridBasePacked`, ~100 MB) | **GPU-native `VkImage`**, one per frame (option b) |
+
+`1` is the special case that reproduces today's behaviour exactly, so `mergeFrameLimit: 1` must keep
+working while N is developed.
+
+### Settings and profile semantics
+
+- **Support frame count** stays `maxFrames` from the multiframe tuning (Settings → Multiframe).
+  It controls the 12.5 MP DCG support burst only.
+- **Full-res frame count** is `mergeFrameLimit` in the lens profile (`LensRoute`), currently reused
+  for the standard full-size burst. For the hybrid route it means "N full-res frames", `1` = today.
+  Add it back to the 50DCG profile with a sane default and document it in the lens editor.
+- The route still forces **HDR+ Quality** and multiframe on; nothing about that changes.
+
+### Limits: what to remove, what to keep
+
+Per the tuning decisions, for the hybrid route only:
+
+- **Remove** `kHybridBurstCap` (`SessionStillCapture.cpp:215`). It duplicates `maxFrames` and only
+  confuses the non-hybrid path; it is dead/misleading there.
+- **Remove** the `- 1u` in `supportWanted` (`SessionEngine.cpp:783`) and the `supportWanted < 2`
+  early return's role as a total-budget guard. The base no longer eats a slot.
+- **Do not** clamp N to 1–4 (an earlier idea). N comes from the profile, however large the user makes
+  it.
+- **Keep** `maxBurstBytes = kMaxBurstFrames * 1 GiB` (`CaptureJob.cpp:367`). It is disk-budget
+  validation for the journal path, not a GPU budget, and the hybrid path does not use the journal.
+- The journal's `frames > 30` / frame > 1 GiB guard (`CaptureJob.cpp:509`) is **irrelevant** for the
+  hybrid route once frames are GPU-native; it must not be used to cap N.
+- **Reverse** the forced `0` for the hybrid route in
+  `NativeCameraController.cpp:1193`
+  (`fullSizeBurstLimit = route.stillMergeRoute == StillMergeRoute::HybridDcg ? 0u : route.mergeFrameLimit`).
+  That forced `0` was a workaround for `mergeFrameLimit == 1` killing the burst; with N it must pass
+  `route.mergeFrameLimit` for both routes.
+- Structural caps that still apply: `hp::kMaxFrequencyFrames = 64` (merge scratch slots) and the
+  HAL queue-depth validation (`NativeCameraController.cpp:499`, `:703`). If N overflows either,
+  **fail with a message naming N**, never silently clamp.
+
+### Storage: N full-res frames on the GPU (option b)
+
+Do **not** copy N × 100 MB to host RAM. Each extracted full-size frame becomes a GPU `VkImage`
+(RAW16, same extent as the current base) owned by the burst, and:
+
+- is binned on the GPU to 12.5 MP for the merge (reuse `ReducedRaw` / `photoReduced`);
+- stays resident as the full-res source for the detail stage;
+- is released together with the burst, not per stage.
+
+The single `hybridBasePacked` host copy goes away; only the chosen base's pixels are ever read back,
+and only if the DNG writer still needs them (it writes the base DNG from `hybridBasePacked` — with
+N frames, either keep the base's copy alone or write the base DNG from its GPU image).
+
+### Capture flow
+
+1. `prepareHybridBurst(maxFrames)` freezes `maxFrames` support frames (unchanged, minus the `-1`).
+2. `captureFullSize(tag, N, true, false)` requests **N** full-size frames.
+3. `waitBurstFrame(tag, N, …)` collects them; each frame's AHB is imported / copied to a GPU image
+   (no host packed copy). Score each for sharpness with the same metric
+   `prepareFullSizeBurst` uses.
+4. `referenceIndex = pickFullSizeBase(scores, timestampsNs)` (`FullSizeBaseFrame.h:56`); that frame
+   is the base. It must be the **reference** for the merge, which is the current one-frame
+   behaviour extended to N.
+5. All N full-res frames are binned; the binned base plus the support frames form the merge set.
+
+### Merge and base selection
+
+- Merge stays HDR+ Quality at the binned geometry, now with the binned full-res frames as references
+  / companions rather than only one base.
+- The merge reference must be the chosen base, not `frames.back()`. Today the hybrid path relies on
+  the one frame being both base and reference; with N the two are decoupled, so the frame list handed
+  to the merge must carry the base at `referenceIndex`. **This is the one change most likely to alter
+  merge output** (shift, gate, `effectiveFrames`); measure before and after (see Metrics).
+
+### Detail injection from all N frames
+
+Replace the single-frame high-pass with an accumulation over the full-res frames, Rexturation-style
+(`rx_accumulate.comp` / `hp_comp` are the references; detail there comes from all companions, not one
+frame):
+
+```
+for f in full-res frames:
+    hp_f   = luma_f - gaussian(luma_f, sigma)
+    w_f    = per-pixel agreement of frame f with the base (min over the frame pair)
+alpha      = pow( min_f(w_f)^2 * hpVar / (hpVar + floor), alphaPower )
+hp         = sum_f(w_f * hp_f) / sum_f(w_f)
+out        = bilinear_cell(merged) + gain * alpha * hp
+```
+
+- `alpha` uses the **minimum** motion weight across frames, so a pixel that moved in any one frame
+  is trusted less, not more.
+- The HP passes (`hybrid_detail_hp`), the stats histogram (`hybrid_detail_stats`) and the motion map
+  become N-fold: keep a per-frame HP image and accumulate. Strip-tiling in `hybrid_detail_apply`
+  stays; it must iterate frames per strip.
+- The step bound and support gate stay exactly as they are — they are the safety net, and their
+  meaning does not change with N.
+- `detailGain = 1.5` was tuned for one frame's noise. With N frames the accumulated hp is *cleaner*,
+  so the same gain should read more detailed, not more dotty. **Do not change `detailGain` until
+  N >= 2 is measured**; the earlier A/B was never approved.
+
+### Constraints learned the hard way (do not regress)
+
+These cost a day of debugging; a later change must not undo them.
+
+- **The detail push block must stay 84 bytes.** Growing it (104 was tried) makes the Adreno driver
+  refuse the compute pipeline with `VkResult=-13` (`VK_ERROR_UNKNOWN`) at creation, before any
+  descriptor is touched. New per-run values go to the `SupportInfo` uniform block (binding 9) and
+  the support map to binding 8, not the push block.
+- **Descriptor pool sizes are explicit.** 6 storage images, 3 storage buffers, 1 uniform buffer.
+  Adding a binding without growing the pool crashes inside `vkUpdateDescriptorSets`, not at creation.
+- **Fill buffers before `bindDescriptors`.** Deriving a descriptor range from `params_` made the
+  range depend on state written later; `uploadSupport()` now runs first and the range uses
+  `supportWidth_`/`supportHeight_`.
+- **Support tile geometry is `q >> 5`.** One merge tile is 8 RGBA cells = 16 merged CFA px = 32 base
+  CFA px; the merged grid is half the base and an RGBA cell is 2×2 of that. `q >> 4` is wrong.
+- **Support per tile is `(1 + frames merged) / frameCount`.** It is the merge's own accumulator that
+  already fed `effectiveFrames`; keep it in `BurstRunResult` and pass it through `Params`.
+- **No silent clamping anywhere.** If N exceeds a real limit (frequency slots, HAL queue, GPU
+  allocation), fail and name N, suggesting a lower setting.
+
+### Failure behaviour
+
+- Memory or HAL allocation failure: fail the capture with a clear message naming N, and let the user
+  lower `mergeFrameLimit` / `maxFrames`. Do not quietly reduce N.
+- Injection failure keeps today's behaviour: it throws, is caught, and the 12.5 MP merge outputs stay
+  (`MULTIFRAME_HYBRID_DETAIL_FAIL`).
+
+### Tasks
+
+1. `NativeCameraController.cpp:1193` — pass `route.mergeFrameLimit` for the hybrid route (revert the
+   forced `0`).
+2. `SessionEngine.cpp:783-810` — drop the `-1`, request `N` from `captureFullSize`, collect N frames,
+   keep them as GPU images, score and `pickFullSizeBase`.
+3. `SessionStillCapture.cpp:215` — remove `kHybridBurstCap` and the total-budget trim it drives.
+4. `FrozenBurst` / burst struct — replace `hybridBasePacked` (single) with a list of full-res GPU
+   frames (+ per-frame binned image, + the base index). Update `MfsrCaptureJob` consumers.
+5. `MfsrCaptureJob.cpp` — merge the binned set with the base as `referenceIndex`; feed all full-res
+   frames to the injection.
+6. `hybrid_detail_*.comp` — N-frame hp accumulation and min-weight alpha; keep step bound and support
+   gate.
+7. `HybridDetailGpu` / `Params` — take a frame list instead of one packed buffer; keep push at 84 B.
+8. Lens profile / editor — `mergeFrameLimit` = N full-res frames, documented; `1` = legacy.
+9. `docs/hybrid_detail.md` — record the measured results when done.
+
+### Metrics and acceptance
+
+- **Chroma must not move**: channel difference `R−G`, `B−G` on flat patches, same scripts
+  (`tmp/ui/chroma_check.py`, `compare_chroma.py`). It is already at the practical floor
+  (R/G = B/G = 1.09).
+- **Detail/dotty**: `tmp/ui/sharpness_check.py` on the injected DNG, compared at N = 1, 2, 3. Detail
+  should rise and `dotty` must not rise with it.
+- **Merge integrity**: log `effectiveFrames`, gate stats and `MULTIFRAME_COMPANION_GAIN` before and
+  after the `referenceIndex` change; the merge output must not regress.
+- **Visual**: the real acceptance is the user's eye on a 100 % crop — dots gone, detail natural.
+
+### Risks / open questions
+
+- **`referenceIndex` is the untested part.** Decoupling base from reference is the change that can
+  move merge output; run the existing DNG measurements on the same scene before and after.
+- **Alignment of the N full-res frames.** v1 relies on the min motion weight to reject misregistered
+  pixels rather than aligning full-res frames; if dots persist at N = 2, add per-frame alignment
+  (the merge already has the shift machinery, reuse it rather than inventing a second one).
+- **GPU memory**: N × (~100 MB RAW16 + ~50 MB luma) is real. The user manages memory by choosing N;
+  the code only fails cleanly when the allocation does not fit.
+- **Cost**: N × (bin + HP + stats) grows the detail stage roughly linearly; today the whole injection
+  is ~0.9-1.3 s at N = 1 (`MULTIFRAME_HYBRID_DETAIL ms=…`).
