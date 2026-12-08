@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -761,6 +764,7 @@ bool HybridDetailGpu::run(const std::vector<FrameRef>& frames, const Params& par
         bindDescriptors(mergedView);
         dispatch(solvePipeline_, groupsBaseX, groupsBaseY, push);
         submitAndWait();
+        if (const char* v = std::getenv("RAWR_HYBRID_ZDUMP"); v && v[0] != '0') dumpZDiagnostics();
 
         // Statistics on the solved field (floor and tau calibrate the alpha gate).
         Push measured = push;
@@ -839,6 +843,58 @@ bool HybridDetailGpu::run(const std::vector<FrameRef>& frames, const Params& par
         releaseGeometry();
         return false;
     }
+}
+
+void HybridDetailGpu::dumpZDiagnostics() {
+    // Read the top strip of z through the existing strip buffer and report its range, so a field that collapsed to zero
+    // (or flipped sign) is visible without a separate readback path.
+    const std::uint32_t rows = std::min<std::uint32_t>(stripRows_, baseHeight_);
+    beginCommand();
+    transition(hp_, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_SHADER_WRITE_BIT,
+               VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, false);
+    VkBufferImageCopy copy{};
+    copy.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    copy.imageSubresource.layerCount = 1;
+    copy.imageExtent = {baseWidth_, rows, 1};
+    vkCmdCopyImageToBuffer(command_, hp_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, outReadback_, 1, &copy);
+    VkBufferMemoryBarrier host{};
+    host.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+    host.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    host.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    host.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    host.buffer = outReadback_;
+    host.size = VK_WHOLE_SIZE;
+    vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr, 1, &host,
+                         0, nullptr);
+    submitAndWait();
+    transition(hp_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_READ_BIT,
+               VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, false);
+
+    // r16f: decode the halves on the host.
+    const auto halfToFloat = [](std::uint16_t h) {
+        const std::uint32_t sign = (h >> 15) & 1u, exp = (h >> 10) & 0x1fu, frac = h & 0x3ffu;
+        if (exp == 0) return (sign ? -1.0f : 1.0f) * std::ldexp(float(frac), -24);
+        if (exp == 31) return frac ? std::numeric_limits<float>::quiet_NaN() : (sign ? -INFINITY : INFINITY);
+        return (sign ? -1.0f : 1.0f) * std::ldexp(float(1024 + frac), int(exp) - 25);
+    };
+    const auto* halves = static_cast<const std::uint16_t*>(outReadbackMapped_);
+    const std::size_t count = std::size_t(baseWidth_) * rows;
+    double sum = 0.0, absSum = 0.0;
+    float lo = 0.0f, hi = 0.0f;
+    std::size_t zeros = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const float v = halfToFloat(halves[i]);
+        if (!std::isfinite(v)) continue;
+        if (i == 0 || v < lo) lo = v;
+        if (i == 0 || v > hi) hi = v;
+        sum += double(v);
+        absSum += std::fabs(double(v));
+        if (v == 0.0f) ++zeros;
+    }
+    LOGI("HYBRID_DETAIL_Z n=%zu mean=%.3e abs=%.3e min=%.3e max=%.3e zeros=%.1f%%", count,
+         count ? sum / double(count) : 0.0, count ? absSum / double(count) : 0.0, lo, hi,
+         count ? 100.0 * double(zeros) / double(count) : 0.0);
 }
 
 void HybridDetailGpu::readbackStrip(std::uint32_t rows) {

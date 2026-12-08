@@ -49,6 +49,12 @@ void main() {
 
     // The first step has no valid previous z to preserve; its whole output goes to the scratch. The second writes the
     // final field where the apply pass reads it. hpImage is only read at q here, so writing q is race-free.
-    if (first) imageStore(zScratch, q, vec4(zNext));
-    else imageStore(hpImage, q, vec4(zNext));
+    //
+    // Only the high frequencies of z are kept. The solve is an unnormalised operator, so raw z carries a low-frequency
+    // bias that would be added to every channel of the output as a colour cast; subtracting the guide's low-pass leaves a
+    // zero-mean detail field with far less of that bias than b - G(b) (which keeps the mid-frequency steps as dots).
+    const float detail = zNext - gz;
+    // RAWR_HYBRID_ZDUMP=1 diagnostics in HybridDetailGpu read the field; a decay factor keeps nothing else.
+    if (first) imageStore(zScratch, q, vec4(detail));
+    else imageStore(hpImage, q, vec4(detail));
 }

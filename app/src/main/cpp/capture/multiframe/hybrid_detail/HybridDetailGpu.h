@@ -126,6 +126,8 @@ class HybridDetailGpu final {
     void submitAndWait();
     void beginCommand();
     void readbackStrip(std::uint32_t rows);
+    // Diagnostic (RAWR_HYBRID_ZDUMP=1): log the solved field's distribution so a flat or sign-flipped z is visible.
+    void dumpZDiagnostics();
     void dispatch(VkPipeline pipeline, std::uint32_t groupsX, std::uint32_t groupsY, const Push& push);
     void readHistograms(std::uint32_t* first, std::uint32_t* second);
     void clearHistograms();

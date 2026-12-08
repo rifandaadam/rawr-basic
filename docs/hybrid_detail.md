@@ -735,6 +735,24 @@ homogeneously (all companions accepted at ~7 effective frames), and its chroma r
 it removes the visible chroma, and whether the detail loss is real or just the exposure-gain error, needs a controlled
 A/B: same framing, locked ISO/shutter, both routes back to back. Until then the route stays behind the property.
 
+### The purple cast, and why the DCG route is off by default
+
+Overwriting `referenceMetadata`/`referenceColor` with the DCG frame (to make it the merge anchor) also gave the
+outputs the DCG frame's white balance and projection while their pixels came from the full-res base. That is the purple
+cast: `rawpy` development of the injected DNG read R/G 1.50, B/G 1.20 against the base's 1.05/0.89. The merge anchor is
+now `referenceIndex` only; `referenceMetadata`/`referenceColor` stay the base's, and the DNG tags match the base DNG.
+
+The second half of the cast was the detail field itself. The Jacobi solve is an unnormalised operator, so raw `z`
+carries a low-frequency bias, and `merged + alpha*z` added it to every channel. The solve now stores `z - G z` (the
+detail field minus its own guide low-pass), which is zero-mean: the JPEG from the full-res route develops neutral
+(R/G 0.990, B/G 0.943).
+
+The DCG-base route is still **broken** and is no longer the default (`debug.rawr.hybrid_merge_base=dcg` opts in): the
+DCG ring merges into its own code space, so the injection, which writes the full-res base's normalized space, drives
+most pixels to the black level (median at black, 1 % at the floor, detail 1.8e-06 against the base's 5.0e-04). The
+route needs the merged image rescaled to the base's normalized range before the injection can add detail to it. That is
+the next step if the chroma path is to be pursued.
+
 ### What changes vs today
 
 | | today | plan |

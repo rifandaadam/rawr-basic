@@ -860,13 +860,15 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
         appendDiagnostic(line);
     }
 
-    // Which frame anchors the merge: the last DCG ring frame (default) or the binned full-res base (the old behaviour).
-    // A DCG anchor keeps the merge single-mode/single-exposure, so its chroma comes only from DCG frames and the
-    // reference's own chroma is not the full-res frame's. `debug.rawr.hybrid_merge_base=fullres` restores the old route
-    // without a rebuild, which makes this experiment cheap to back out.
+    // Which frame anchors the merge: the binned full-res base (default) or the newest DCG ring frame.
+    //
+    // The DCG route is still broken: the merged image comes out of the DCG ring's code space while the injection writes
+    // the full-res base's, so the detail step drives most pixels to the black level (measured - see
+    // docs/hybrid_detail.md, "Merge-base experiment"). It stays available as `debug.rawr.hybrid_merge_base=dcg` for that
+    // work but is not the default until the merge output is on the same normalized scale as the base.
     char mergeBase[PROP_VALUE_MAX] = {};
-    const bool dcgBase =
-        __system_property_get("debug.rawr.hybrid_merge_base", mergeBase) <= 0 || std::strcmp(mergeBase, "fullres") != 0;
+    const bool dcgBase = __system_property_get("debug.rawr.hybrid_merge_base", mergeBase) > 0 &&
+                         std::strcmp(mergeBase, "dcg") == 0;
     // Exposure (time x sensitivity) is not a reliable scale for the detail residual in forced DCG modes (the reported
     // sensitivity sits on a different curve), so the DCG-base route starts at 1 and `debug.rawr.hybrid_residual_gain`
     // overrides it for A/B until a luma-matched estimate replaces it.
@@ -875,9 +877,12 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
         // Merge only the DCG ring frames; the full-res frames feed the detail injection and the base DNG. The newest ring
         // frame is the anchor (closest to the press), and its metadata/colour describe the merged result.
         const auto refIndex = static_cast<std::uint32_t>(support->frames.size() - 1u);
+        // Merge anchor = newest DCG frame, but the output pixels (base DNG, injected DNG, JPEG) are written from the
+        // full-res base in its own code space, so referenceMetadata/referenceColor stay the base's colour and projection.
+        // Overwriting them with the DCG frame's made the outputs take the DCG white balance/transform -> purple cast.
         support->referenceIndex = refIndex;
-        support->referenceMetadata = support->metadata[refIndex];
-        support->referenceColor = support->colors[refIndex];
+        support->referenceMetadata = baseFullMetadata;
+        support->referenceColor = baseColor;
         support->hybridResidualGain = 1.0f;
         char gainProp[PROP_VALUE_MAX] = {};
         if (__system_property_get("debug.rawr.hybrid_residual_gain", gainProp) > 0) {
