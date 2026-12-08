@@ -892,6 +892,25 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
         }
         mergeWidth = context->geometry.rawBufferWidth / 2u;
         mergeHeight = context->geometry.rawBufferHeight / 2u;
+        // The merge now runs on DCG frames, so its normalized output is on the DCG exposure while the injection writes the
+        // full-res base's units. Scale the merged image up onto the base (the inverse ratio), which is what makes the
+        // residual a detail signal instead of a ~4x offset. Metadata exposure was measured consistent (x4) here; the
+        // property overrides it if a device reports otherwise.
+        const double baseOverDcg = (baseFullMetadata.exposureTimeNs > 0 && baseFullMetadata.sensitivity > 0 &&
+                                    support->metadata[refIndex].exposureTimeNs > 0 &&
+                                    support->metadata[refIndex].sensitivity > 0)
+                                       ? (double(baseFullMetadata.exposureTimeNs) * baseFullMetadata.sensitivity) /
+                                             (double(support->metadata[refIndex].exposureTimeNs) *
+                                              support->metadata[refIndex].sensitivity)
+                                       : 1.0;
+        support->hybridMergedGain =
+            (baseOverDcg > 0.05 && baseOverDcg < 20.0) ? float(baseOverDcg) : 1.0f;
+        char mergedProp[PROP_VALUE_MAX] = {};
+        if (__system_property_get("debug.rawr.hybrid_merged_gain", mergedProp) > 0) {
+            char* end = nullptr;
+            const float parsed = std::strtof(mergedProp, &end);
+            if (end && end != mergedProp && parsed > 0.0f) support->hybridMergedGain = parsed;
+        }
     } else {
         rawr::vk::OwnedImage binned;
         try {

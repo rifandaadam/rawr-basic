@@ -55,6 +55,9 @@ struct Params {
     // Scale of the full-res luma onto the merged exposure for the residual b. 1 when the merge base is the full-res frame
     // (same exposure); the DCG-base route sets it to the measured ratio.
     float residualGain = 1.0f;
+    // Gain that puts the merged image into the full-res base's normalized units, so the residual and the output share one
+    // scale. 1 when the merge reference is the base; a DCG-base merge needs the base/DCG exposure ratio.
+    float mergedGain = 1.0f;
 };
 
 struct Stats {
@@ -126,8 +129,6 @@ class HybridDetailGpu final {
     void submitAndWait();
     void beginCommand();
     void readbackStrip(std::uint32_t rows);
-    // Diagnostic (RAWR_HYBRID_ZDUMP=1): log the solved field's distribution so a flat or sign-flipped z is visible.
-    void dumpZDiagnostics();
     void dispatch(VkPipeline pipeline, std::uint32_t groupsX, std::uint32_t groupsY, const Push& push);
     void readHistograms(std::uint32_t* first, std::uint32_t* second);
     void clearHistograms();
@@ -202,8 +203,12 @@ class HybridDetailGpu final {
         std::uint32_t firstPass;
         // Full-res luma gain onto the merged exposure; 1 when they share exposure.
         float residualGain;
+        // Gain that puts the merged image into the full-res base's normalized units. 1 when the merge reference is the
+        // base; a DCG-base merge is on the DCG exposure and needs ~1/4 here.
+        float mergedGain;
+        float pad0, pad1, pad2;
     };
-    static_assert(sizeof(SupportInfoBlock) == 48, "SupportInfo must match the std140 block");
+    static_assert(sizeof(SupportInfoBlock) == 64, "SupportInfo must match the std140 block");
     VkBuffer supportInfo_ = VK_NULL_HANDLE;
     VkDeviceMemory supportInfoMemory_ = VK_NULL_HANDLE;
     void* supportInfoMapped_ = nullptr;

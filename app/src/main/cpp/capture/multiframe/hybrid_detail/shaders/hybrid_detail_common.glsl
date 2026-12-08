@@ -51,6 +51,11 @@ layout(binding = 9, std140) uniform SupportInfo {
     // offset. 1 when the merge base and the full-res frames share exposure (the full-res base is merged); when the merge
     // base is a DCG frame they differ.
     float residualGain;
+    // Gain that puts the merged image into the full-res base's normalized units (1 when the base is the merge reference).
+    float mergedGain;
+    float _pad0;
+    float _pad1;
+    float _pad2;
 } supInfo;
 
 // Must match HybridDetailGpu.cpp's Push exactly. All members are scalars or
@@ -140,8 +145,10 @@ float hpVariance(ivec2 q, ivec2 size) {
     return max(meanSq - mean * mean, 0.0);
 }
 
-// Merged CFA value of one site (all channels hold the same normalized value).
-float mergedSite(ivec2 m) { return imageLoad(mergedCfa, clampTo(m, imageSize(mergedCfa))).r; }
+// Merged CFA value of one site (all channels hold the same normalized value), on the full-res base's scale.
+float mergedSite(ivec2 m) {
+    return imageLoad(mergedCfa, clampTo(m, imageSize(mergedCfa))).r * supInfo.mergedGain;
+}
 
 // Frames that merged in the tile covering output pixel q, as a 0..1 share of supportFull. 1 when the merge reported no
 // support, so the injection keeps its previous behaviour on routes that do not measure it.

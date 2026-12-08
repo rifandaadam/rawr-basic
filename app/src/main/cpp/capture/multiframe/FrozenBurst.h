@@ -64,6 +64,8 @@ struct FrozenBurst {
     // Gain that puts the full-res luma on the merged image's exposure for the detail residual. 1 when the merge base is
     // the full-res frame (same exposure); the DCG-base route sets the measured ratio.
     float hybridResidualGain = 1.0f;
+    // Gain that puts the merged image into the full-res base's normalized units (1 when the base is the merge reference).
+    float hybridMergedGain = 1.0f;
     // Their per-frame Bayer sharpness (NaN: not measured), index-aligned with frames.
     std::vector<float> pressWindowScores;
     rawrcam::metadata::FrameMetadataSnapshot referenceMetadata{};
