@@ -3,19 +3,19 @@
 #include "hybrid_detail_common.glsl"
 
 // One 50 MP output strip:
-//   channel(q) = bilinear_cell(merged channel) + gain * alpha(q) * hp(q)
+//   channel(q) = bilinear_cell(merged channel) + alpha(q) * z(q)
 //   alpha = pow(motionWeight * hpVar/(hpVar+floor), alphaPower)
-// The detail is a luma term and the luma weights sum to 1, so adding it to the
-// site's own channel is the prototype's "add to Y, keep merge chroma" in the
-// CFA domain. outStrip holds only this strip's rows; hpImage and the motion map
-// are full-size, so p.stripY0 offsets the global row.
+// z is the solved detail field (hybrid_detail_solve.comp), not a scaled high-pass: there is no gain. The detail is a
+// luma term and the luma weights sum to 1, so adding it to the site's own channel is the prototype's "add to Y, keep
+// merge chroma" in the CFA domain. outStrip holds only this strip's rows; hpImage and the motion map are full-size, so
+// p.stripY0 offsets the global row.
 void main() {
     const ivec2 local = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(local, imageSize(outStrip)))) return;
 
     const ivec2 q = ivec2(local.x, local.y + int(p.stripY0));
     const ivec2 hpSize = imageSize(hpImage);
-    const float hp = imageLoad(hpImage, clampTo(q, hpSize)).r;
+    const float z = imageLoad(hpImage, clampTo(q, hpSize)).r;
     const float variance = hpVariance(q, hpSize);
     const float motion = sampleMotionAtOutput(q);
     const float motionWeight = exp(-(motion * motion) / max(p.tau * p.tau, 1.0e-12));
@@ -36,7 +36,7 @@ void main() {
     //    other pixel, which is the row-of-dots artefact.
     const float support = companionSupportAt(q);
     const float limit = max(supInfo.boundRel * max(merged, 0.0) + 2.0 * supInfo.noiseSd, 1.0e-6);
-    const float bounded = clamp(p.gain * alpha * hp * support, -limit, limit);
+    const float bounded = clamp(alpha * z * support, -limit, limit);
     const float value = clamp(merged + bounded, 0.0, 1.0);
 
     const float black = p.black[sitePhase(q)];

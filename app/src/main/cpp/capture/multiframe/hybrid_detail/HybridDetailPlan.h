@@ -4,15 +4,14 @@
 
 namespace rawrcam::capture::multiframe {
 
-// Detail gain applied by HybridDetailGpu (HybridDetailGpu::Params::detailGain).
-// Calibrated offline on 17U captures (tools/hybrid_detail_prototype.py): the
-// injected 50 MP high-pass is added at unit amplitude in the prototype, so this
-// is the extra strength the alpha map was tuned for before shipping.
-inline constexpr float kHybridDetailDefaultGain = 1.5f;
-// Accepted gain range. A gain of 0 keeps the merge's own (soft) high
-// frequencies; above 4 the base's single-frame noise dominates the merge.
-inline constexpr float kHybridDetailMinGain = 0.0f;
-inline constexpr float kHybridDetailMaxGain = 4.0f;
+// Strength of the detail fit (HybridDetailGpu::Params::fitLambda). The injection no longer scales a high-pass with a
+// gain: it solves (1 - lambda) z + lambda * G z = b for the detail field z, where b is the measured full-res/merged
+// residual (hybrid_detail_solve.comp). lambda in [0,1) says how far the fit sharpens: 0 passes the residual through,
+// larger values emphasise its high frequencies, and nothing is multiplied by an arbitrary constant.
+inline constexpr float kHybridDetailDefaultLambda = 0.5f;
+// Accepted range. 0 keeps the residual exactly; 0.95 is the most the solve can add before it starts to ring.
+inline constexpr float kHybridDetailMinLambda = 0.0f;
+inline constexpr float kHybridDetailMaxLambda = 0.95f;
 
 // Which outputs the hybrid detail stage produces: the 50 MP base DNG, the
 // 50 MP detail-injected merged DNG and the 50 MP JPEG. The injection itself only
@@ -22,19 +21,19 @@ inline constexpr float kHybridDetailMaxGain = 4.0f;
 // strips, and it keeps the 12.5 MP/50 MP strip pipeline untouched.
 struct HybridDetailPlan {
     bool inject = false;
-    float gain = kHybridDetailDefaultGain;
+    float lambda = kHybridDetailDefaultLambda;
 };
 
-inline float sanitizeHybridDetailGain(float gain) noexcept {
-    return (std::isfinite(gain) && gain >= kHybridDetailMinGain && gain <= kHybridDetailMaxGain)
-               ? gain
-               : kHybridDetailDefaultGain;
+inline float sanitizeHybridDetailLambda(float lambda) noexcept {
+    return (std::isfinite(lambda) && lambda >= kHybridDetailMinLambda && lambda <= kHybridDetailMaxLambda)
+               ? lambda
+               : kHybridDetailDefaultLambda;
 }
 
 inline HybridDetailPlan planHybridDetail(bool hybridSupport, bool hasBasePacked, bool enabled, bool stripMerge,
-                                         float gain) noexcept {
+                                         float lambda) noexcept {
     HybridDetailPlan plan{};
-    plan.gain = sanitizeHybridDetailGain(gain);
+    plan.lambda = sanitizeHybridDetailLambda(lambda);
     plan.inject = hybridSupport && hasBasePacked && enabled && !stripMerge;
     return plan;
 }

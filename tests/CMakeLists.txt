@@ -361,7 +361,7 @@ set(HYBRID_DETAIL_SHADER_DIR "${APP}/capture/multiframe/hybrid_detail/shaders")
 set(HYBRID_DETAIL_EMBED_DEPENDS
   "${RAWR_ROOT}/native/shader_common/shaders/cfa_common.glsl"
   "${HYBRID_DETAIL_SHADER_DIR}/hybrid_detail_common.glsl")
-foreach(HYBRID_DETAIL_PASS motion blur hp stats apply)
+foreach(HYBRID_DETAIL_PASS motion blur hp solve stats apply)
   embed_spirv(hybrid_detail_${HYBRID_DETAIL_PASS}
     "${HYBRID_DETAIL_SHADER_DIR}/hybrid_detail_${HYBRID_DETAIL_PASS}.comp"
     hybrid_detail_${HYBRID_DETAIL_PASS}_spv
@@ -374,6 +374,7 @@ rawr_test(hybrid_detail_check native/hybrid_detail_check.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/generated/hybrid_detail_motion.h"
   "${CMAKE_CURRENT_BINARY_DIR}/generated/hybrid_detail_blur.h"
   "${CMAKE_CURRENT_BINARY_DIR}/generated/hybrid_detail_hp.h"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/hybrid_detail_solve.h"
   "${CMAKE_CURRENT_BINARY_DIR}/generated/hybrid_detail_stats.h"
   "${CMAKE_CURRENT_BINARY_DIR}/generated/hybrid_detail_apply.h")
 target_include_directories(hybrid_detail_check PRIVATE

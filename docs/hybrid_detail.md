@@ -686,6 +686,29 @@ on a low-contrast tile can pick a wrong shift; a larger window needs a bigger sh
 regularisation term). Device result at N=3: no crash, DNG written, `dotty` ~1e-07. Whether detail now reads natural
 is for the user to judge.
 
+### The detail fit replaces the gain (implemented)
+
+The arbitrary `detailGain = 1.5` is gone. The injection no longer scales a high-pass; it solves for a detail field the
+way Rexturation's `rx_fit.comp` does:
+
+```
+b = mean(aligned full-res luma) - merged luma            (hybrid_detail_hp.comp)
+A z = b,  A = (1 - lambda) I + lambda * G                (hybrid_detail_solve.comp)
+z <- z + omega / diag(A) * (b - A z)                     (2 over-relaxed Jacobi steps)
+out = merged + alpha * z * support,  |step| <= 0.12*value + 2*noiseSd
+```
+
+- `b` uses the merged image as the guide, so it is the structure the merge lost rather than the base's own high-pass.
+- `lambda` in [0, 1) replaces the gain: 0 passes the residual through, larger values emphasise its high frequencies.
+  `omega = 1.0`, `delta = 0.05`. Runtime override: `debug.rawr.hybrid_detail_lambda` (default 0.5).
+- The step bound and support gate stay as they were. The solve adds one full-res scratch image (binding 10) and two
+  submissions; `apply` itself got cheaper (~49 ms against ~120 ms at N=1).
+
+Measured on the 17U at N=3 (`HYBRID_BURST support=17 fullRes=3`, `lambda=0.50 frames=3`): no crash, DNG written.
+`tmp/ui/sharpness_check.py`, injected vs its own base: detail ratio **0.29** (was 0.16 at N=1 and 0.05–0.08 when the
+unaligned frames were averaged), `dotty` **1.49e-07**. The `detail` metric still counts the base's own noise, so this
+is supporting evidence, not proof — the final check is visual.
+
 ### What changes vs today
 
 | | today | plan |

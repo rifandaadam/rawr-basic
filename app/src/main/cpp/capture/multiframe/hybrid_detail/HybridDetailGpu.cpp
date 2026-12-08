@@ -12,6 +12,7 @@
 #include "hybrid_detail_blur.h"
 #include "hybrid_detail_hp.h"
 #include "hybrid_detail_motion.h"
+#include "hybrid_detail_solve.h"
 #include "hybrid_detail_stats.h"
 
 namespace rawrcam::capture::multiframe::hybrid_detail {
@@ -85,19 +86,20 @@ void HybridDetailGpu::initialize(VkPhysicalDevice physical, VkDevice device, std
     queueFamily_ = queueFamily;
     submit_ = std::move(submit);
 
-    // 0..5 storage images, 6..8 storage buffers (histograms, support), 9 the SupportInfo uniform block.
-    VkDescriptorSetLayoutBinding bindings[10]{};
-    for (std::uint32_t i = 0; i < 10; ++i) {
+    // 0..5 storage images, 6..8 storage buffers (histograms, support), 9 the SupportInfo uniform block, 10 the solve
+    // scratch image.
+    VkDescriptorSetLayoutBinding bindings[11]{};
+    for (std::uint32_t i = 0; i < 11; ++i) {
         bindings[i].binding = i;
         bindings[i].descriptorType = i == 9   ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
-                                     : i >= 6 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
-                                              : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+                                     : i >= 6 && i <= 8 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+                                                        : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
         bindings[i].descriptorCount = 1;
         bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutInfo.bindingCount = 10;
+    layoutInfo.bindingCount = 11;
     layoutInfo.pBindings = bindings;
     check(vkCreateDescriptorSetLayout(device_, &layoutInfo, nullptr, &descriptorLayout_), "hybrid detail descriptor layout");
 
@@ -138,8 +140,9 @@ void HybridDetailGpu::initialize(VkPhysicalDevice physical, VkDevice device, std
     makePipeline(hybrid_detail_hp_spv, hybrid_detail_hp_spv_size, &hpPipeline_);
     makePipeline(hybrid_detail_stats_spv, hybrid_detail_stats_spv_size, &statsPipeline_);
     makePipeline(hybrid_detail_apply_spv, hybrid_detail_apply_spv_size, &applyPipeline_);
+    makePipeline(hybrid_detail_solve_spv, hybrid_detail_solve_spv_size, &solvePipeline_);
 
-    VkDescriptorPoolSize poolSizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 6},
+    VkDescriptorPoolSize poolSizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 7},
                                         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3},
                                         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}};
     VkDescriptorPoolCreateInfo poolInfo{};
@@ -280,6 +283,8 @@ void HybridDetailGpu::ensureResources(const Params& params, std::uint32_t layers
     createImage(VK_FORMAT_R16_UINT, baseWidth_, baseHeight_, layers_, storage | VK_IMAGE_USAGE_TRANSFER_DST_BIT, base_,
                 baseMemory_, baseView_);
     createImage(VK_FORMAT_R16_SFLOAT, baseWidth_, baseHeight_, 1u, storage, hp_, hpMemory_, hpView_);
+    createImage(VK_FORMAT_R16_SFLOAT, baseWidth_, baseHeight_, 1u, storage, solveScratch_, solveScratchMemory_,
+                solveScratchView_);
     const std::uint32_t cellWidth = mergedWidth_ / 2, cellHeight = mergedHeight_ / 2;
     createImage(VK_FORMAT_R16_SFLOAT, cellWidth, cellHeight, 1u, storage, motionA_, motionAMemory_, motionAView_);
     createImage(VK_FORMAT_R16_SFLOAT, cellWidth, cellHeight, 1u, storage, motionB_, motionBMemory_, motionBView_);
@@ -359,6 +364,10 @@ void HybridDetailGpu::uploadSupport(const Params& params, std::uint32_t frameCou
         block->noiseSd = params.noiseSd;
         block->frameCount = std::max(1u, frameCount);
         block->frameInv = 1.0f / float(std::max(1u, frameCount));
+        block->fitLambda = params.fitLambda;
+        block->fitOmega = params.fitOmega;
+        block->fitDelta = params.fitDelta;
+        block->firstPass = 0u;
     }
 }
 
@@ -402,6 +411,9 @@ void HybridDetailGpu::bindDescriptors(VkImageView mergedView) {
     VkDescriptorImageInfo outInfo{};
     outInfo.imageView = outView_;
     outInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    VkDescriptorImageInfo solveInfo{};
+    solveInfo.imageView = solveScratchView_;
+    solveInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
     VkDescriptorBufferInfo hist0{};
     hist0.buffer = histograms_;
     hist0.offset = 0;
@@ -420,7 +432,7 @@ void HybridDetailGpu::bindDescriptors(VkImageView mergedView) {
     info.offset = 0;
     info.range = sizeof(SupportInfoBlock);
 
-    VkWriteDescriptorSet writes[10]{};
+    VkWriteDescriptorSet writes[11]{};
     const VkDescriptorImageInfo* images[6] = {&mergedInfo, &baseInfo, &hpInfo, &motionAInfo, &motionBInfo, &outInfo};
     for (std::uint32_t i = 0; i < 6; ++i) {
         writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -450,7 +462,13 @@ void HybridDetailGpu::bindDescriptors(VkImageView mergedView) {
     writes[9].descriptorCount = 1;
     writes[9].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     writes[9].pBufferInfo = &info;
-    vkUpdateDescriptorSets(device_, 10, writes, 0, nullptr);
+    writes[10].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[10].dstSet = descriptorSet_;
+    writes[10].dstBinding = 10;
+    writes[10].descriptorCount = 1;
+    writes[10].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    writes[10].pImageInfo = &solveInfo;
+    vkUpdateDescriptorSets(device_, 11, writes, 0, nullptr);
 }
 
 void HybridDetailGpu::releasePipeline() noexcept {
@@ -463,6 +481,7 @@ void HybridDetailGpu::releasePipeline() noexcept {
     destroyPipeline(hpPipeline_);
     destroyPipeline(statsPipeline_);
     destroyPipeline(applyPipeline_);
+    destroyPipeline(solvePipeline_);
     if (descriptorPool_) vkDestroyDescriptorPool(device_, descriptorPool_, nullptr);
     descriptorPool_ = VK_NULL_HANDLE;
     descriptorSet_ = VK_NULL_HANDLE;
@@ -510,15 +529,15 @@ void HybridDetailGpu::releaseGeometry() noexcept {
     base_ = VK_NULL_HANDLE;
     if (baseMemory_) vkFreeMemory(device_, baseMemory_, nullptr);
     baseMemory_ = VK_NULL_HANDLE;
-    for (auto* pair : {&hpView_, &motionAView_, &motionBView_, &outView_}) {
+    for (auto* pair : {&hpView_, &solveScratchView_, &motionAView_, &motionBView_, &outView_}) {
         if (*pair) vkDestroyImageView(device_, *pair, nullptr);
         *pair = VK_NULL_HANDLE;
     }
-    for (auto* pair : {&hp_, &motionA_, &motionB_, &out_}) {
+    for (auto* pair : {&hp_, &solveScratch_, &motionA_, &motionB_, &out_}) {
         if (*pair) vkDestroyImage(device_, *pair, nullptr);
         *pair = VK_NULL_HANDLE;
     }
-    for (auto* pair : {&hpMemory_, &motionAMemory_, &motionBMemory_, &outMemory_}) {
+    for (auto* pair : {&hpMemory_, &solveScratchMemory_, &motionAMemory_, &motionBMemory_, &outMemory_}) {
         if (*pair) vkFreeMemory(device_, *pair, nullptr);
         *pair = VK_NULL_HANDLE;
     }
@@ -681,7 +700,6 @@ bool HybridDetailGpu::run(const std::vector<FrameRef>& frames, const Params& par
         for (std::uint32_t i = 0; i < 4; ++i) push.black[i] = params.blackByPhase[i];
         push.white = params.whiteLevel;
         push.codeScale = params.codeScale;
-        push.gain = params.detailGain;
         push.alphaPower = params.alphaPower;
         push.denoiseRange = params.denoiseRange;
         push.sigma = params.sigma;
@@ -692,13 +710,14 @@ bool HybridDetailGpu::run(const std::vector<FrameRef>& frames, const Params& par
         Stats stats{};
         const auto begin = std::chrono::steady_clock::now();
 
-        // Pass 1: motion gate, high-pass of the base, and the statistics that
-        // calibrate floor/tau. All three land in device images; only the
-        // histograms come back to the host.
+        // Pass 1: build the detail target b (aligned full-res luma - merged luma) and the motion gate, then solve b into
+        // the detail field z with over-relaxed Jacobi steps. Everything stays on device; only the histograms come back.
         beginCommand();
         uploadFrames(frames);
         bindDescriptors(mergedView);
         transition(hp_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_WRITE_BIT,
+                   VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, true);
+        transition(solveScratch_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_WRITE_BIT,
                    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, true);
         transition(motionA_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_WRITE_BIT,
                    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, true);
@@ -722,9 +741,31 @@ bool HybridDetailGpu::run(const std::vector<FrameRef>& frames, const Params& par
         dispatch(blurPipeline_, groupsCellX, groupsCellY, blurred);
         barrier(VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, motionA_);
+        submitAndWait();
 
+        // Solve z: two over-relaxed Jacobi steps. The first starts from z = 0 and writes the scratch; the second reads the
+        // scratch and writes the final field back into hp_, which the apply pass reads. firstPass rides the UBO, so the
+        // two steps are separate submissions.
+        const auto setFirstPass = [&](bool first) {
+            if (supportInfoMapped_)
+                static_cast<SupportInfoBlock*>(supportInfoMapped_)->firstPass = first ? 1u : 0u;
+        };
+        setFirstPass(true);
+        beginCommand();
+        bindDescriptors(mergedView);
+        dispatch(solvePipeline_, groupsBaseX, groupsBaseY, push);
+        submitAndWait();
+        setFirstPass(false);
+        beginCommand();
+        bindDescriptors(mergedView);
+        dispatch(solvePipeline_, groupsBaseX, groupsBaseY, push);
+        submitAndWait();
+
+        // Statistics on the solved field (floor and tau calibrate the alpha gate).
         Push measured = push;
         measured.mode = 0;
+        beginCommand();
+        bindDescriptors(mergedView);
         clearHistograms();
         dispatch(statsPipeline_, groupsBaseX, groupsBaseY, measured);
         hostVisibleBarrier();

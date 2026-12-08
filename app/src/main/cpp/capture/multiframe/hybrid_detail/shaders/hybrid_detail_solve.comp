@@ -1,0 +1,54 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "hybrid_detail_common.glsl"
+
+// One over-relaxed Jacobi step for the detail field, as Rexture's rx_fit.comp does:
+//   (1 - lambda) z + lambda * G z = b
+//   z <- z + omega / diag(A) * (b - A z)
+// where G is a Gaussian (the guide's low-pass) and diag(A) = (1 - lambda) + lambda * G(0). No gain multiplies the
+// detail: b is the measured full-res/merged residual, and the solve decides how much of it to keep. lambda in [0,1):
+// 0 passes b through unchanged, larger values emphasise the high frequencies; omega < 2 for stability.
+//
+// Two steps are run: the first starts from z = 0 (firstPass) and writes the scratch image, the second reads the scratch
+// and writes the result back into hpImage, where the apply pass reads it as the detail to add.
+layout(binding = 10, r16f) uniform image2D zScratch;
+
+const int kGuideRadius = 2;
+const float kGuideSigma = 2.0;
+
+float guideWeight(int dx, int dy) {
+    return exp(-float(dx * dx + dy * dy) / (2.0 * kGuideSigma * kGuideSigma));
+}
+
+void main() {
+    const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 size = imageSize(hpImage);
+    if (any(greaterThanEqual(q, size))) return;
+
+    const float b = imageLoad(hpImage, q).r;
+    const bool first = supInfo.firstPass != 0u;
+
+    float gz = 0.0;
+    float weightSum = 0.0;
+    for (int dy = -kGuideRadius; dy <= kGuideRadius; ++dy) {
+        for (int dx = -kGuideRadius; dx <= kGuideRadius; ++dx) {
+            const float w = guideWeight(dx, dy);
+            const float z = first ? 0.0 : imageLoad(zScratch, clampTo(q + ivec2(dx, dy), size)).r;
+            gz += w * z;
+            weightSum += w;
+        }
+    }
+    gz /= max(weightSum, 1.0e-6);
+
+    const float z = first ? 0.0 : imageLoad(zScratch, q).r;
+    const float lambda = clamp(supInfo.fitLambda, 0.0, 0.999);
+    const float diag = (1.0 - lambda) + lambda * (guideWeight(0, 0) / max(weightSum, 1.0e-6)) + supInfo.fitDelta;
+    const float residual = b - ((1.0 - lambda) * z + lambda * gz);
+    const float step = supInfo.fitOmega / diag * residual;
+    const float zNext = z + step;
+
+    // The first step has no valid previous z to preserve; its whole output goes to the scratch. The second writes the
+    // final field where the apply pass reads it. hpImage is only read at q here, so writing q is race-free.
+    if (first) imageStore(zScratch, q, vec4(zNext));
+    else imageStore(hpImage, q, vec4(zNext));
+}

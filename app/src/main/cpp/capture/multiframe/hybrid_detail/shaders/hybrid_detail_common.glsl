@@ -37,10 +37,16 @@ layout(binding = 9, std140) uniform SupportInfo {
     // Step limiter, Rexture's kStepBoundRel: |step| <= boundRel * value + 2 * noiseSd.
     float boundRel;
     float noiseSd;
-    // Full-res frames in the injection: their count, and 1/count so the accumulated high-pass is their mean.
+    // Full-res frames in the injection: their count, and 1/count so the accumulated residual is their mean.
     uint frameCount;
     float frameInv;
-    float _pad;
+    // Detail fit (rx_fit.comp): z solves (1 - lambda) z + lambda * G z = b, over-relaxed by omega, diagonal damped by
+    // delta. lambda in [0,1): 0 passes the residual through, larger values emphasise its high frequencies. firstPass
+    // makes the first Jacobi step start from z = 0.
+    float fitLambda;
+    float fitOmega;
+    float fitDelta;
+    uint firstPass;
 } supInfo;
 
 // Must match HybridDetailGpu.cpp's Push exactly. All members are scalars or
@@ -179,6 +185,12 @@ float mergedCellChannelAtOutput(ivec2 q, int channel) {
     const float c = mergedCellChannel(ivec2(i0.x, i1.y), channel);
     const float d = mergedCellChannel(i1, channel);
     return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
+
+// Merged luma at a full-size base coordinate: the guide the detail fit refines toward the full-res frames.
+float mergedLumaAtOutput(ivec2 q) {
+    return 0.299 * mergedCellChannelAtOutput(q, 0) + 0.587 * mergedCellChannelAtOutput(q, 1) +
+           0.114 * mergedCellChannelAtOutput(q, 2);
 }
 
 // Blurred |merged - base| at a full-size base coordinate (blur ends in motionA).

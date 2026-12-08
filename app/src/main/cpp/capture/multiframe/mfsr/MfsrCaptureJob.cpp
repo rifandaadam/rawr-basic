@@ -83,20 +83,20 @@ void vkCheck(VkResult r, const char* what) {
 }
 
 // `debug.rawr.hybrid_detail=0` turns the 50 MP detail injection off (A/B against
-// the plain 12.5 MP merge); `debug.rawr.hybrid_detail_gain` overrides the gain.
+// the plain 12.5 MP merge); `debug.rawr.hybrid_detail_lambda` overrides the fit strength.
 HybridDetailPlan hybridDetailPlanFor(const FrozenBurst& burst, bool stripMerge) {
     char value[PROP_VALUE_MAX] = {};
     bool enabled = true;
     if (__system_property_get("debug.rawr.hybrid_detail", value) > 0) enabled = std::strcmp(value, "0") != 0;
     value[0] = '\0';
-    float gain = kHybridDetailDefaultGain;
-    if (__system_property_get("debug.rawr.hybrid_detail_gain", value) > 0) {
+    float lambda = kHybridDetailDefaultLambda;
+    if (__system_property_get("debug.rawr.hybrid_detail_lambda", value) > 0) {
         char* end = nullptr;
         const float parsed = std::strtof(value, &end);
-        if (end && end != value) gain = parsed;  // unparsable keeps the default
+        if (end && end != value) lambda = parsed;  // unparsable keeps the default
     }
     return planHybridDetail(burst.hybridSupport, burst.hybridBasePacked && !burst.hybridBasePacked->empty(), enabled,
-                            stripMerge, gain);
+                            stripMerge, lambda);
 }
 
 // /proc MemAvailable; 0 when unreadable (callers log it, never gate on 0).
@@ -758,7 +758,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                     rawrcam::geometry::reorderRggbByCode(hybridBaseMeta->blackLevelPhysicalRggb, ctx.cfa);
                 params.whiteLevel = hybridBaseMeta->effectiveWhiteLevel;
                 params.codeScale = rawr::raw_multiframe_output::sixteenBitCodeScale(params.whiteLevel);
-                params.detailGain = hybridPlan.gain;
+                params.fitLambda = hybridPlan.lambda;
                 // Single-frame noise SD of the merged image, normalized units, at 18% gray. The noise profile is fitted in
                 // the merge's own normalized space, so sigma = sqrt(slope * v + offset). The apply pass uses it as the
                 // Rexture-style step bound (boundRel * value + 2 * noiseSd), which stops the injection from overshooting
@@ -826,9 +826,9 @@ void MfsrCaptureJob::runStages(Published& published) {
                 rawrcam::capture::keepCroppedEdges(*detailFrame);
                 for (auto& black : detailFrame->metadata.blackLevelPhysicalRggb) black *= params.codeScale;
                 detailFrame->metadata.effectiveWhiteLevel *= params.codeScale;
-                LOGI("MULTIFRAME_HYBRID_DETAIL gain=%.2f raw=%ux%u merged=%ux%u ms=%.1f", hybridPlan.gain,
-                     detailFrame->width, detailFrame->height, params.mergedWidth, params.mergedHeight,
-                     wallMs(detailBegin));
+                LOGI("MULTIFRAME_HYBRID_DETAIL lambda=%.2f frames=%zu raw=%ux%u merged=%ux%u ms=%.1f",
+                     params.fitLambda, job->hybridFullFrames.size(), detailFrame->width, detailFrame->height,
+                     params.mergedWidth, params.mergedHeight, wallMs(detailBegin));
             } catch (const std::exception& e) {
                 LOGE("MULTIFRAME_HYBRID_DETAIL_FAIL %s", e.what());
                 detailFrame.reset();

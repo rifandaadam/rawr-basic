@@ -30,7 +30,6 @@ struct Params {
     float codeScale = 1.0f;
     float sigma = 2.0f;
     float alphaPower = 0.7f;
-    float detailGain = 1.5f;
     float floorFactor = 0.1f;
     float denoiseRange = 0.02f;
     float motionPercentile = 0.75f;
@@ -47,6 +46,12 @@ struct Params {
     std::uint32_t supportHeight = 0;
     // Frames a tile needs to count as fully supported; support / supportFull is the 0..1 share.
     float supportFull = 1.0f;
+    // Detail fit (Rexturation's rx_fit): z solves (1 - lambda) z + lambda * G z = b, over-relaxed by omega, diagonal
+    // damped by delta. lambda in [0,1) replaces the old gain: 0 passes the measured residual through, larger values
+    // emphasise its high frequencies. omega must stay below 2 for stability.
+    float fitLambda = 0.5f;
+    float fitOmega = 1.0f;
+    float fitDelta = 0.05f;
 };
 
 struct Stats {
@@ -143,6 +148,7 @@ class HybridDetailGpu final {
     VkPipeline hpPipeline_ = VK_NULL_HANDLE;
     VkPipeline statsPipeline_ = VK_NULL_HANDLE;
     VkPipeline applyPipeline_ = VK_NULL_HANDLE;
+    VkPipeline solvePipeline_ = VK_NULL_HANDLE;
 
     VkImage base_ = VK_NULL_HANDLE;
     VkDeviceMemory baseMemory_ = VK_NULL_HANDLE;
@@ -150,6 +156,10 @@ class HybridDetailGpu final {
     VkImage hp_ = VK_NULL_HANDLE;
     VkDeviceMemory hpMemory_ = VK_NULL_HANDLE;
     VkImageView hpView_ = VK_NULL_HANDLE;
+    // Binding 10: the Jacobi solve's scratch (z). The final step writes back into hp_, which the apply pass reads as z.
+    VkImage solveScratch_ = VK_NULL_HANDLE;
+    VkDeviceMemory solveScratchMemory_ = VK_NULL_HANDLE;
+    VkImageView solveScratchView_ = VK_NULL_HANDLE;
     VkImage motionA_ = VK_NULL_HANDLE;
     VkDeviceMemory motionAMemory_ = VK_NULL_HANDLE;
     VkImageView motionAView_ = VK_NULL_HANDLE;
@@ -172,7 +182,7 @@ class HybridDetailGpu final {
     VkDeviceMemory histogramsMemory_ = VK_NULL_HANDLE;
     void* histogramsMapped_ = nullptr;
     VkDeviceSize histogramsBytes_ = 0;
-    // Binding 9, as hybrid_detail_common.glsl declares SupportInfo. std140: three 16-byte rows, 32 bytes total.
+    // Binding 9, as hybrid_detail_common.glsl declares SupportInfo. std140: three 16-byte rows, 48 bytes total.
     struct SupportInfoBlock {
         std::uint32_t supportW;
         std::uint32_t supportH;
@@ -181,9 +191,13 @@ class HybridDetailGpu final {
         float noiseSd;
         std::uint32_t frameCount;
         float frameInv;
+        float fitLambda;
+        float fitOmega;
+        float fitDelta;
+        std::uint32_t firstPass;
         float pad;
     };
-    static_assert(sizeof(SupportInfoBlock) == 32, "SupportInfo must match the std140 block");
+    static_assert(sizeof(SupportInfoBlock) == 48, "SupportInfo must match the std140 block");
     VkBuffer supportInfo_ = VK_NULL_HANDLE;
     VkDeviceMemory supportInfoMemory_ = VK_NULL_HANDLE;
     void* supportInfoMapped_ = nullptr;
