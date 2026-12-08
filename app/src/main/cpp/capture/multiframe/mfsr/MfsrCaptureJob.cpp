@@ -759,6 +759,37 @@ void MfsrCaptureJob::runStages(Published& published) {
                 params.whiteLevel = hybridBaseMeta->effectiveWhiteLevel;
                 params.codeScale = rawr::raw_multiframe_output::sixteenBitCodeScale(params.whiteLevel);
                 params.detailGain = hybridPlan.gain;
+                // Single-frame noise SD of the merged image, normalized units, at 18% gray. The noise profile is fitted in
+                // the merge's own normalized space, so sigma = sqrt(slope * v + offset). The apply pass uses it as the
+                // Rexture-style step bound (boundRel * value + 2 * noiseSd), which stops the injection from overshooting
+                // by more than a few noise SDs at steep edges, where the dots came from.
+                if (mergeResult->noiseEstimated) {
+                    float sum = 0.0f;
+                    for (std::size_t k = 0; k < params.blackByPhase.size(); ++k)
+                        sum += std::sqrt(std::max(0.0f, mergeResult->estimatedNoise.slopeBySite[k] * 0.18f +
+                                                             mergeResult->estimatedNoise.offsetBySite[k]));
+                    params.noiseSd = sum / float(params.blackByPhase.size());
+                }
+                LOGI("MULTIFRAME_HYBRID_DETAIL_LIMIT boundRel=%.3f noiseSd=%.5f", params.stepBoundRel, params.noiseSd);
+                if (!mergeResult->tileSupport.empty()) {
+                    params.support = mergeResult->tileSupport.data();
+                    params.supportWidth = mergeResult->tileSupportWidth;
+                    params.supportHeight = mergeResult->tileSupportHeight;
+                    params.supportFull = mergeResult->tileSupportFull;
+                    LOGI("MULTIFRAME_HYBRID_DETAIL_SUPPORT tiles=%ux%u full=%.0f", params.supportWidth,
+                         params.supportHeight, params.supportFull);
+                    float sMin = 1.0f, sMax = 0.0f;
+                    double sSum = 0.0;
+                    for (float s : mergeResult->tileSupport) {
+                        const float share = params.supportFull > 0.0f ? s / params.supportFull : 1.0f;
+                        sMin = std::min(sMin, share);
+                        sMax = std::max(sMax, share);
+                        sSum += double(share);
+                    }
+                    const double sMean = mergeResult->tileSupport.empty() ? 1.0
+                                                                         : sSum / double(mergeResult->tileSupport.size());
+                    LOGI("MULTIFRAME_HYBRID_DETAIL_SUPPORT_STATS share mean=%.3f min=%.3f max=%.3f", sMean, sMin, sMax);
+                }
                 rawrcam::capture::multiframe::hybrid_detail::Result result;
                 const auto detailBegin = std::chrono::steady_clock::now();
                 const bool ok = detail.run(job->hybridBasePacked->data(), params, mergeResult->output,

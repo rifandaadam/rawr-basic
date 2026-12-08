@@ -35,6 +35,18 @@ struct Params {
     float denoiseRange = 0.02f;
     float motionPercentile = 0.75f;
     bool denoiseBase = true;
+    // Step limiter, from Rexture's detail fit: the step may not exceed stepBoundRel * value + 2 * noiseSd, noiseSd being
+    // the base's single-frame noise in normalized units. These ride the SupportInfo uniform block because the push block
+    // may not grow past 84 bytes: the Adreno driver refuses the pipeline beyond that.
+    float stepBoundRel = 0.12f;
+    float noiseSd = 0.0f;
+    // Companion support from the merge (frames that merged per tile). nullptr disables the limiter, which is also what a
+    // route that never measured support gets.
+    const float* support = nullptr;
+    std::uint32_t supportWidth = 0;
+    std::uint32_t supportHeight = 0;
+    // Frames a tile needs to count as fully supported; support / supportFull is the 0..1 share.
+    float supportFull = 1.0f;
 };
 
 struct Stats {
@@ -87,6 +99,8 @@ class HybridDetailGpu final {
     void releasePipeline() noexcept;
     std::uint32_t memoryType(std::uint32_t bits, VkMemoryPropertyFlags flags) const;
     void uploadBase(const std::uint8_t* packed, std::uint32_t width, std::uint32_t height);
+    // Copy the run's support map and its geometry into bindings 8 and 9. Must run before bindDescriptors.
+    void uploadSupport(const Params& params);
     void transition(VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout, VkAccessFlags src,
                     VkAccessFlags dst, VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage, bool init);
     void barrier(VkAccessFlags src, VkAccessFlags dst, VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage,
@@ -150,6 +164,29 @@ class HybridDetailGpu final {
     VkDeviceMemory histogramsMemory_ = VK_NULL_HANDLE;
     void* histogramsMapped_ = nullptr;
     VkDeviceSize histogramsBytes_ = 0;
+    // Binding 9, as hybrid_detail_common.glsl declares SupportInfo. Must stay std140-compatible (16 bytes here).
+    struct SupportInfoBlock {
+        std::uint32_t supportW;
+        std::uint32_t supportH;
+        float supportFull;
+        float boundRel;
+        float noiseSd;
+        float pad0, pad1, pad2;
+    };
+    static_assert(sizeof(SupportInfoBlock) == 32, "SupportInfo must match the std140 block");
+    VkBuffer supportInfo_ = VK_NULL_HANDLE;
+    VkDeviceMemory supportInfoMemory_ = VK_NULL_HANDLE;
+    void* supportInfoMapped_ = nullptr;
+    // Binding 8: the merge's per-tile support; noSupportBuffer_ keeps the descriptor valid when a run has none.
+    VkBuffer supportBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory supportMemory_ = VK_NULL_HANDLE;
+    void* supportMapped_ = nullptr;
+    VkDeviceSize supportBytes_ = 0;
+    VkBuffer noSupportBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory noSupportMemory_ = VK_NULL_HANDLE;
+    // The run's support geometry, so bindDescriptors never depends on state written later.
+    std::uint32_t supportWidth_ = 0;
+    std::uint32_t supportHeight_ = 0;
 
     std::uint32_t baseWidth_ = 0;
     std::uint32_t baseHeight_ = 0;

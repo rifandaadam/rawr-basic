@@ -682,18 +682,19 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
     timings.chunkWaitMs = chunkStats_.chunkWaitMs;
     timings.chunkGpuMs = chunkStats_.chunkGpuMs;
     const auto& out = arena_.image("linear_output");
-    BurstRunResult result{ref,
-                          std::uint32_t(frames.size()),
-                          out.image,
-                          out.view,
-                          out.format,
-                          out.extent,
-                          arena_.physicalImageBytes(),
-                          arena_.physicalBufferBytes(),
-                          1u + companions,
-                          resourcesReused_,
-                          pipelineCacheReused_,
-                          timings};
+    BurstRunResult result{};
+    result.referenceIndex = ref;
+    result.frameCount = std::uint32_t(frames.size());
+    result.output = out.image;
+    result.outputView = out.view;
+    result.outputFormat = out.format;
+    result.outputExtent = out.extent;
+    result.physicalImageBytes = arena_.physicalImageBytes();
+    result.physicalBufferBytes = arena_.physicalBufferBytes();
+    result.submissionCount = 1u + companions;
+    result.resourcesReused = resourcesReused_;
+    result.pipelineCacheReused = pipelineCacheReused_;
+    result.timings = timings;
     result.noiseEstimated = noiseFitted;
     if (noiseFitted) result.estimatedNoise = *merge_.sensorNoiseProfile;
     return result;
@@ -805,6 +806,9 @@ BurstRunResult AndroidBurstCoordinator::runHdrPlusFrequency(const std::vector<Bu
     float gateMismatchMean = 0.0f, gateMismatchMin = 0.0f, gateMismatchMax = 0.0f;
     std::uint32_t companions = 0;
     float effectiveFrames = 0.0f;
+    std::vector<float> tileSupport;
+    std::uint32_t tileSupportWidth = 0, tileSupportHeight = 0;
+    float tileSupportFull = 0.0f;
     for (std::uint32_t pass = 0; pass < 4u; ++pass) {
         recorder.beginPass(pass);
         const bool initializeLayouts = !layoutsInitialized_;
@@ -927,6 +931,14 @@ BurstRunResult AndroidBurstCoordinator::runHdrPlusFrequency(const std::vector<Bu
             const std::size_t count = std::size_t(tiles.first) * tiles.second;
             for (std::size_t t = 0; t < count; ++t) inverse += 1.0 / (1.0 + double(std::max(acc[t], 0.0f)));
             effectiveFrames = count ? float(double(count) / inverse) : 0.0f;
+            // Keep the tile map itself for the detail injection: 1 + frames merged is the support the gate left there.
+            if (acc && count > 0u) {
+                tileSupport.resize(count);
+                for (std::size_t t = 0; t < count; ++t) tileSupport[t] = 1.0f + std::max(acc[t], 0.0f);
+                tileSupportWidth = tiles.first;
+                tileSupportHeight = tiles.second;
+                tileSupportFull = float(frameCount);
+            }
         }
         timings.finalizeMs += gpuOrWall(executeChunk(15u, ref, 2u, [&] {
             recordTimestamp(0u);
@@ -948,20 +960,25 @@ BurstRunResult AndroidBurstCoordinator::runHdrPlusFrequency(const std::vector<Bu
     timings.chunkGpuMs = chunkStats_.chunkGpuMs;
     const auto& out = arena_.image("hdrp_output");
     const auto& cfa = arena_.image("hdrp_cfa");
-    BurstRunResult result{ref,
-                          frameCount,
-                          out.image,
-                          out.view,
-                          out.format,
-                          out.extent,
-                          arena_.physicalImageBytes(),
-                          arena_.physicalBufferBytes(),
-                          4u * (2u + companions * 2u) + 1u,
-                          resourcesReused_,
-                          pipelineCacheReused_,
-                          timings};
+    BurstRunResult result{};
+    result.referenceIndex = ref;
+    result.frameCount = frameCount;
+    result.output = out.image;
+    result.outputView = out.view;
+    result.outputFormat = out.format;
+    result.outputExtent = out.extent;
+    result.physicalImageBytes = arena_.physicalImageBytes();
+    result.physicalBufferBytes = arena_.physicalBufferBytes();
+    result.submissionCount = 4u * (2u + companions * 2u) + 1u;
+    result.resourcesReused = resourcesReused_;
+    result.pipelineCacheReused = pipelineCacheReused_;
+    result.timings = timings;
     result.cfaImage = cfa.image;
     result.cfaView = cfa.view;
+    result.tileSupport = std::move(tileSupport);
+    result.tileSupportWidth = tileSupportWidth;
+    result.tileSupportHeight = tileSupportHeight;
+    result.tileSupportFull = tileSupportFull;
     result.noiseEstimated = noiseFitted;
     if (noiseFitted) result.estimatedNoise = fittedNoise;
     result.noisePairGain = lastPairGain_;

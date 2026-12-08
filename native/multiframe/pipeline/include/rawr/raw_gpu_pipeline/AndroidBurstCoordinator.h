@@ -83,6 +83,14 @@ struct BurstRunResult {
     // HDR+ Quality: frames' worth of averaging the merged image actually got (harmonic mean over tiles of 1 + frames that
     // merged). Frames gated out of moving tiles do not count, so it is below frameCount when the scene moved; 0 = not reported.
     float effectiveFrames = 0.0f;
+    // Per merge tile, 1 + the frames that merged there (1 = reference only, i.e. every companion was gated out). The
+    // hybrid route hands this to the detail injection as Rexture's ds/DS_FULL: a tile the merge rejected receives no
+    // injected detail. Empty when the run did not report it.
+    std::vector<float> tileSupport;
+    std::uint32_t tileSupportWidth = 0;
+    std::uint32_t tileSupportHeight = 0;
+    // Frame count the tiles are measured against, so support / tileSupportFull is the 0..1 share.
+    float tileSupportFull = 0.0f;
 };
 // Synchronous correctness executor. The app runs it on a background worker while
 // borrowing pinned RAW16 images from RawImageRing. It uses the app's existing Vulkan queue via Submit.

@@ -25,7 +25,19 @@ void main() {
     const int channel = siteChannel(q);
     const int rgbIndex = channel == 0 ? 0 : (channel == 3 ? 2 : 1);
     const float merged = mergedCellChannelAtOutput(q, rgbIndex);
-    const float value = clamp(merged + p.gain * alpha * hp, 0.0, 1.0);
+
+    // Two limits taken from Rexture's detail fit (rx_fit.comp), both aimed at the dot pattern the injection showed:
+    //
+    // 1. Support: a tile where the merge's gate rejected the companions gets no injection, growing to full support. This
+    //    is rx_fit's step scaled by the companions' support (ds / DS_FULL): without it a rejected tile still receives one
+    //    frame's high-pass, i.e. noise with nothing underneath.
+    // 2. Step bound: the step may not exceed boundRel of the pixel's own value plus a few single-frame noise SDs. rx_fit
+    //    applies exactly this (kStepBoundRel = 0.12 plus 4 sigma): an unbounded step overshoots at steep edges on every
+    //    other pixel, which is the row-of-dots artefact.
+    const float support = companionSupportAt(q);
+    const float limit = max(supInfo.boundRel * max(merged, 0.0) + 2.0 * supInfo.noiseSd, 1.0e-6);
+    const float bounded = clamp(p.gain * alpha * hp * support, -limit, limit);
+    const float value = clamp(merged + bounded, 0.0, 1.0);
 
     const float black = p.black[sitePhase(q)];
     const float range = max(1.0, p.white - black);

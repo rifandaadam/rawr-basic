@@ -85,16 +85,19 @@ void HybridDetailGpu::initialize(VkPhysicalDevice physical, VkDevice device, std
     queueFamily_ = queueFamily;
     submit_ = std::move(submit);
 
-    VkDescriptorSetLayoutBinding bindings[8]{};
-    for (std::uint32_t i = 0; i < 8; ++i) {
+    // 0..5 storage images, 6..8 storage buffers (histograms, support), 9 the SupportInfo uniform block.
+    VkDescriptorSetLayoutBinding bindings[10]{};
+    for (std::uint32_t i = 0; i < 10; ++i) {
         bindings[i].binding = i;
-        bindings[i].descriptorType = i >= 6 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        bindings[i].descriptorType = i == 9   ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                                     : i >= 6 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+                                              : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
         bindings[i].descriptorCount = 1;
         bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutInfo.bindingCount = 8;
+    layoutInfo.bindingCount = 10;
     layoutInfo.pBindings = bindings;
     check(vkCreateDescriptorSetLayout(device_, &layoutInfo, nullptr, &descriptorLayout_), "hybrid detail descriptor layout");
 
@@ -136,11 +139,13 @@ void HybridDetailGpu::initialize(VkPhysicalDevice physical, VkDevice device, std
     makePipeline(hybrid_detail_stats_spv, hybrid_detail_stats_spv_size, &statsPipeline_);
     makePipeline(hybrid_detail_apply_spv, hybrid_detail_apply_spv_size, &applyPipeline_);
 
-    VkDescriptorPoolSize poolSizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 6}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2}};
+    VkDescriptorPoolSize poolSizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 6},
+                                        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3},
+                                        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}};
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     poolInfo.maxSets = 1;
-    poolInfo.poolSizeCount = 2;
+    poolInfo.poolSizeCount = 3;
     poolInfo.pPoolSizes = poolSizes;
     check(vkCreateDescriptorPool(device_, &poolInfo, nullptr, &descriptorPool_), "hybrid detail descriptor pool");
     VkDescriptorSetAllocateInfo setInfo{};
@@ -183,6 +188,43 @@ void HybridDetailGpu::initialize(VkPhysicalDevice physical, VkDevice device, std
     check(vkBindBufferMemory(device_, histograms_, histogramsMemory_, 0), "hybrid detail histogram bind");
     check(vkMapMemory(device_, histogramsMemory_, 0, kHistogramBytes, 0, &histogramsMapped_), "hybrid detail histogram map");
     histogramsBytes_ = kHistogramBytes;
+
+    // Binding 9: SupportInfo. Always present so the descriptor is valid; zeros mean "no support data", which disables the
+    // limiter in the shader.
+    VkBufferCreateInfo infoCreate{};
+    infoCreate.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    infoCreate.size = sizeof(SupportInfoBlock);
+    infoCreate.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+    infoCreate.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    check(vkCreateBuffer(device_, &infoCreate, nullptr, &supportInfo_), "hybrid detail support info buffer");
+    VkMemoryRequirements infoReq{};
+    vkGetBufferMemoryRequirements(device_, supportInfo_, &infoReq);
+    VkMemoryAllocateInfo infoAlloc{};
+    infoAlloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    infoAlloc.allocationSize = infoReq.size;
+    infoAlloc.memoryTypeIndex =
+        memoryType(infoReq.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    check(vkAllocateMemory(device_, &infoAlloc, nullptr, &supportInfoMemory_), "hybrid detail support info memory");
+    check(vkBindBufferMemory(device_, supportInfo_, supportInfoMemory_, 0), "hybrid detail support info bind");
+    check(vkMapMemory(device_, supportInfoMemory_, 0, sizeof(SupportInfoBlock), 0, &supportInfoMapped_),
+          "hybrid detail support info map");
+    std::memset(supportInfoMapped_, 0, sizeof(SupportInfoBlock));
+
+    // Binding 8: a one-float placeholder so the descriptor is valid even when a run brings no support map.
+    VkBufferCreateInfo supCreate{};
+    supCreate.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    supCreate.size = sizeof(float);
+    supCreate.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    supCreate.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    check(vkCreateBuffer(device_, &supCreate, nullptr, &noSupportBuffer_), "hybrid detail no-support buffer");
+    VkMemoryRequirements supReq{};
+    vkGetBufferMemoryRequirements(device_, noSupportBuffer_, &supReq);
+    VkMemoryAllocateInfo supAlloc{};
+    supAlloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    supAlloc.allocationSize = supReq.size;
+    supAlloc.memoryTypeIndex = memoryType(supReq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    check(vkAllocateMemory(device_, &supAlloc, nullptr, &noSupportMemory_), "hybrid detail no-support memory");
+    check(vkBindBufferMemory(device_, noSupportBuffer_, noSupportMemory_, 0), "hybrid detail no-support bind");
 }
 
 void HybridDetailGpu::ensureResources(const Params& params) {
@@ -269,6 +311,52 @@ void HybridDetailGpu::ensureResources(const Params& params) {
                  outReadbackMemory_, &outReadbackMapped_);
 }
 
+void HybridDetailGpu::uploadSupport(const Params& params) {
+    const bool has = params.support && params.supportWidth && params.supportHeight && params.supportFull > 0.0f;
+    if (has) {
+        const VkDeviceSize bytes = VkDeviceSize(params.supportWidth) * params.supportHeight * sizeof(float);
+        if (!supportBuffer_ || supportBytes_ < bytes) {
+            if (supportMapped_) vkUnmapMemory(device_, supportMemory_);
+            supportMapped_ = nullptr;
+            if (supportBuffer_) vkDestroyBuffer(device_, supportBuffer_, nullptr);
+            supportBuffer_ = VK_NULL_HANDLE;
+            if (supportMemory_) vkFreeMemory(device_, supportMemory_, nullptr);
+            supportMemory_ = VK_NULL_HANDLE;
+            VkBufferCreateInfo info{};
+            info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+            info.size = bytes;
+            info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+            info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            check(vkCreateBuffer(device_, &info, nullptr, &supportBuffer_), "hybrid detail support buffer");
+            VkMemoryRequirements req{};
+            vkGetBufferMemoryRequirements(device_, supportBuffer_, &req);
+            VkMemoryAllocateInfo alloc{};
+            alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+            alloc.allocationSize = req.size;
+            alloc.memoryTypeIndex = memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                                      VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            check(vkAllocateMemory(device_, &alloc, nullptr, &supportMemory_), "hybrid detail support memory");
+            check(vkBindBufferMemory(device_, supportBuffer_, supportMemory_, 0), "hybrid detail support bind");
+            check(vkMapMemory(device_, supportMemory_, 0, bytes, 0, &supportMapped_), "hybrid detail support map");
+            supportBytes_ = bytes;
+        }
+        std::memcpy(supportMapped_, params.support, static_cast<std::size_t>(bytes));
+        supportWidth_ = params.supportWidth;
+        supportHeight_ = params.supportHeight;
+    } else {
+        supportWidth_ = 0;
+        supportHeight_ = 0;
+    }
+    if (supportInfoMapped_) {
+        auto* block = static_cast<SupportInfoBlock*>(supportInfoMapped_);
+        block->supportW = supportWidth_;
+        block->supportH = supportHeight_;
+        block->supportFull = has ? params.supportFull : 1.0f;
+        block->boundRel = params.stepBoundRel;
+        block->noiseSd = params.noiseSd;
+    }
+}
+
 void HybridDetailGpu::uploadBase(const std::uint8_t* packed, std::uint32_t width, std::uint32_t height) {
     const VkDeviceSize bytes = VkDeviceSize(width) * height * sizeof(std::uint16_t);
     std::memcpy(stagingMapped_, packed, static_cast<std::size_t>(bytes));
@@ -308,8 +396,19 @@ void HybridDetailGpu::bindDescriptors(VkImageView mergedView) {
     hist0.range = kHistogramBins * sizeof(std::uint32_t);
     VkDescriptorBufferInfo hist1 = hist0;
     hist1.offset = kHistogramBins * sizeof(std::uint32_t);
+    // Binding 8 (support map) and 9 (its geometry + step limiter). The geometry comes from supportWidth_/Height_, which
+    // uploadSupport writes before this runs; deriving it from the params here made the range depend on state written later.
+    VkDescriptorBufferInfo support{};
+    support.buffer = (supportWidth_ && supportHeight_) ? supportBuffer_ : noSupportBuffer_;
+    support.offset = 0;
+    support.range =
+        (supportWidth_ && supportHeight_) ? VkDeviceSize(supportWidth_) * supportHeight_ * sizeof(float) : sizeof(float);
+    VkDescriptorBufferInfo info{};
+    info.buffer = supportInfo_;
+    info.offset = 0;
+    info.range = sizeof(SupportInfoBlock);
 
-    VkWriteDescriptorSet writes[8]{};
+    VkWriteDescriptorSet writes[10]{};
     const VkDescriptorImageInfo* images[6] = {&mergedInfo, &baseInfo, &hpInfo, &motionAInfo, &motionBInfo, &outInfo};
     for (std::uint32_t i = 0; i < 6; ++i) {
         writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -327,7 +426,19 @@ void HybridDetailGpu::bindDescriptors(VkImageView mergedView) {
         writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         writes[i].pBufferInfo = i == 6 ? &hist0 : &hist1;
     }
-    vkUpdateDescriptorSets(device_, 8, writes, 0, nullptr);
+    writes[8].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[8].dstSet = descriptorSet_;
+    writes[8].dstBinding = 8;
+    writes[8].descriptorCount = 1;
+    writes[8].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    writes[8].pBufferInfo = &support;
+    writes[9].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[9].dstSet = descriptorSet_;
+    writes[9].dstBinding = 9;
+    writes[9].descriptorCount = 1;
+    writes[9].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    writes[9].pBufferInfo = &info;
+    vkUpdateDescriptorSets(device_, 10, writes, 0, nullptr);
 }
 
 void HybridDetailGpu::releasePipeline() noexcept {
@@ -360,6 +471,24 @@ void HybridDetailGpu::releasePipeline() noexcept {
     if (histogramsMemory_) vkFreeMemory(device_, histogramsMemory_, nullptr);
     histogramsMemory_ = VK_NULL_HANDLE;
     histogramsBytes_ = 0;
+    if (supportInfoMapped_) vkUnmapMemory(device_, supportInfoMemory_);
+    supportInfoMapped_ = nullptr;
+    if (supportInfo_) vkDestroyBuffer(device_, supportInfo_, nullptr);
+    supportInfo_ = VK_NULL_HANDLE;
+    if (supportInfoMemory_) vkFreeMemory(device_, supportInfoMemory_, nullptr);
+    supportInfoMemory_ = VK_NULL_HANDLE;
+    if (supportMapped_) vkUnmapMemory(device_, supportMemory_);
+    supportMapped_ = nullptr;
+    if (supportBuffer_) vkDestroyBuffer(device_, supportBuffer_, nullptr);
+    supportBuffer_ = VK_NULL_HANDLE;
+    if (supportMemory_) vkFreeMemory(device_, supportMemory_, nullptr);
+    supportMemory_ = VK_NULL_HANDLE;
+    supportBytes_ = 0;
+    supportWidth_ = supportHeight_ = 0;
+    if (noSupportBuffer_) vkDestroyBuffer(device_, noSupportBuffer_, nullptr);
+    noSupportBuffer_ = VK_NULL_HANDLE;
+    if (noSupportMemory_) vkFreeMemory(device_, noSupportMemory_, nullptr);
+    noSupportMemory_ = VK_NULL_HANDLE;
 }
 
 void HybridDetailGpu::releaseGeometry() noexcept {
@@ -542,6 +671,8 @@ bool HybridDetailGpu::run(const std::uint8_t* basePacked, const Params& params, 
         push.denoiseRange = params.denoiseRange;
         push.sigma = params.sigma;
         push.flags = params.denoiseBase ? 1u : 0u;
+        // Support and the step limiter go to the SupportInfo block, never the push block (see hybrid_detail_common.glsl).
+        uploadSupport(params);
 
         Stats stats{};
         const auto begin = std::chrono::steady_clock::now();

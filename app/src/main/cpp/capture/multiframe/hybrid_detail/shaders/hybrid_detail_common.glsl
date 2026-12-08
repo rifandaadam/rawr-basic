@@ -21,10 +21,30 @@ layout(binding = 4, r16f) uniform image2D motionB;       // cell-grid motion scr
 layout(binding = 5, r16ui) uniform uimage2D outStrip;    // packed CFA output strip
 layout(binding = 6, std430) buffer Hist0 { uint hist0[]; };
 layout(binding = 7, std430) buffer Hist1 { uint hist1[]; };
+// Companion support from the merge: how many frames actually merged in each merge tile (the merge's own (1 - gate) sum).
+// Kept out of the push block on purpose: the Adreno driver refuses a compute pipeline whose push block grew past 84
+// bytes here (VK_ERROR_UNKNOWN at creation), so the layout stays as it was and this travels separately.
+// supportW/H == 0 disables the limiter, which is also what a route that never measured support gets.
+layout(binding = 8, std430) readonly buffer Support {
+    float support[];
+} sup;
+layout(binding = 9, std140) uniform SupportInfo {
+    uint supportW;
+    uint supportH;
+    float supportFull;
+    // Step limiter, Rexture's kStepBoundRel: |step| <= boundRel * value + 2 * noiseSd.
+    float boundRel;
+    float noiseSd;
+    float _pad0;
+    float _pad1;
+    float _pad2;
+} supInfo;
 
 // Must match HybridDetailGpu.cpp's Push exactly. All members are scalars or
 // scalar arrays, so std430 packs them without padding:
-//   9 uints + black[4] + 8 floats = 36 + 16 + 32 = 84 bytes.
+//   9 uints + black[4] + 8 floats = 36 + 16 + 32 = 84 bytes. This block must not grow: the Adreno driver refuses to
+//   create the compute pipeline (VK_ERROR_UNKNOWN) once it passes 84 bytes here, so new per-run values go to the
+//   SupportInfo uniform block instead.
 layout(push_constant) uniform P {
     uint baseW;
     uint baseH;
@@ -108,6 +128,18 @@ float hpVariance(ivec2 q, ivec2 size) {
 
 // Merged CFA value of one site (all channels hold the same normalized value).
 float mergedSite(ivec2 m) { return imageLoad(mergedCfa, clampTo(m, imageSize(mergedCfa))).r; }
+
+// Frames that merged in the tile covering output pixel q, as a 0..1 share of supportFull. 1 when the merge reported no
+// support, so the injection keeps its previous behaviour on routes that do not measure it.
+float companionSupportAt(ivec2 q) {
+    if (supInfo.supportW == 0u || supInfo.supportH == 0u || supInfo.supportFull <= 0.0) return 1.0;
+    // One merge tile is 8 RGBA cells = 16 merged CFA pixels = 32 base CFA pixels, so q >> 5 lands in it. q is on the
+    // full-size base grid; the merged grid is half of it and an RGBA cell covers 2x2 of that.
+    const int tw = int(supInfo.supportW), th = int(supInfo.supportH);
+    const ivec2 tile = max(ivec2(q) >> 5, ivec2(0));
+    const int x = min(tile.x, tw - 1), y = min(tile.y, th - 1);
+    return clamp(sup.support[y * tw + x] / supInfo.supportFull, 0.0, 1.0);
+}
 
 // Channel value (R=0, G=1, B=2) of merged cell `cell` (a 4x4 base block).
 // Green averages both green sites, like the prototype's green_planes.
