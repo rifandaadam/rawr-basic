@@ -661,11 +661,30 @@ DNG written; `motion+hp+blur` rose to ~630 ms (≈3× the one-frame ~210 ms), as
 | `153739` | 3 | 7.45e-04 | 5.89e-05 | **2.23e-10** |
 | `150247` | 1 | 5.56e-04 | 8.91e-05 | 2.08e-07 |
 
-So the dots are gone (`dotty` fell ~900×), but **detail fell with them**: the injected/base ratio went 0.160 → 0.079.
-The cause is exactly this plan's stated risk — the full-res frames are *not aligned* before their high-passes are
-averaged. A hand-held 1/17 s burst moves between frames, so averaging cancels the highest frequencies and the
-result is soft. The next step is therefore per-frame alignment (or a consistency gate that keeps the base's
-high-pass where frames disagree), **not** a larger N.
+So the dots are gone (`dotty` fell ~900×). The `detail` ratio also fell, but that number cannot be read as detail
+loss: `detail` (Laplacian variance) rises with noise as well as with structure, and the base at 1/17 s ISO 560 has
+plenty of its own noise (base `dotty` 1.3e-06 .. 2.7e-06 against the injected 2e-10). The base's variance is
+inflated by that noise, so a clean injection will always read lower on this metric even if no structure was lost.
+The honest check here is the user's eye on a 100 % crop.
+
+What the numbers did show is real: the full-res frames are not aligned, and averaging their high-passes unaligned
+cancels high frequencies. The first attempt at alignment also had a bug worth recording — the per-tile shift was
+stored as an *index* into the ±k search grid, and layer 0's index `0` decoded to `(-k,-k)` instead of `(0,0)`, so
+the base itself was sampled k pixels off and detail collapsed further. The decode is now explicit and layer 0 always
+uses `(0,0)`.
+
+### Alignment (implemented)
+
+`hybrid_detail_hp.comp` registers every non-base layer to the base per tile before using its high-pass: over a
+±`kSearch` px window it picks the integer shift whose raw luma best matches the base's (`matchCost`, sampled every
+other pixel), stores it in shared memory, and samples that layer's denoised luma and Gaussian at the shifted
+coordinate. Layer 0 is the base and uses no shift, so its own detail is never softened. The motion pass compares only
+the base layer, so an inter-frame shift is not counted as scene motion.
+
+Still open: `kSearch` is ±3 base px (small, conservative). Hand-held motion at 1/17 s can exceed that, and matching
+on a low-contrast tile can pick a wrong shift; a larger window needs a bigger shared-memory halo (and ideally a
+regularisation term). Device result at N=3: no crash, DNG written, `dotty` ~1e-07. Whether detail now reads natural
+is for the user to judge.
 
 ### What changes vs today
 

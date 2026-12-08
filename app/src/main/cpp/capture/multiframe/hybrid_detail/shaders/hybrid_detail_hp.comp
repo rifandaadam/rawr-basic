@@ -12,13 +12,33 @@
 // the stats and apply passes, so only the single high-pass channel is stored.
 //
 // Every full-res frame contributes its own high-pass and the result is their mean, so the injected detail carries the
-// frames' averaged noise instead of one frame's. The layers are processed one after another in the same shared memory:
-// the barrier at the end of each iteration keeps the next layer's raw luma from overwriting values still being read.
+// frames' averaged noise instead of one frame's. The frames of a hand-held burst are not aligned, and averaging their
+// high-pass without correction cancels real detail (measured: injected/base 0.160 at N=1, 0.079 at N=3). So each
+// non-base layer is first registered to the base per tile: a small integer search (±kSearch px) picks the shift whose
+// raw luma matches the base's best, and that layer's high-pass sample is taken at the shifted coordinate. Layer 0 is
+// the base and always uses shift 0, so the base's own detail is never softened.
+const int kSearch = 3;
+const int kSpan = 2 * kSearch + 1;
+const int kShifts = kSpan * kSpan;
+
 shared float sL[36 * 36];
 shared float sD[32 * 32];
+shared float sB[32 * 32];  // base (layer 0) raw luma, the matching target
+shared float sCost[kShifts];
+shared int sShift;
 
 float sLat(int x, int y) { return sL[(y + 10) * 36 + x + 10]; }
 float sDat(int x, int y) { return sD[(y + 8) * 32 + x + 8]; }
+float sBat(int x, int y) { return sB[(y + 8) * 32 + x + 8]; }
+
+// Sum of |base - this layer| over the tile core for one candidate shift, sampled every other pixel so a layer's search
+// stays about as cheap as the Gaussian it accompanies.
+float matchCost(int sx, int sy) {
+    float cost = 0.0;
+    for (int y = 0; y <= 15; y += 2)
+        for (int x = 0; x <= 15; x += 2) cost += abs(sBat(x, y) - sLat(x + sx, y + sy));
+    return cost;
+}
 
 void main() {
     const ivec2 origin = ivec2(gl_WorkGroupID.xy) << 4;
@@ -31,6 +51,10 @@ void main() {
     const float denoiseDenom = max(2.0 * p.denoiseRange * p.denoiseRange, 1.0e-8);
     const float denom = max(2.0 * p.sigma * p.sigma, 1.0e-6);
     float acc = 0.0;
+
+    // The registration target is loaded once; it does not change across layers.
+    for (int i = li; i < 32 * 32; i += 256) sB[i] = baseLuma(0, origin + ivec2(i % 32 - 8, i / 32 - 8));
+    barrier();
 
     for (uint layer = 0u; layer < supInfo.frameCount; ++layer) {
         for (int i = li; i < 36 * 36; i += 256) sL[i] = baseLuma(int(layer), origin + ivec2(i % 36 - 10, i / 36 - 10));
@@ -60,17 +84,33 @@ void main() {
         }
         barrier();
 
+        // Register this layer to the base before reading its high-pass. The base itself is the target: no shift.
+        ivec2 s = ivec2(0);
+        if (layer != 0u) {
+            for (int c = li; c < kShifts; c += 256) sCost[c] = matchCost(c % kSpan - kSearch, c / kSpan - kSearch);
+            barrier();
+            if (li == 0) {
+                int best = 0;
+                for (int c = 1; c < kShifts; ++c)
+                    if (sCost[c] < sCost[best]) best = c;
+                sShift = best;
+            }
+            barrier();
+            // sShift is a shift index, not an offset: decode it back to (sx, sy) in [-kSearch, kSearch].
+            s = ivec2(sShift % kSpan - kSearch, sShift / kSpan - kSearch);
+        }
+
         float sum = 0.0;
         float weightSum = 0.0;
         for (int dy = -3; dy <= 3; ++dy) {
             for (int dx = -3; dx <= 3; ++dx) {
                 const float w = exp(-float(dx * dx + dy * dy) / denom);
-                sum += w * sDat(local.x + dx, local.y + dy);
+                sum += w * sDat(local.x + s.x + dx, local.y + s.y + dy);
                 weightSum += w;
             }
         }
-        acc += sDat(local.x, local.y) - sum / max(weightSum, 1.0e-6);
-        barrier();  // this layer's sD is fully read before the next one overwrites sL/sD
+        acc += sDat(local.x + s.x, local.y + s.y) - sum / max(weightSum, 1.0e-6);
+        barrier();  // this layer's shared buffers are fully read before the next one overwrites them
     }
 
     if (inRange) imageStore(hpImage, q, vec4(acc * supInfo.frameInv));
