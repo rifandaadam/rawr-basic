@@ -759,6 +759,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                 params.whiteLevel = hybridBaseMeta->effectiveWhiteLevel;
                 params.codeScale = rawr::raw_multiframe_output::sixteenBitCodeScale(params.whiteLevel);
                 params.fitLambda = hybridPlan.lambda;
+                params.residualGain = job->hybridResidualGain;
                 // Single-frame noise SD of the merged image, normalized units, at 18% gray. The noise profile is fitted in
                 // the merge's own normalized space, so sigma = sqrt(slope * v + offset). The apply pass uses it as the
                 // Rexture-style step bound (boundRel * value + 2 * noiseSd), which stops the injection from overshooting

@@ -63,7 +63,7 @@ void main() {
     }
 
     if (inRange) {
-        const float residual = lumaSum * supInfo.frameInv - mergedLumaAtOutput(q);
+        const float residual = lumaSum * supInfo.frameInv * supInfo.residualGain - mergedLumaAtOutput(q);
         imageStore(hpImage, q, vec4(residual));
     }
 }

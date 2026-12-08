@@ -47,6 +47,10 @@ layout(binding = 9, std140) uniform SupportInfo {
     float fitOmega;
     float fitDelta;
     uint firstPass;
+    // Scale of the full-res luma onto the merged image's exposure, so the residual b is scene detail and not an exposure
+    // offset. 1 when the merge base and the full-res frames share exposure (the full-res base is merged); when the merge
+    // base is a DCG frame they differ.
+    float residualGain;
 } supInfo;
 
 // Must match HybridDetailGpu.cpp's Push exactly. All members are scalars or

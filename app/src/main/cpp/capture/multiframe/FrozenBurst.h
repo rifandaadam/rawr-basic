@@ -61,6 +61,9 @@ struct FrozenBurst {
     // merge reference). The injection accumulates the high-pass of all of them, so its noise falls as frames are added.
     std::vector<std::shared_ptr<const std::vector<std::uint8_t>>> hybridFullFrames;
     std::uint32_t hybridBaseIndex = 0;
+    // Gain that puts the full-res luma on the merged image's exposure for the detail residual. 1 when the merge base is
+    // the full-res frame (same exposure); the DCG-base route sets the measured ratio.
+    float hybridResidualGain = 1.0f;
     // Their per-frame Bayer sharpness (NaN: not measured), index-aligned with frames.
     std::vector<float> pressWindowScores;
     rawrcam::metadata::FrameMetadataSnapshot referenceMetadata{};

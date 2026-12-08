@@ -368,6 +368,7 @@ void HybridDetailGpu::uploadSupport(const Params& params, std::uint32_t frameCou
         block->fitOmega = params.fitOmega;
         block->fitDelta = params.fitDelta;
         block->firstPass = 0u;
+        block->residualGain = params.residualGain;
     }
 }
 

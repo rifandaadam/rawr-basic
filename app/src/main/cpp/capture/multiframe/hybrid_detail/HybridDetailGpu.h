@@ -52,6 +52,9 @@ struct Params {
     float fitLambda = 0.5f;
     float fitOmega = 1.0f;
     float fitDelta = 0.05f;
+    // Scale of the full-res luma onto the merged exposure for the residual b. 1 when the merge base is the full-res frame
+    // (same exposure); the DCG-base route sets it to the measured ratio.
+    float residualGain = 1.0f;
 };
 
 struct Stats {
@@ -195,7 +198,8 @@ class HybridDetailGpu final {
         float fitOmega;
         float fitDelta;
         std::uint32_t firstPass;
-        float pad;
+        // Full-res luma gain onto the merged exposure; 1 when they share exposure.
+        float residualGain;
     };
     static_assert(sizeof(SupportInfoBlock) == 48, "SupportInfo must match the std140 block");
     VkBuffer supportInfo_ = VK_NULL_HANDLE;
