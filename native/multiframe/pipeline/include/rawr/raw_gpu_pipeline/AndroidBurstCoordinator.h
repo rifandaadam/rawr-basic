@@ -68,6 +68,18 @@ struct BurstRunResult {
     // Set when estimateNoiseFromBurst produced the profile this run merged with.
     bool noiseEstimated = false;
     rawr::raw_merge_common::CfaNoiseProfile estimatedNoise{};
+    // The pair registration the noise fit used, per CFA site: the neighbour's gain onto the reference (exposure x
+    // fitted residual) and the residual offset. Diagnostics only; 1/0 when no second pass ran.
+    std::array<float, 4> noisePairGain{1.0f, 1.0f, 1.0f, 1.0f};
+    std::array<float, 4> noisePairOffset{};
+    bool noisePairRegistered = false;
+    // The companion gain the merge applied (exposure ratio x the fitted registration residual).
+    float companionGainSample = 1.0f;
+    // Gate diagnostic for the first companion of pass 0 (debug.rawr.hdrp_gate_stats=1). tileCount 0 when not measured.
+    std::uint32_t gateTiles = 0;
+    std::uint32_t gateGatedTiles = 0;  // tiles at or past kGateLow: companions start being rejected there
+    float gateZMean = 0.0f, gateZMin = 0.0f, gateZMax = 0.0f;
+    float gateMismatchMean = 0.0f, gateMismatchMin = 0.0f, gateMismatchMax = 0.0f;
     // HDR+ Quality: frames' worth of averaging the merged image actually got (harmonic mean over tiles of 1 + frames that
     // merged). Frames gated out of moving tiles do not count, so it is below frameCount when the scene moved; 0 = not reported.
     float effectiveFrames = 0.0f;
@@ -215,6 +227,14 @@ class AndroidBurstCoordinator final {
     HostBuffer noiseStats_{};
     HostBuffer hotPixels_{};
     HostBuffer effectiveFrames_{};
+    HostBuffer gateZmap_{};
+    HostBuffer gateMismatch_{};
+    // What the last estimateNoiseFromBurst registered the pair with (see BurstRunResult::noisePairGain).
+    std::array<float, 4> lastPairGain_{1.0f, 1.0f, 1.0f, 1.0f};
+    std::array<float, 4> lastPairOffset_{};
+    bool lastPairRegistered_ = false;
+    // Diagnostics: the merge's companion gain (exposure ratio) for the first non-reference frame.
+    float companionGainSample_ = 1.0f;
     void ensureHostBuffer(HostBuffer& buffer, VkDeviceSize bytes);
     void destroyHostBuffer(HostBuffer& buffer) noexcept;
     void destroyHostBuffers() noexcept;

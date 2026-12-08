@@ -515,6 +515,21 @@ std::pair<std::uint32_t, std::uint32_t> HdrPlusFrequencyRecorder::tileCount() co
     return {geometry_.tilesX, geometry_.tilesY};
 }
 
+void HdrPlusFrequencyRecorder::recordGateStatsCopy(VkCommandBuffer c, VkBuffer zmapHost, VkBuffer mismatchHost) {
+    const auto& zmap = arena_.image("hdrq_zmap");
+    const auto& mismatch = arena_.image("hdrq_mismatch");
+    VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT};
+    vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, nullptr, 0,
+                         nullptr);
+    VkBufferImageCopy region{};
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageExtent = {zmap.extent.width, zmap.extent.height, 1};
+    vkCmdCopyImageToBuffer(c, zmap.image, VK_IMAGE_LAYOUT_GENERAL, zmapHost, 1, &region);
+    vkCmdCopyImageToBuffer(c, mismatch.image, VK_IMAGE_LAYOUT_GENERAL, mismatchHost, 1, &region);
+    VkMemoryBarrier toHost{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+    vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &toHost, 0, nullptr, 0, nullptr);
+}
+
 void HdrPlusFrequencyRecorder::recordPassFinish(VkCommandBuffer c, std::uint32_t frameCount) {
     const std::uint32_t tx = geometry_.tilesX, ty = geometry_.tilesY;
     const auto& finalFt = arena_.image("hdrq_final_ft");

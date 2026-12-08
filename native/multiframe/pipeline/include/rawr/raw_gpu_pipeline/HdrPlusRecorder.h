@@ -115,6 +115,10 @@ class HdrPlusFrequencyRecorder final {
     // After the last companion of a pass: copies the per-tile sum over companions of (1 - gate) (frames that merged)
     // into a host buffer of tileCount().first * second floats.
     void recordEffectiveFramesCopy(VkCommandBuffer command, VkBuffer host);
+    // Diagnostic: copies this pass's gate statistics (zmap and the mismatch map, one float per tile each) to host
+    // buffers, so a burst whose companions are all rejected can be told apart: zmap saturating everywhere points at the
+    // reference (scale/registration), a few bad tiles point at alignment. Call after recordCompanionMerge.
+    void recordGateStatsCopy(VkCommandBuffer command, VkBuffer zmapHost, VkBuffer mismatchHost);
     [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> tileCount() const noexcept;
     void recordFinalize(VkCommandBuffer command) { align_.recordFinalize(command); }
 

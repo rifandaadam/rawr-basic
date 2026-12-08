@@ -146,4 +146,67 @@ std::optional<BurstNoiseFit> fitBurstNoise(const float* blockStats, std::uint32_
     return fit;
 }
 
+PairAffine fitPairAffine(const float* blockStats, std::uint32_t blockCount) {
+    PairAffine out{};
+    if (!blockStats || blockCount == 0u) return out;
+    for (std::uint32_t site = 0; site < 4u; ++site) {
+        // The layout holds the reference's block mean and the pair's mean difference, so the neighbour's mean is
+        // level - meanDiff.
+        std::vector<Point> points;  // level = reference mean, variance = neighbour mean
+        points.reserve(blockCount);
+        for (std::uint32_t i = 0; i < blockCount; ++i) {
+            const float* s = blockStats + std::size_t(i) * kNoiseBlockFloats + site * 4u;
+            const double n = s[0];
+            if (n < kMinSamplesPerBlock) continue;
+            const double levelA = s[1] / n;
+            const double levelB = levelA - s[2] / n;
+            if (!(std::isfinite(levelA) && std::isfinite(levelB)) || levelA < 0.0 || levelB < 0.0) continue;
+            points.push_back({levelA, levelB});
+        }
+        if (points.size() < kMinBlocksPerBin * kMinBins) continue;
+        std::sort(points.begin(), points.end(), [](const Point& l, const Point& r) { return l.level < r.level; });
+        // One anchor per brightness bin from the bin's medians. Median, not mean: a block of texture or of a moving
+        // edge is an outlier in the pair's levels, while the curve difference is the same for every block of a level.
+        const std::size_t perBin = std::max<std::size_t>(kMinBlocksPerBin, points.size() / kBins);
+        std::vector<Point> anchors;
+        for (std::size_t begin = 0; begin + kMinBlocksPerBin <= points.size(); begin += perBin) {
+            const std::size_t end = std::min(points.size(), begin + perBin);
+            std::vector<double> la, lb;
+            la.reserve(end - begin);
+            lb.reserve(end - begin);
+            for (std::size_t i = begin; i < end; ++i) {
+                la.push_back(points[i].level);
+                lb.push_back(points[i].variance);
+            }
+            const auto median = [](std::vector<double>& v) {
+                std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+                return v[v.size() / 2];
+            };
+            anchors.push_back({median(la), median(lb)});
+        }
+        if (anchors.size() < kMinBins) continue;
+        // Ordinary least squares of the neighbour's level on the reference's: neighbour = a * reference + b.
+        double sxx = 0, sx = 0, sy = 0, sxy = 0;
+        for (const auto& p : anchors) {
+            sxx += p.level * p.level;
+            sx += p.level;
+            sy += p.variance;
+            sxy += p.level * p.variance;
+        }
+        const double n = double(anchors.size());
+        const double det = sxx * n - sx * sx;
+        if (!(std::fabs(det) > 1e-12)) continue;
+        const double a = (sxy * n - sx * sy) / det;
+        const double b = (sxx * sy - sx * sxy) / det;
+        if (!(std::isfinite(a) && std::isfinite(b))) continue;
+        // A wild gain means the pair is not a tone-curve difference (motion, or a broken neighbour): leave it alone.
+        if (!(a > 0.5 && a < 2.0)) continue;
+        // neighbour = a * reference + b  =>  reference = (neighbour - b) / a.
+        out.gain[site] = float(1.0 / a);
+        out.offset[site] = float(-b / a);
+        out.fitted[site] = true;
+    }
+    return out;
+}
+
 }  // namespace rawr::raw_gpu_pipeline

@@ -2,11 +2,17 @@
 
 // Burst noise estimation, block statistics pass. One workgroup owns a 32x32
 // RAW block (16x16 threads, one 2x2 CFA quad each) and accumulates, per CFA
-// site, the reference level and the reference-minus-neighbour difference of
-// two consecutive burst frames. Values are normalized like raw_normalize but
-// NOT clipped at black, so the deep-shadow variance stays unbiased. The host
-// keeps the flattest/static blocks per brightness bin and fits
-// variance = slope * x + offset (BurstNoiseEstimate.cpp).
+// site, the reference level and the pair's difference. Values are normalized
+// like raw_normalize but NOT clipped at black, so the deep-shadow variance
+// stays unbiased. The host keeps the flattest/static blocks per brightness bin
+// and fits variance = slope * x + offset (BurstNoiseEstimate.cpp).
+//
+// `neighbourGain` / `neighbourOffset` map the neighbour onto the reference
+// before the difference is taken (b' = gain * b + offset, normalized units).
+// The fit reads the difference of two frames as pure noise, which needs both
+// frames on the same transfer curve; a hybrid burst pairs a binned mode-1 base
+// with mode-6 companions and their DCG knee is not an exposure ratio, so the
+// host measures the affine between them from a first pass and applies it here.
 layout(local_size_x = 16, local_size_y = 16) in;
 layout(set = 0, binding = 0, r16ui) readonly uniform uimage2D referenceRaw;
 layout(set = 0, binding = 1, r16ui) readonly uniform uimage2D neighbourRaw;
@@ -15,6 +21,8 @@ layout(std430, set = 0, binding = 2) writeonly buffer Stats { float v[]; } stats
 layout(push_constant) uniform P {
     vec4 referenceBlack;
     vec4 neighbourBlack;
+    vec4 neighbourGain;    // identity when the pair needs no registration
+    vec4 neighbourOffset;
     float referenceWhite;
     float neighbourWhite;
     int width;
@@ -39,6 +47,7 @@ void main() {
             if (rawA >= 0.97 * p.referenceWhite || rawB >= 0.97 * p.neighbourWhite) clipped = true;
             float a = (rawA - p.referenceBlack[site]) / max(1.0, p.referenceWhite - p.referenceBlack[site]);
             float b = (rawB - p.neighbourBlack[site]) / max(1.0, p.neighbourWhite - p.neighbourBlack[site]);
+            b = p.neighbourGain[site] * b + p.neighbourOffset[site];
             float d = a - b;
             sums[site * 4 + 0] = 1.0;
             sums[site * 4 + 1] = a;

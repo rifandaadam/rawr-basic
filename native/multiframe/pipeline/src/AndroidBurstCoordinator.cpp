@@ -14,6 +14,10 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 #include <utility>
 namespace rawr::raw_gpu_pipeline {
 namespace {
@@ -26,6 +30,8 @@ void check(VkResult r, const char* what) {
 struct NoiseEstimatePc {
     float referenceBlack[4];
     float neighbourBlack[4];
+    float neighbourGain[4];
+    float neighbourOffset[4];
     float referenceWhite, neighbourWhite;
     std::int32_t width, height, blocksX;
 };
@@ -84,6 +90,8 @@ void AndroidBurstCoordinator::destroyHostBuffers() noexcept {
     destroyHostBuffer(noiseStats_);
     destroyHostBuffer(hotPixels_);
     destroyHostBuffer(effectiveFrames_);
+    destroyHostBuffer(gateZmap_);
+    destroyHostBuffer(gateMismatch_);
 }
 void AndroidBurstCoordinator::warmPipelines(VkPhysicalDevice physical, VkDevice device, std::uint32_t qf) {
     if (!physical || !device) throw std::invalid_argument("multiframe burst: invalid warmup handles");
@@ -364,6 +372,10 @@ bool AndroidBurstCoordinator::estimateNoiseFromBurst(const std::vector<BurstFram
                                                      const FrameLoad& frameLoad, BurstStageTimings& timings) {
     const auto timestamp = [&](std::uint32_t query) { recordTimestamp(query); };
     bool noiseEstimated = false;
+    lastPairGain_ = {1.0f, 1.0f, 1.0f, 1.0f};
+    lastPairOffset_ = {};
+    lastPairRegistered_ = false;
+    companionGainSample_ = 1.0f;
     if (merge_.estimateNoiseFromBurst && frames.size() >= 2) {
         const std::uint32_t neighbour = ref + 1u < frames.size() ? ref + 1u : ref - 1u;
         if (frameLoad) frameLoad(neighbour);
@@ -374,27 +386,55 @@ bool AndroidBurstCoordinator::estimateNoiseFromBurst(const std::vector<BurstFram
         for (std::size_t s = 0; s < 4u; ++s) {
             pc.referenceBlack[s] = frames[ref].parameters.normalization.blackByPhase[s];
             pc.neighbourBlack[s] = frames[neighbour].parameters.normalization.blackByPhase[s];
+            pc.neighbourGain[s] = 1.0f;
+            pc.neighbourOffset[s] = 0.0f;
         }
         pc.referenceWhite = frames[ref].parameters.normalization.whiteLevel;
         pc.neighbourWhite = frames[neighbour].parameters.normalization.whiteLevel;
         pc.width = std::int32_t(width_);
         pc.height = std::int32_t(height_);
         pc.blocksX = std::int32_t(blocksX);
-        const auto noiseTiming = executeChunk(2u, neighbour, 2u, [&] {
-            timestamp(0u);
-            executor_.record(command_, ShaderId::NoiseEstimate,
-                             {{{0u, frames[ref].raw.view}, {1u, frames[neighbour].raw.view}},
-                              {{2u, noiseStats_.buffer}}},
-                             &pc, sizeof(pc), blocksX, blocksY, 1u);
-            VkMemoryBarrier toHost{};
-            toHost.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-            toHost.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-            toHost.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-            vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1,
-                                 &toHost, 0, nullptr, 0, nullptr);
-            timestamp(1u);
-        });
-        timings.noiseEstimateMs = noiseTiming.second.empty() ? noiseTiming.first : noiseTiming.second.front();
+        // Exposure first: AE may still be settling, and a pure exposure ratio is known from metadata, so it never needs
+        // the second pass. This is what the merge already does to its companions (exposureGain).
+        const float exposure = exposureGain(frames, ref, neighbour);
+        for (std::size_t s = 0; s < 4u; ++s) pc.neighbourGain[s] = exposure;
+        const auto runPass = [&] {
+            const auto timing = executeChunk(2u, neighbour, 2u, [&] {
+                timestamp(0u);
+                executor_.record(command_, ShaderId::NoiseEstimate,
+                                 {{{0u, frames[ref].raw.view}, {1u, frames[neighbour].raw.view}},
+                                  {{2u, noiseStats_.buffer}}},
+                                 &pc, sizeof(pc), blocksX, blocksY, 1u);
+                VkMemoryBarrier toHost{};
+                toHost.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+                toHost.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+                toHost.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+                vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1,
+                                     &toHost, 0, nullptr, 0, nullptr);
+                timestamp(1u);
+            });
+            timings.noiseEstimateMs += timing.second.empty() ? timing.first : timing.second.front();
+        };
+        runPass();
+        // Bandwidth is symmetric, the transfer curves are not: a hybrid burst puts a mode-1 base opposite a mode-6
+        // companion, whose DCG knee is not an exposure ratio, so part of the measured "difference" is signal. Register
+        // the pair on its flat blocks and redo the pass with the residual affine, so the difference is noise again.
+        // Same-mode bursts fit an identity and keep the single pass.
+        const PairAffine affine = fitPairAffine(static_cast<const float*>(noiseStats_.mapped), blocksX * blocksY);
+        bool registered = false;
+        for (std::uint32_t s = 0; s < 4u; ++s) {
+            if (!affine.fitted[s]) continue;
+            if (std::fabs(affine.gain[s] - 1.0f) < 1.0e-3f && std::fabs(affine.offset[s]) < 1.0e-5f) continue;
+            pc.neighbourGain[s] = exposure * affine.gain[s];
+            pc.neighbourOffset[s] = affine.offset[s];
+            registered = true;
+        }
+        if (registered) runPass();
+        for (std::uint32_t s = 0; s < 4u; ++s) {
+            lastPairGain_[s] = pc.neighbourGain[s];
+            lastPairOffset_[s] = pc.neighbourOffset[s];
+        }
+        lastPairRegistered_ = registered;
         const auto fit = fitBurstNoise(static_cast<const float*>(noiseStats_.mapped), blocksX * blocksY);
         if (fit) {
             merge_.sensorNoiseProfile = fit->profile;
@@ -711,6 +751,29 @@ BurstRunResult AndroidBurstCoordinator::runHdrPlusFrequency(const std::vector<Bu
     {
         std::vector<float> gains(frames.size(), 1.0f);
         for (std::uint32_t i = 0; i < frames.size(); ++i) gains[i] = exposureGain(frames, ref, i);
+        // Code-space normalization. The merge works in raw code units (hdrp_prepare has no white level), so two frames
+        // whose code ranges differ by a factor are not comparable: hdrq_mismatch then measures a uniform fractional
+        // difference that no amount of noise modelling explains. The hybrid path hits exactly that — the binned base is
+        // rebased to white 4092 / black 256 by applyReducedRawMetadata while the DCG companions report white 16383 /
+        // black 1024 — so every tile's displacement statistic saturates and effectiveFrames collapses to 1.
+        // Scale each companion's black-subtracted range onto the reference's, which is what hdrp_prepare's `gain` does.
+        const auto& refNorm = frames[ref].parameters.normalization;
+        const float refBlack = .25f * (refNorm.blackByPhase[0] + refNorm.blackByPhase[1] + refNorm.blackByPhase[2] +
+                                       refNorm.blackByPhase[3]);
+        const float refRange = std::max(1.0f, refNorm.whiteLevel - refBlack);
+        for (std::uint32_t i = 0; i < frames.size(); ++i) {
+            if (i == ref) continue;
+            const auto& n = frames[i].parameters.normalization;
+            const float b = .25f * (n.blackByPhase[0] + n.blackByPhase[1] + n.blackByPhase[2] + n.blackByPhase[3]);
+            const float range = std::max(1.0f, n.whiteLevel - b);
+            gains[i] *= refRange / range;
+        }
+        // Report one companion's gain before the vector is moved into the recorder.
+        for (std::uint32_t i = 0; i < frames.size(); ++i)
+            if (i != ref) {
+                companionGainSample_ = gains[i];
+                break;
+            }
         recorder.setExposureNormalization(std::move(gains));
     }
     const std::size_t pairs = std::min<std::size_t>(merge_.hotPixels.size() / 2u, 1u << 20);
@@ -726,6 +789,20 @@ BurstRunResult AndroidBurstCoordinator::runHdrPlusFrequency(const std::vector<Bu
     std::vector<std::uint32_t> order;
     for (std::uint32_t i = 0; i < frameCount; ++i)
         if (i != ref) order.push_back(i);
+    // Gate-statistics diagnostic: debug.rawr.hdrp_gate_stats=1 (see the dump below).
+    bool gateStats = false;
+    if (const char* v = std::getenv("RAWR_HDRP_GATE_STATS")) gateStats = v[0] != '0';
+#ifdef __ANDROID__
+    {
+        char prop[PROP_VALUE_MAX] = {};
+        if (__system_property_get("debug.rawr.hdrp_gate_stats", prop) > 0) gateStats = prop[0] != '0';
+    }
+#endif
+    const std::uint32_t firstCompanion = order.empty() ? UINT32_MAX : order.front();
+    // Gate diagnostic results (copied to the result at the end).
+    std::uint32_t gateTiles = 0, gateGatedTiles = 0;
+    float gateZMean = 0.0f, gateZMin = 0.0f, gateZMax = 0.0f;
+    float gateMismatchMean = 0.0f, gateMismatchMin = 0.0f, gateMismatchMax = 0.0f;
     std::uint32_t companions = 0;
     float effectiveFrames = 0.0f;
     for (std::uint32_t pass = 0; pass < 4u; ++pass) {
@@ -784,6 +861,47 @@ BurstRunResult AndroidBurstCoordinator::runHdrPlusFrequency(const std::vector<Bu
                 for (const double ms : mergeTiming.second) mergeMs += ms;
             }
             timings.accumulationMs += mergeMs;
+            // Diagnostic (debug.rawr.hdrp_gate_stats=1): dump the gate's view of the first companion, pass 0, so a burst
+            // whose companions are all rejected can be diagnosed. A zmap near/above kGateHigh (2.6) over the whole frame
+            // means the difference is not read as noise anywhere (reference scale/registration); a few bad tiles mean
+            // alignment. Kept behind a property and the first companion only: it costs a readback of two tile maps.
+            if (gateStats && pass == 0u && i == firstCompanion) {
+                const auto tiles = recorder.tileCount();
+                const VkDeviceSize bytes = VkDeviceSize(tiles.first) * tiles.second * sizeof(float);
+                ensureHostBuffer(gateZmap_, bytes);
+                ensureHostBuffer(gateMismatch_, bytes);
+                executeChunk(33u, i, 2u, [&] {
+                    recordTimestamp(0u);
+                    recorder.recordGateStatsCopy(command_, gateZmap_.buffer, gateMismatch_.buffer);
+                    recordTimestamp(1u);
+                });
+                check(vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX), "multiframe gate stats fence");
+                const auto* z = static_cast<const float*>(gateZmap_.mapped);
+                const auto* m = static_cast<const float*>(gateMismatch_.mapped);
+                const std::size_t count = std::size_t(tiles.first) * tiles.second;
+                if (z && m && count > 0u) {
+                    double zSum = 0, mSum = 0;
+                    float zMin = z[0], zMax = z[0], mMin = m[0], mMax = m[0];
+                    std::size_t gated = 0;  // tiles past kGateLow, i.e. where companions start being rejected
+                    for (std::size_t t = 0; t < count; ++t) {
+                        zSum += z[t];
+                        mSum += m[t];
+                        zMin = std::min(zMin, z[t]);
+                        zMax = std::max(zMax, z[t]);
+                        mMin = std::min(mMin, m[t]);
+                        mMax = std::max(mMax, m[t]);
+                        if (z[t] >= 1.6f) ++gated;
+                    }
+                    gateTiles = std::uint32_t(count);
+                    gateGatedTiles = std::uint32_t(gated);
+                    gateZMean = float(zSum / double(count));
+                    gateZMin = zMin;
+                    gateZMax = zMax;
+                    gateMismatchMean = float(mSum / double(count));
+                    gateMismatchMin = mMin;
+                    gateMismatchMax = mMax;
+                }
+            }
             if (profile && mergeTiming.second.size() == 5u)
                 std::fprintf(stderr, "hdrq_profile pass=%u frame=%u warp=%.3f mismatch=%.3f fft=%.3f norm=%.3f merge=%.3f\n",
                              pass, i, mergeTiming.second[0], mergeTiming.second[1], mergeTiming.second[2],
@@ -846,6 +964,18 @@ BurstRunResult AndroidBurstCoordinator::runHdrPlusFrequency(const std::vector<Bu
     result.cfaView = cfa.view;
     result.noiseEstimated = noiseFitted;
     if (noiseFitted) result.estimatedNoise = fittedNoise;
+    result.noisePairGain = lastPairGain_;
+    result.noisePairOffset = lastPairOffset_;
+    result.noisePairRegistered = lastPairRegistered_;
+    result.companionGainSample = companionGainSample_;
+    result.gateTiles = gateTiles;
+    result.gateGatedTiles = gateGatedTiles;
+    result.gateZMean = gateZMean;
+    result.gateZMin = gateZMin;
+    result.gateZMax = gateZMax;
+    result.gateMismatchMean = gateMismatchMean;
+    result.gateMismatchMin = gateMismatchMin;
+    result.gateMismatchMax = gateMismatchMax;
     result.effectiveFrames = effectiveFrames;
     return result;
 }

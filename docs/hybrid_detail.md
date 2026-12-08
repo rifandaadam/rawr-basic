@@ -346,18 +346,170 @@ cmake --build tmp/pipeline-check -j"$(nproc)"
 (cd tmp/pipeline-check && ctest --output-on-failure)
 ```
 
-**Caveat this exposed — the burst fit mixes exposures on the hybrid path.** `estimateNoiseFromBurst`
-(`AndroidBurstCoordinator.cpp:363`) fits from the reference and the *next index* frame
-(`ref + 1`), with no exposure normalization: `noise_estimate.comp` only divides by each frame's own
-black/white. On the hybrid path the reference is the binned base (dynamic levels, mode 1) and every
-neighbour is a DCG frame, so the "difference of two independent frames" it models is really
-*signal difference + noise*, i.e. it over-reads variance where the two exposures disagree. That
-inflates the fitted slope/offset per site — which is the safe direction for rejection here, but it
-means these numbers are not a clean sensor profile, and the `hybrid_detail.md` stage-6 statement
-"its low-frequency noise comes from the merge" inherits that error. Also note
-`MfsrCaptureJob.cpp:1150+` is the *other* consumer of this fit (JPEG chroma denoise), so any fix
-changes that path too. The honest follow-up is a same-exposure fit for the merge (use two DCG
-frames, or normalize the pair before the fit), while the base stays the reference.
+**The burst fit mixed exposures on the hybrid path — fixed by pair registration.** The old
+`estimateNoiseFromBurst` fitted from the reference and the *next index* frame (`ref + 1`) with no
+normalization at all: `noise_estimate.comp` divided only by each frame's own black/white. On this
+path the reference is the binned base (mode 1) and every neighbour is a DCG frame, so the
+"difference of two independent frames" was really *signal difference + noise* and the variance was
+over-read wherever the two curves disagreed.
+
+Two corrections now sit in front of the fit, both in `noise_estimate.comp` via push constants:
+
+1. **Exposure gain, per site, from metadata** (`exposureGain`, the same ratio the merge applies to
+   its companions). This covers AE drift and a plain exposure difference, and costs nothing extra.
+2. **Photometric registration of the residual**, measured from the blocks themselves
+   (`fitPairAffine`, `BurstNoiseEstimate.cpp`). It regresses the neighbour's block mean on the
+   reference's, using one median anchor per brightness bin, so texture and moving edges do not
+   steer it. A gain outside 0.5–2 is rejected as "not a curve difference". The first pass of
+   `noise_estimate.comp` runs with the exposure gain only; the host then fits the residual affine
+   and, if it is not the identity, runs the pass a second time with `neighbourGain =
+   exposure * residual.gain`, `neighbourOffset = residual.offset`. Same-mode bursts fit an identity
+   and keep the single pass, so the normal ZSL and Rexture paths are unchanged.
+
+This is what catches the DCG knee: mode 6 is not an exposure ratio of mode 1, so no single gain
+from metadata can line them up, but the pair's own blocks can.
+
+`tests/native/burst_noise_fit_test.cpp` pins it on a synthetic pair on different curves
+(`b = 1.35 * a + 0.01`, 2% within-block texture): the variance fit reads **+43.8%** high with no
+registration and **-0.2%** after it. The test's target is the fit's own definition — the mean of
+the two frames' variance in the reference's units, `0.5 * (vA + vB / gain^2)` — which is also
+what `hdrq_merge` weights against.
+
+Still true and worth knowing: the *absolute* numbers now describe the pair honestly, but they are
+still a two-frame estimate of a 30-frame burst, and `MfsrCaptureJob.cpp:1150+` consumes the same
+fit for the JPEG chroma denoise, so this change moves that path too (in the right direction: the
+denoise was over-strong while the fit was inflated).
+
+**Reading the device numbers.** Two new lines make the state visible per shot:
+
+```
+MULTIFRAME_NOISE_SITES slope=R/G1/G2/B offset=...
+MULTIFRAME_NOISE_PAIR registered=0|1 gain=R/G1/G2/B offset=...
+```
+
+Two caveats when comparing runs, both of which cost time to learn:
+
+- **Absolute slope is brightness-dependent.** A higher ISO or a brighter scene raises every site,
+  so a run whose mean slope went up did not necessarily get worse. Compare the *ratio* of chroma
+  to green within one shot, and better, read the per-site numbers from the same scene at the same
+  ISO.
+- **`MULTIFRAME_MERGE_TIMING slope=` is still the plain mean of the four sites** (an existing log,
+  left alone), so it hides exactly the chroma/green split this work is about. Read
+  `MULTIFRAME_NOISE_SITES`.
+
+Measured so far (29 support + base, `3.2x 50DCG`): pre-registration R/G1/G2/B slope was
+`0.000611/0.000272/0.000272/0.000529` (chroma 2.25x and 1.95x green); after the per-site model and
+registration, a different scene read `0.000961/0.000687/0.000680/0.000977` — chroma 1.40x and
+1.44x green. Different scene and ISO, so the levels are not comparable, but the chroma-to-green
+ratio halving is the expected signature: the term registration removes was concentrated in the
+chroma sites. `registered=1` in `MULTIFRAME_NOISE_PAIR` is what confirms the second pass ran.
+
+### Chroma noise in the output files (DNG + JPEG capture)
+
+A `3.2x 50DCG` shot with DNG + JPEG wrote both DNGs, so the result can be measured instead of
+argued about. Method: read the *CFA plane* (`rawpy.raw_image`, no demosaic), split the four sites,
+and take the standard deviation of the quietest 5% of 16x16 blocks (texture would otherwise count
+as noise). The merged DNG is widened 16-bit (`scale=64.062`), so divide it by that to sit in the
+base's 10-bit units.
+
+Raw numbers (sigma, mean), merged already divided by 64.06:
+
+| | base sigma | base mean | merged sigma | merged mean |
+|---|---|---|---|---|
+| R | 6.531 | 130.6 | 3.001 | 130.9 |
+| G | 3.823 | 162.3 | 2.705 | 162.2 |
+| B | 5.505 | 110.4 | 2.747 | 110.2 |
+
+The means lining up after the scale (130.9/162.2/110.2 against 130.6/162.3/110.4) is the check
+that the comparison is apples to apples at all: the widening is consistent and both files carry the
+same signal.
+
+**Do not compare absolute sigma across sites** — each site carries a different mean, so a bigger
+sigma on R than on G says nothing. Normalize by the shot-noise expectation `sigma / sqrt(mean)`,
+which is scale-free:
+
+```
+base   (single 50 MP frame)   R/G 1.90   B/G 1.75
+merged (hybrid, 30 frames)    R/G 1.23   B/G 1.23
+```
+
+That is the deliverable. Excess chroma relative to luma drops from 1.90x to 1.23x, and the merged
+R and B agree exactly (1.23/1.23), which is what a correct per-site model should produce. Absolute
+reduction, same units: chroma 6.531 -> 3.001 (2.18x) and 5.505 -> 2.747 (2.00x), luma 3.823 ->
+2.705 (1.41x). Luma gains less because the detail injection puts a single frame's high frequencies
+back on top, which is the whole design.
+
+`MULTIFRAME_NOISE_PAIR registered=1 gain=3.95/3.93/3.92/3.94` on the same shot: the residual gain
+is again uniform across the four sites, i.e. it found a curve difference, not texture, and the
+four sites agree that it is the same global transform.
+
+**Caveat.** There is no A/B against the pre-registration build on the *same scene*, so these
+numbers prove the current output is good, not that registration is what made it good. The
+`registered=1` line plus the synthetic test (bias +43.8% → -0.2%) are the evidence for the
+mechanism; a same-scene A/B would nail it.
+
+Re-measure any time with:
+
+```sh
+uv run tmp/ui/chroma_check.py <merged.dng> [<base.dng>]
+```
+
+### The real blocker: the base's code space (found by `effectiveFrames`)
+
+Everything above reduced chroma *within* a merge that was barely merging anything. The gate
+diagnostic showed why, and it was not the noise model at all:
+
+```
+before: effectiveFrames=1.00   z mean=328.9  min=7.4   gated=49664/49664 (100%)
+after : effectiveFrames=18.33  z mean=2.33   min=0.56  gated=43770/49664 (88%)
+```
+
+`hdrp_prepare.comp` works in **raw code units** and has no white level; it only rebases black
+(`blackDelta`) and applies `gain`. The binned base, however, passes through `applyReducedRawMetadata`
+which multiplies black and white by 4, so the reference sits at white **4092** / black **256** while
+every DCG companion reports white **16383** / black **1024**. `hdrq_mismatch` therefore measured a
+uniform ~4x *fractional* difference on top of the real one, `z` saturated in every tile, every
+companion was rejected, and the merge degenerated to the reference frame (`effectiveFrames` 1.00).
+`mismatch mean=0.12` looked healthy only because `hdrq_mismatch_norm` forces that mean; `z` is
+computed before that normalization.
+
+Two failed attempts before this one, worth not repeating: multiplying the companions by the fitted
+registration gain (4x) or its inverse (0.25x) both left `effectiveFrames` at 1.00, because a scale on
+the whole frame cannot fix a *range* mismatch. The fix is to normalize each companion's
+black-subtracted range onto the reference's (`gains[i] *= refRange / range`, in
+`runHdrPlusFrequency`'s `setExposureNormalization` block).
+
+A control run at the same time, same build: a `1x Normal` burst reported `effectiveFrames=28.05` of
+29 — the merge and the gate were never broken; only the hybrid pairing was.
+
+Diagnostics that made this findable, both cheap and behind properties:
+
+```
+adb shell setprop debug.rawr.hdrp_gate_stats 1   # MULTIFRAME_GATE_STATS: z/mismatch over the tiles
+MULTIFRAME_COMPANION_GAIN first=<gain> ref=<i> frames=<n> effectiveFrames=<f>
+```
+
+**Watch out:** the first version of this read `gains[i]` *after* `std::move(gains)` and crashed with
+SIGSEGV in `runHdrPlusFrequency`. Read diagnostics before moving a vector into a recorder.
+
+### Chroma now
+
+Same measurement, shot after the fix (`effectiveFrames=4.34`, 24 frames):
+
+| | base (1 frame) | before fix | after fix |
+|---|---|---|---|
+| R/G, shot-noise normalized | 1.85 | 1.23 | **1.09** |
+| B/G, shot-noise normalized | 1.57 | 1.23 | **1.09** |
+| absolute R sigma | 3.895 | 3.001 | **1.338** |
+| absolute B sigma | 3.072 | 2.747 | **1.246** |
+
+In base code units the merged chroma is now 2.9x below the single frame (R) and 2.5x (B), and it sits
+at the same level as green (1.09x both) instead of standing out. That is the "equal to a DCG merge"
+target: chroma is no longer visible as colour noise above luma.
+
+**Caveat, unchanged in spirit:** these are different scenes at different ISO, so compare the
+normalized ratios, not the levels. The `effectiveFrames` jump and the z collapse are the hard
+evidence; the chroma numbers are the consequence.
 
 ### Option B measured on the 17U
 
@@ -426,11 +578,13 @@ a flat-patch chroma variance comparison against a build without this change (`gi
   open: a DNG capture to confirm the output chroma is cleaner, then option **A** (base-chroma
   denoise) if it is not. The structural fix remains a DCG reference plus the alignment shift fed
   into the injection (option **D**).
-- **The hybrid burst fit mixes exposures.** `estimateNoiseFromBurst` compares the reference with
-  `ref + 1` and does not normalize exposure, so on this path it compares the mode-1 base with a
-  DCG frame. The per-site ratios are meaningful, the absolute profile is not. Fix by fitting on
-  two DCG frames (or normalizing the pair) while the base stays the reference — and remember
-  `MfsrCaptureJob.cpp:1150+` also consumes this fit for the JPEG chroma denoise.
+- **The hybrid burst fit used to mix exposures; it is now registered.** `estimateNoiseFromBurst`
+  compares the reference with `ref + 1`, which on this path is a mode-1 base against a mode-6
+  companion. It now applies the metadata exposure gain and then a fitted residual affine (see
+  "fixed by pair registration"), so the per-site numbers describe the pair instead of the curve
+  difference. On the pre-fix build the same shot read slope `0.000421` (mean) against `0.000272`
+  for green; expect the chroma slopes to drop now that the signal part is gone. Re-measure on
+  device before trusting any absolute number.
 - The hybrid base is the *sharpest* frame near the press, not necessarily the reference the merge
   would pick on its own. `pressWindowBase` handles the full-size burst; the hybrid path takes the
   single allowed frame. This is also why the base currently *is* the reference; that choice is

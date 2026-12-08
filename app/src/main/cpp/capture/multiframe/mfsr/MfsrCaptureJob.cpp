@@ -688,20 +688,42 @@ void MfsrCaptureJob::runStages(Published& published) {
             LOGI(
                 "MULTIFRAME_MERGE_TIMING frames=%u noiseMs=%.1f refMs=%.1f prepMs=%.1f alignMs=%.1f "
                 "kernelMs=%.1f robustMs=%.1f accumMs=%.1f finalizeMs=%.1f totalMs=%.1f noiseBurst=%d "
-                "slope=%g offset=%g arenaImgMB=%.0f arenaBufMB=%.0f",
+                "slope=%g offset=%g arenaImgMB=%.0f arenaBufMB=%.0f effectiveFrames=%.2f",
                 mergeResult->frameCount, t.noiseEstimateMs, t.referencePrepareMs + t.referenceStatsMs,
                 t.companionPrepareMs, t.alignmentMs, t.kernelStatsMs, t.robustnessMs, t.accumulationMs, t.finalizeMs,
                 t.totalMs, mergeResult->noiseEstimated ? 1 : 0,
                 .25f * (n.slopeBySite[0] + n.slopeBySite[1] + n.slopeBySite[2] + n.slopeBySite[3]),
                 .25f * (n.offsetBySite[0] + n.offsetBySite[1] + n.offsetBySite[2] + n.offsetBySite[3]),
                 double(mergeResult->physicalImageBytes) / (1024.0 * 1024.0),
-                double(mergeResult->physicalBufferBytes) / (1024.0 * 1024.0));
+                double(mergeResult->physicalBufferBytes) / (1024.0 * 1024.0), mergeResult->effectiveFrames);
             // Per CFA site: the merge weights each channel by its own noise now, and chroma vs green is the whole
             // point (see docs/hybrid_detail.md, "Chroma noise"). site0..3 are the 2x2 cell in hdrq_to_rgba order.
             if (mergeResult->noiseEstimated)
                 LOGI("MULTIFRAME_NOISE_SITES slope=%.4g/%.4g/%.4g/%.4g offset=%.4g/%.4g/%.4g/%.4g",
                      n.slopeBySite[0], n.slopeBySite[1], n.slopeBySite[2], n.slopeBySite[3], n.offsetBySite[0],
                      n.offsetBySite[1], n.offsetBySite[2], n.offsetBySite[3]);
+            // The pair the fit measured: registered=1 means a second statistics pass ran with the fitted affine, i.e.
+            // the two frames were not on one transfer curve (the hybrid path: mode-1 base against a mode-6 companion).
+            LOGI("MULTIFRAME_NOISE_PAIR registered=%d gain=%.4g/%.4g/%.4g/%.4g offset=%+.3g/%+.3g/%+.3g/%+.3g",
+                 mergeResult->noisePairRegistered ? 1 : 0, mergeResult->noisePairGain[0],
+                 mergeResult->noisePairGain[1], mergeResult->noisePairGain[2], mergeResult->noisePairGain[3],
+                 mergeResult->noisePairOffset[0], mergeResult->noisePairOffset[1], mergeResult->noisePairOffset[2],
+                 mergeResult->noisePairOffset[3]);
+            // The companion gain the merge actually applied (exposure ratio x the registration residual). If this is
+            // 1.0 on the hybrid path, the companions were merged on the wrong scale and the gate rejects them.
+            LOGI("MULTIFRAME_COMPANION_GAIN first=%.4g ref=%u frames=%u effectiveFrames=%.2f",
+                 mergeResult->companionGainSample, mergeResult->referenceIndex, mergeResult->frameCount,
+                 mergeResult->effectiveFrames);
+            // debug.rawr.hdrp_gate_stats=1: the gate's own numbers for the first companion. gated near 100% over the
+            // whole frame means the difference is never read as noise (reference scale), a small share means alignment.
+            if (mergeResult->gateTiles > 0u)
+                LOGI("MULTIFRAME_GATE_STATS tiles=%u gated=%u (%.1f%%) z mean=%.3f min=%.3f max=%.3f "
+                     "mismatch mean=%.4f min=%.4f max=%.4f",
+                     mergeResult->gateTiles, mergeResult->gateGatedTiles,
+                     100.0 * double(mergeResult->gateGatedTiles) / double(mergeResult->gateTiles),
+                     double(mergeResult->gateZMean), double(mergeResult->gateZMin), double(mergeResult->gateZMax),
+                     double(mergeResult->gateMismatchMean), double(mergeResult->gateMismatchMin),
+                     double(mergeResult->gateMismatchMax));
             // Wall time versus the GPU-timestamp stages above: chunks = submissions, gpu = summed GPU intervals, wait =
             // host blocked on the fence (GPU work plus queue latency), rec/sub = host recording and queue submit,
             // between = host time outside any submission.
