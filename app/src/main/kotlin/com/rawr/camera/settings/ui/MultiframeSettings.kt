@@ -13,11 +13,14 @@ internal fun MultiframeSettings(state: SettingsUiState, dispatch: SettingsDispat
     val ownTuning = state.values.activeLensHasOwnMultiframeTuning
     val lensFrameLimit = state.values.activeLensMergeFrameLimit(LocalLensHardware.current.deviceDefaults)
     val spec = { parameter: MultiframeNumericParameter -> MultiframeSpecs.forParameter(parameter) }
-    val rexture = tuning.mergeAlgorithm == MultiframeMergeAlgorithm.Rexture
     // A lens whose route forces a merge (the hybrid HDR-Q route) shows only that merge: the others cannot run it. Its
     // route also turns multiframe on by itself, so the switch shows on and cannot be turned off while that lens is live.
     val forcedMerge = state.values.activeLensForcedMergeAlgorithm(LocalLensHardware.current.deviceDefaults)
     val enabled = state.values.experimentalMultiframeEnabled || forcedMerge != null
+    // The merge that actually runs. Everything below follows it, not the stored setting: with the route forcing HDR+
+    // Quality the Rexture-only switches have nothing to configure and must not be shown.
+    val effectiveMerge = forcedMerge ?: tuning.mergeAlgorithm
+    val rexture = effectiveMerge == MultiframeMergeAlgorithm.Rexture
     val mergeChoices = forcedMerge?.let { listOf(it) } ?: MultiframeMergeAlgorithm.entries.toList()
     SettingsPageContainer {
         SettingsGroup(
@@ -66,7 +69,7 @@ internal fun MultiframeSettings(state: SettingsUiState, dispatch: SettingsDispat
                 if (index > 0) SettingDivider()
                 SettingsSelectionRow(
                     title = candidate.label,
-                    selected = forcedMerge == candidate || (forcedMerge == null && tuning.mergeAlgorithm == candidate),
+                    selected = effectiveMerge == candidate,
                     enabled = enabled && forcedMerge == null
                 ) { dispatch.invoke(SetMultiframeMergeAlgorithm(candidate)) }
             }
