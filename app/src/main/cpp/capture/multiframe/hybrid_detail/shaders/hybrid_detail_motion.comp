@@ -8,13 +8,16 @@
 // base_bin green value for it is the mean of that block's eight green samples,
 // so that is what is compared here (not a corner sample: a corner would measure
 // texture as motion and close the gate on real detail).
-float baseBlockGreen(ivec2 cell) {
+//
+// Every full-res frame is compared and the largest difference wins: a pixel that moved in any one frame is trusted
+// less, never more, so the alpha gate stays closed wherever a single frame disagrees about the scene.
+float baseBlockGreen(int layer, ivec2 cell) {
     float sum = 0.0;
     for (int j = 0; j < 2; ++j) {
         for (int i = 0; i < 2; ++i) {
             ivec2 qr, qg1, qg2, qb;
             rawrCfaCellCoordinates(p.cfa, ivec2(cell.x * 2 + i, cell.y * 2 + j), qr, qg1, qg2, qb);
-            sum += 0.5 * (baseNormalized(qg1) + baseNormalized(qg2));
+            sum += 0.5 * (baseNormalized(layer, qg1) + baseNormalized(layer, qg2));
         }
     }
     return sum * 0.25;
@@ -23,5 +26,9 @@ float baseBlockGreen(ivec2 cell) {
 void main() {
     const ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(cell, cellSize()))) return;
-    imageStore(motionA, cell, vec4(abs(mergedCellLuma(cell) - baseBlockGreen(cell))));
+    const float merged = mergedCellLuma(cell);
+    float motion = 0.0;
+    for (uint layer = 0u; layer < supInfo.frameCount; ++layer)
+        motion = max(motion, abs(merged - baseBlockGreen(int(layer), cell)));
+    imageStore(motionA, cell, vec4(motion));
 }

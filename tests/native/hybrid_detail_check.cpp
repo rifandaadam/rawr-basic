@@ -450,7 +450,8 @@ int main(int argc, char** argv) {
     params.codeScale = 1.0f;
     Result result;
     const auto* packed = reinterpret_cast<const std::uint8_t*>(base.pixels.data());
-    const bool ok = stage.run(packed, params, mergedImage.image, mergedImage.view, &result);
+    const std::vector<FrameRef> frames{{packed}};
+    const bool ok = stage.run(frames, params, mergedImage.image, mergedImage.view, &result);
     std::printf("GPU: %s alpha=%.3f p10=%.3f p90=%.3f hpMedian=%.3e tau=%.4f floor=%.3e\n",
                 ok ? "ok" : "FAILED", result.stats.alphaMean, result.stats.alphaP10, result.stats.alphaP90,
                 result.stats.hpMedian, result.stats.motionTau, result.stats.floorValue);

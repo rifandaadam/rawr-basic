@@ -14,7 +14,9 @@
 layout(local_size_x = 16, local_size_y = 16) in;
 
 layout(binding = 0, rgba16f) uniform image2D mergedCfa;  // 12.5 MP merge, normalized CFA (v in all channels)
-layout(binding = 1, r16ui) uniform uimage2D baseRaw;     // full-size base RAW16, sensor codes
+// The full-size frames, one array layer each: layer 0 is the base (the merge reference), the rest are the other
+// full-res frames of the burst. The high-pass is accumulated over all of them, so its noise falls toward the merge's.
+layout(binding = 1, r16ui) uniform uimage2DArray baseRaw;
 layout(binding = 2, r16f) uniform image2D hpImage;       // full-size base luma high-pass
 layout(binding = 3, r16f) uniform image2D motionA;       // cell-grid motion, holds the final blurred map
 layout(binding = 4, r16f) uniform image2D motionB;       // cell-grid motion scratch
@@ -35,9 +37,10 @@ layout(binding = 9, std140) uniform SupportInfo {
     // Step limiter, Rexture's kStepBoundRel: |step| <= boundRel * value + 2 * noiseSd.
     float boundRel;
     float noiseSd;
-    float _pad0;
-    float _pad1;
-    float _pad2;
+    // Full-res frames in the injection: their count, and 1/count so the accumulated high-pass is their mean.
+    uint frameCount;
+    float frameInv;
+    float _pad;
 } supInfo;
 
 // Must match HybridDetailGpu.cpp's Push exactly. All members are scalars or
@@ -80,30 +83,31 @@ int siteChannel(ivec2 q) { return rawrCfaChannelAt(p.cfa, q); }
 
 ivec2 clampTo(ivec2 q, ivec2 size) { return clamp(q, ivec2(0), size - ivec2(1)); }
 
-// Base sample normalized to [0, 1] with the site's own black level.
-float baseNormalized(ivec2 q) {
-    q = clampTo(q, imageSize(baseRaw));
+ivec2 baseSize() { return imageSize(baseRaw).xy; }
+
+// Base sample normalized to [0, 1] with the site's own black level, from full-res frame `layer`.
+float baseNormalized(int layer, ivec2 q) {
+    q = clampTo(q, baseSize());
     const float black = p.black[sitePhase(q)];
     const float range = max(1.0, p.white - black);
-    return (float(imageLoad(baseRaw, q).r) - black) / range;
+    return (float(imageLoad(baseRaw, ivec3(q, layer)).r) - black) / range;
 }
 
-// Per-site luma of the 50 MP base: the site's own channel is read exactly, the
-// other two from its 2x2 cell. Those interpolated terms are smooth, so the
-// high-pass built from this is real luminance detail, not a CFA checkerboard.
-float baseLuma(ivec2 q) {
+// Per-site luma of full-res frame `layer`: the site's own channel is read exactly, the other two from its 2x2 cell.
+// Those interpolated terms are smooth, so the high-pass built from this is real luminance detail, not a CFA checkerboard.
+float baseLuma(int layer, ivec2 q) {
     const ivec2 cell = q >> 1;
     ivec2 qr, qg1, qg2, qb;
     rawrCfaCellCoordinates(p.cfa, cell, qr, qg1, qg2, qb);
-    const float r = baseNormalized(qr);
-    const float b = baseNormalized(qb);
+    const float r = baseNormalized(layer, qr);
+    const float b = baseNormalized(layer, qb);
     float g;
     if (q == qg1)
-        g = baseNormalized(qg1);
+        g = baseNormalized(layer, qg1);
     else if (q == qg2)
-        g = baseNormalized(qg2);
+        g = baseNormalized(layer, qg2);
     else
-        g = 0.5 * (baseNormalized(qg1) + baseNormalized(qg2));
+        g = 0.5 * (baseNormalized(layer, qg1) + baseNormalized(layer, qg2));
     return 0.299 * r + 0.587 * g + 0.114 * b;
 }
 

@@ -158,10 +158,11 @@ void testProfileMatching() {
     }
     {
         // "3.2x 50DCG" selects the hybrid burst by an explicit route field — not by the DCG vendor key, which differs per
-        // vendor. The plain 50 MP lens stays on the standard route so it never takes the hybrid path, and a hybrid route
-        // does not need a mergeFrameLimit (its burst is support frames plus exactly one full-size base).
+        // vendor. The plain 50 MP lens stays on the standard route so it never takes the hybrid path. The hybrid route
+        // reads its full-res frame count from mergeFrameLimit like every other full-size lens: N frames, all injected.
         const auto hybrid = routeForLens(x17, "3.2x 50DCG");
         assert(hybrid->stillMergeRoute == StillMergeRoute::HybridDcg);
+        assert(hybrid->mergeFrameLimit == 3);
         const auto plain = routeForLens(x17, "3.2x 50MP");
         assert(plain->stillMergeRoute == StillMergeRoute::Standard);
         assert(plain->mergeFrameLimit == 30);

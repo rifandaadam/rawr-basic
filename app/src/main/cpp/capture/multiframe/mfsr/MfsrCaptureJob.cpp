@@ -792,8 +792,21 @@ void MfsrCaptureJob::runStages(Published& published) {
                 }
                 rawrcam::capture::multiframe::hybrid_detail::Result result;
                 const auto detailBegin = std::chrono::steady_clock::now();
-                const bool ok = detail.run(job->hybridBasePacked->data(), params, mergeResult->output,
-                                           mergeResult->outputView, &result);
+                // Every full-size frame of the burst contributes its high-pass; the base comes first so layer 0 is the
+                // merge reference. A burst that only kept the base still runs (one frame).
+                std::vector<rawrcam::capture::multiframe::hybrid_detail::FrameRef> detailFrames;
+                const auto& full = job->hybridFullFrames;
+                if (!full.empty()) {
+                    const std::uint32_t baseIndex = std::min<std::uint32_t>(
+                        job->hybridBaseIndex, static_cast<std::uint32_t>(full.size()) - 1u);
+                    detailFrames.reserve(full.size());
+                    detailFrames.push_back({full[baseIndex]->data()});
+                    for (std::size_t i = 0; i < full.size(); ++i)
+                        if (i != baseIndex) detailFrames.push_back({full[i]->data()});
+                } else if (job->hybridBasePacked) {
+                    detailFrames.push_back({job->hybridBasePacked->data()});
+                }
+                const bool ok = detail.run(detailFrames, params, mergeResult->output, mergeResult->outputView, &result);
                 detail.reset();
                 if (!ok) throw std::runtime_error("hybrid_detail_failed");
                 // The base's own frame metadata, on the full grid. The injection output is already in widened

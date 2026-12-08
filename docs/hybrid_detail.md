@@ -614,8 +614,9 @@ a flat-patch chroma variance comparison against a build without this change (`gi
 
 ## Plan: multi-frame full-res detail (rewritten after the limiter work)
 
-> **Status:** plan only, nothing here is implemented yet. This section is written to be read on
-> its own by a later session; the sections above describe the code as it stands today.
+> **Status:** the capture side and the N-frame injection are implemented (see "Implemented: N full-res frames, and
+> what it measured"). What remains is aligning the full-res frames before their high-passes are averaged; without
+> it N > 1 removes the dots but also the detail. The rest of this section is the plan as written, kept for context.
 
 ### Why this is the next step
 
@@ -635,6 +636,36 @@ noise is added to a merge that is several frames cleaner, and at a gain of 1.5 t
 comparable to real detail. Rexturation does not do this: it fits detail over *all* companions and
 lets the support of many frames decide each step. The fix is therefore structural — more than one
 full-res frame — not a stronger clamp on the one frame we have.
+
+### Implemented: N full-res frames, and what it measured
+
+The capture side and the injection now run N full-res frames end to end:
+
+- `mergeFrameLimit` in the lens profile is the full-res count (`1` = the old single base); the 50DCG lens ships
+  `3`. `NativeCameraController` no longer forces `0` for the hybrid route.
+- `prepareHybridBurst` requests N frames, copies each to packed RAW16, scores them with `bayerSharpness` and
+  `pickFullSizeBase`, and keeps every frame in `FrozenBurst::hybridFullFrames` with `hybridBaseIndex`. Support
+  frames are exactly `maxFrames` (the `-1` is gone); totals are additive and only `maxBurstBytes` still bounds the
+  journal path.
+- The injection image is a `uimage2DArray` with one layer per frame. `hybrid_detail_hp.comp` accumulates each
+  layer's high-pass and stores their mean; `hybrid_detail_motion.comp` takes the **largest** per-layer
+  `|merged - base|`, so a pixel that moved in any frame reads as motion.
+
+Device result (17U, 3 frames, `HYBRID_BURST support=17 fullRes=3 total=20`): no `VK_ERROR_UNKNOWN`, no crash,
+DNG written; `motion+hp+blur` rose to ~630 ms (≈3× the one-frame ~210 ms), as expected.
+
+`tmp/ui/sharpness_check.py`, same shot, injected DNG vs **its own** 50 MP base:
+
+| run | full-res frames | base detail | injected detail | injected `dotty` |
+|---|---|---|---|---|
+| `153739` | 3 | 7.45e-04 | 5.89e-05 | **2.23e-10** |
+| `150247` | 1 | 5.56e-04 | 8.91e-05 | 2.08e-07 |
+
+So the dots are gone (`dotty` fell ~900×), but **detail fell with them**: the injected/base ratio went 0.160 → 0.079.
+The cause is exactly this plan's stated risk — the full-res frames are *not aligned* before their high-passes are
+averaged. A hand-held 1/17 s burst moves between frames, so averaging cancels the highest frequencies and the
+result is soft. The next step is therefore per-frame alignment (or a consistency gate that keeps the base's
+high-pass where frames disagree), **not** a larger N.
 
 ### What changes vs today
 

@@ -1187,10 +1187,10 @@ struct NativeCameraController::Impl final : CameraEventSink {
         }
         deviceSession.setRawWindow(window);
         deviceSession.setCaptureWindow(captureWindow);
-        // The limit is how many full-size stills one merge may request. A hybrid route requests exactly one full-size
-        // frame by design (its burst is made of viewfinder support frames), so the profile does not have to state a
-        // limit for it — and stating 1 there would otherwise read as "single photos only" and disable the burst.
-        fullSizeBurstLimit = route.stillMergeRoute == StillMergeRoute::HybridDcg ? 0u : route.mergeFrameLimit;
+        // The limit is how many full-size stills one merge may request. The hybrid route requests its own full-res frames
+        // from the same field now: mergeFrameLimit = N full-res frames (1 = the old single base), and every frame is
+        // injected. No route-specific override: the profile states the count.
+        fullSizeBurstLimit = route.mergeFrameLimit;
         fullSizeBurstSequential = route.mergeFramesOneByOne;
         const auto stillCurrent = [&] {
             return active && !shutDown && setupGeneration == deviceSession.generation();

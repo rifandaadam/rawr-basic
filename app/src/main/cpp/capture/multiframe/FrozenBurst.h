@@ -57,6 +57,10 @@ struct FrozenBurst {
     // detail injection can restore the 50 MP high frequencies on top of the 12.5 MP merged result.
     std::shared_ptr<const std::vector<std::uint8_t>> hybridBasePacked;
     rawrcam::metadata::FrameMetadataSnapshot hybridBaseMetadata{};
+    // Hybrid only: every full-size frame of the burst, packed RAW16, index-aligned; hybridBaseIndex names the base (the
+    // merge reference). The injection accumulates the high-pass of all of them, so its noise falls as frames are added.
+    std::vector<std::shared_ptr<const std::vector<std::uint8_t>>> hybridFullFrames;
+    std::uint32_t hybridBaseIndex = 0;
     // Their per-frame Bayer sharpness (NaN: not measured), index-aligned with frames.
     std::vector<float> pressWindowScores;
     rawrcam::metadata::FrameMetadataSnapshot referenceMetadata{};

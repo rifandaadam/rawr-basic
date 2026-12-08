@@ -227,27 +227,29 @@ void HybridDetailGpu::initialize(VkPhysicalDevice physical, VkDevice device, std
     check(vkBindBufferMemory(device_, noSupportBuffer_, noSupportMemory_, 0), "hybrid detail no-support bind");
 }
 
-void HybridDetailGpu::ensureResources(const Params& params) {
+void HybridDetailGpu::ensureResources(const Params& params, std::uint32_t layers) {
+    layers = std::max(1u, layers);
     const bool geometryChanged =
         params.baseWidth != baseWidth_ || params.baseHeight != baseHeight_ ||
-        params.mergedWidth != mergedWidth_ || params.mergedHeight != mergedHeight_;
+        params.mergedWidth != mergedWidth_ || params.mergedHeight != mergedHeight_ || layers != layers_;
     if (!geometryChanged && staging_) return;
     releaseGeometry();
     baseWidth_ = params.baseWidth;
     baseHeight_ = params.baseHeight;
     mergedWidth_ = params.mergedWidth;
     mergedHeight_ = params.mergedHeight;
+    layers_ = layers;
     stripRows_ = std::min<std::uint32_t>(kStripRows, baseHeight_);
 
-    const auto createImage = [&](VkFormat format, std::uint32_t width, std::uint32_t height, VkImageUsageFlags usage,
-                                 VkImage& image, VkDeviceMemory& memory, VkImageView& view) {
+    const auto createImage = [&](VkFormat format, std::uint32_t width, std::uint32_t height, std::uint32_t layers,
+                                 VkImageUsageFlags usage, VkImage& image, VkDeviceMemory& memory, VkImageView& view) {
         VkImageCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         info.imageType = VK_IMAGE_TYPE_2D;
         info.format = format;
         info.extent = {width, height, 1};
         info.mipLevels = 1;
-        info.arrayLayers = 1;
+        info.arrayLayers = std::max(1u, layers);
         info.samples = VK_SAMPLE_COUNT_1_BIT;
         info.tiling = VK_IMAGE_TILING_OPTIMAL;
         info.usage = usage;
@@ -265,22 +267,23 @@ void HybridDetailGpu::ensureResources(const Params& params) {
         VkImageViewCreateInfo viewInfo{};
         viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
         viewInfo.image = image;
-        viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        viewInfo.viewType = layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
         viewInfo.format = format;
         viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         viewInfo.subresourceRange.levelCount = 1;
-        viewInfo.subresourceRange.layerCount = 1;
+        viewInfo.subresourceRange.layerCount = std::max(1u, layers);
         check(vkCreateImageView(device_, &viewInfo, nullptr, &view), "hybrid detail create image view");
     };
 
     const VkImageUsageFlags storage = VK_IMAGE_USAGE_STORAGE_BIT;
-    createImage(VK_FORMAT_R16_UINT, baseWidth_, baseHeight_, storage | VK_IMAGE_USAGE_TRANSFER_DST_BIT, base_,
+    // The full-size frames are one array layer each; the shaders read them as uimage2DArray.
+    createImage(VK_FORMAT_R16_UINT, baseWidth_, baseHeight_, layers_, storage | VK_IMAGE_USAGE_TRANSFER_DST_BIT, base_,
                 baseMemory_, baseView_);
-    createImage(VK_FORMAT_R16_SFLOAT, baseWidth_, baseHeight_, storage, hp_, hpMemory_, hpView_);
+    createImage(VK_FORMAT_R16_SFLOAT, baseWidth_, baseHeight_, 1u, storage, hp_, hpMemory_, hpView_);
     const std::uint32_t cellWidth = mergedWidth_ / 2, cellHeight = mergedHeight_ / 2;
-    createImage(VK_FORMAT_R16_SFLOAT, cellWidth, cellHeight, storage, motionA_, motionAMemory_, motionAView_);
-    createImage(VK_FORMAT_R16_SFLOAT, cellWidth, cellHeight, storage, motionB_, motionBMemory_, motionBView_);
-    createImage(VK_FORMAT_R16_UINT, baseWidth_, stripRows_, storage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, out_,
+    createImage(VK_FORMAT_R16_SFLOAT, cellWidth, cellHeight, 1u, storage, motionA_, motionAMemory_, motionAView_);
+    createImage(VK_FORMAT_R16_SFLOAT, cellWidth, cellHeight, 1u, storage, motionB_, motionBMemory_, motionBView_);
+    createImage(VK_FORMAT_R16_UINT, baseWidth_, stripRows_, 1u, storage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, out_,
                 outMemory_, outView_);
 
     const auto createBuffer = [&](VkDeviceSize bytes, VkBufferUsageFlags usage, VkMemoryPropertyFlags flags,
@@ -301,7 +304,7 @@ void HybridDetailGpu::ensureResources(const Params& params) {
         check(vkBindBufferMemory(device_, buffer, memory, 0), "hybrid detail bind buffer memory");
         if (mapped) check(vkMapMemory(device_, memory, 0, bytes, 0, mapped), "hybrid detail map buffer");
     };
-    stagingBytes_ = VkDeviceSize(baseWidth_) * baseHeight_ * sizeof(std::uint16_t);
+    stagingBytes_ = VkDeviceSize(baseWidth_) * baseHeight_ * sizeof(std::uint16_t) * layers_;
     createBuffer(stagingBytes_, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, staging_,
                  stagingMemory_, &stagingMapped_);
@@ -311,7 +314,7 @@ void HybridDetailGpu::ensureResources(const Params& params) {
                  outReadbackMemory_, &outReadbackMapped_);
 }
 
-void HybridDetailGpu::uploadSupport(const Params& params) {
+void HybridDetailGpu::uploadSupport(const Params& params, std::uint32_t frameCount) {
     const bool has = params.support && params.supportWidth && params.supportHeight && params.supportFull > 0.0f;
     if (has) {
         const VkDeviceSize bytes = VkDeviceSize(params.supportWidth) * params.supportHeight * sizeof(float);
@@ -354,19 +357,28 @@ void HybridDetailGpu::uploadSupport(const Params& params) {
         block->supportFull = has ? params.supportFull : 1.0f;
         block->boundRel = params.stepBoundRel;
         block->noiseSd = params.noiseSd;
+        block->frameCount = std::max(1u, frameCount);
+        block->frameInv = 1.0f / float(std::max(1u, frameCount));
     }
 }
 
-void HybridDetailGpu::uploadBase(const std::uint8_t* packed, std::uint32_t width, std::uint32_t height) {
-    const VkDeviceSize bytes = VkDeviceSize(width) * height * sizeof(std::uint16_t);
-    std::memcpy(stagingMapped_, packed, static_cast<std::size_t>(bytes));
+void HybridDetailGpu::uploadFrames(const std::vector<FrameRef>& frames) {
+    const VkDeviceSize layerBytes = VkDeviceSize(baseWidth_) * baseHeight_ * sizeof(std::uint16_t);
+    const std::uint32_t layers = std::max(1u, std::min<std::uint32_t>(layers_, std::uint32_t(frames.size())));
+    auto* base = static_cast<std::uint8_t*>(stagingMapped_);
+    for (std::uint32_t layer = 0; layer < layers; ++layer)
+        std::memcpy(base + layerBytes * layer, frames[layer].packed, static_cast<std::size_t>(layerBytes));
     transition(base_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, true);
     VkBufferImageCopy copy{};
     copy.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     copy.imageSubresource.layerCount = 1;
-    copy.imageExtent = {width, height, 1};
-    vkCmdCopyBufferToImage(command_, staging_, base_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    copy.imageExtent = {baseWidth_, baseHeight_, 1};
+    for (std::uint32_t layer = 0; layer < layers; ++layer) {
+        copy.bufferOffset = layerBytes * layer;
+        copy.imageSubresource.baseArrayLayer = layer;
+        vkCmdCopyBufferToImage(command_, staging_, base_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    }
     transition(base_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT,
                VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, false);
 }
@@ -637,9 +649,11 @@ void HybridDetailGpu::logStats(const Stats& stats) {
          stats.applyMs);
 }
 
-bool HybridDetailGpu::run(const std::uint8_t* basePacked, const Params& params, VkImage merged,
+bool HybridDetailGpu::run(const std::vector<FrameRef>& frames, const Params& params, VkImage merged,
                           VkImageView mergedView, Result* result) {
-    if (!basePacked || !result || merged == VK_NULL_HANDLE || mergedView == VK_NULL_HANDLE) return false;
+    if (frames.empty() || !frames.front().packed || !result || merged == VK_NULL_HANDLE ||
+        mergedView == VK_NULL_HANDLE)
+        return false;
     if (params.baseWidth == 0 || params.baseHeight == 0 || params.mergedWidth == 0 || params.mergedHeight == 0)
         return false;
     if (params.mergedWidth * 2 != params.baseWidth || params.mergedHeight * 2 != params.baseHeight) {
@@ -650,7 +664,8 @@ bool HybridDetailGpu::run(const std::uint8_t* basePacked, const Params& params, 
     if (params.cfa > 3) return false;
 
     try {
-        ensureResources(params);
+        const std::uint32_t layerCount = std::uint32_t(frames.size());
+        ensureResources(params, layerCount);
         const std::uint32_t cellWidth = mergedWidth_ / 2, cellHeight = mergedHeight_ / 2;
         const std::uint32_t groupsCellX = (cellWidth + kTile - 1) / kTile;
         const std::uint32_t groupsCellY = (cellHeight + kTile - 1) / kTile;
@@ -671,8 +686,8 @@ bool HybridDetailGpu::run(const std::uint8_t* basePacked, const Params& params, 
         push.denoiseRange = params.denoiseRange;
         push.sigma = params.sigma;
         push.flags = params.denoiseBase ? 1u : 0u;
-        // Support and the step limiter go to the SupportInfo block, never the push block (see hybrid_detail_common.glsl).
-        uploadSupport(params);
+        // Support, the step limiter and the frame count go to the SupportInfo block, never the push block.
+        uploadSupport(params, layerCount);
 
         Stats stats{};
         const auto begin = std::chrono::steady_clock::now();
@@ -681,7 +696,7 @@ bool HybridDetailGpu::run(const std::uint8_t* basePacked, const Params& params, 
         // calibrate floor/tau. All three land in device images; only the
         // histograms come back to the host.
         beginCommand();
-        uploadBase(basePacked, baseWidth_, baseHeight_);
+        uploadFrames(frames);
         bindDescriptors(mergedView);
         transition(hp_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_WRITE_BIT,
                    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, true);

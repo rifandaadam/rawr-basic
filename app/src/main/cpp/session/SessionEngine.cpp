@@ -778,14 +778,17 @@ SessionEngine::FrameWait SessionEngine::waitBurstFrame(uint64_t tag, uint32_t re
 uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
     auto* controller = cameraControls_.controller();
     if (!controller) return 0u;
-    // maxFrames support frames from the ring plus one full-size base; the guard keeps room for the base under the
-    // journal cap (support + 1 <= kMaxBurstFrames).
-    const uint32_t supportWanted = std::min<uint32_t>(maxFrames, capture::kMaxBurstFrames - 1u);
+    // Full-res frames come from the lens profile's mergeFrameLimit: N of them, all injected. 0 means the profile did not
+    // set a limit; one base then, which is the old single-frame behaviour.
+    const uint32_t fullCount = std::max(1u, controller->fullSizeBurstLimit());
+    // Support frames are exactly the multiframe tuning's count. They are additive to the full-res frames: nothing is
+    // reserved or clamped for the base any more (the user manages memory; a failure is reported, not trimmed).
+    const uint32_t supportWanted = maxFrames;
     if (supportWanted < 2u) return 0u;
     auto support = capture_.multiframe().freezeSupportFrames(supportWanted);
     if (!support || support->frames.size() < 2u) return 0u;
-    LOGI("HYBRID_BURST support=%zu base=1 total=%zu cap=%u requested=%u", support->frames.size(),
-         support->frames.size() + 1u, capture::kMaxBurstFrames, maxFrames);
+    LOGI("HYBRID_BURST support=%zu fullRes=%u total=%zu cap=%u requested=%u", support->frames.size(), fullCount,
+         support->frames.size() + fullCount, capture::kMaxBurstFrames, maxFrames);
 
     rawrcam::metadata::CameraContextMetadataPtr context;
     uint64_t tag = 0;
@@ -800,31 +803,61 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
         std::lock_guard<std::mutex> lock(fullSize_.mutex);
         fullSize_.burstTags.erase(tag);
     };
-    if (!controller->captureFullSize(tag, 1u, true, false)) {
+    if (!controller->captureFullSize(tag, fullCount, true, false)) {
         forgetTag();
         return UINT32_MAX;
     }
-    std::vector<FullSizeFrame> frames;
-    bool salvaged = false;
-    const auto wait = waitBurstFrame(tag, 1u, context,
-                                     std::chrono::steady_clock::now() + std::chrono::seconds(10), frames, 0, salvaged);
-    forgetTag();
-    if (wait != FrameWait::Received || frames.empty()) return UINT32_MAX;
-
     const uint32_t width = context->geometry.rawBufferWidth;
     const uint32_t height = context->geometry.rawBufferHeight;
-    std::vector<uint8_t> packed(size_t(width) * height * 2);
-    const auto baseColor = frames.back().color;
-    const auto baseFullMetadata = frames.back().metadata;
-    auto baseMetadata = frames.back().metadata;
-    auto& lease = frames.back().lease;
-    const auto copy =
-        imaging::copyCompletedRaw16AhbToPacked(lease.ahb(), width, height, packed, lease.fence(), lease.image());
-    lease = imaging::RawFrameLease(imaging::AcquiredRawFrame{});
-    captureFrameIngress_.resumeAfterRelease(context->cameraContextGeneration);
-    if (!copy.success) {
-        appendDiagnostic("HYBRID_BASE_COPY_FAILED " + copy.error);
-        return UINT32_MAX;
+    const size_t frameBytes = size_t(width) * height * 2;
+    std::vector<FullSizeFrame> frames;
+    std::vector<std::shared_ptr<const std::vector<uint8_t>>> packedFrames;
+    std::vector<float> scores;
+    std::vector<int64_t> timestamps;
+    bool salvaged = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10 + fullCount * 2);
+    for (uint32_t index = 0; index < fullCount; ++index) {
+        const auto wait = waitBurstFrame(tag, fullCount, context, deadline, frames, 0, salvaged);
+        // Keep the frames that already arrived: a burst that ends early still injects what it got, and one frame is a
+        // valid (if noisier) injection source.
+        if (wait != FrameWait::Received || frames.empty()) break;
+        auto packed = std::make_shared<std::vector<uint8_t>>(frameBytes);
+        auto& lease = frames.back().lease;
+        const auto copy = imaging::copyCompletedRaw16AhbToPacked(lease.ahb(), width, height, *packed, lease.fence(),
+                                                                 lease.image());
+        lease = imaging::RawFrameLease(imaging::AcquiredRawFrame{});
+        captureFrameIngress_.resumeAfterRelease(context->cameraContextGeneration);
+        if (!copy.success) {
+            appendDiagnostic("HYBRID_BASE_COPY_FAILED " + copy.error);
+            frames.pop_back();
+            continue;
+        }
+        const auto& m = frames.back().metadata;
+        const float black = 0.25f * (m.blackLevelPhysicalRggb[0] + m.blackLevelPhysicalRggb[1] +
+                                     m.blackLevelPhysicalRggb[2] + m.blackLevelPhysicalRggb[3]);
+        scores.push_back(capture::multiframe::bayerSharpness(reinterpret_cast<const uint16_t*>(packed->data()), width,
+                                                             height, black));
+        timestamps.push_back(static_cast<int64_t>(m.timestampNs));
+        packedFrames.push_back(std::move(packed));
+    }
+    forgetTag();
+    if (packedFrames.empty()) return UINT32_MAX;
+
+    // The base is the sharpest full-size frame near the press (the press can shake the first), as the plain full-size
+    // burst does: FullSizeBaseFrame.h. It is also the merge reference, so the merged chroma keeps its anchor.
+    const std::uint32_t baseIndex = capture::multiframe::pickFullSizeBase(scores, timestamps);
+    auto baseColor = frames[baseIndex].color;
+    const auto baseFullMetadata = frames[baseIndex].metadata;
+    auto baseMetadata = frames[baseIndex].metadata;
+    {
+        std::string line = "HYBRID_BASE base=" + std::to_string(baseIndex + 1) + "/" +
+                           std::to_string(packedFrames.size()) + " scores=";
+        for (size_t i = 0; i < scores.size(); ++i) {
+            char item[40];
+            std::snprintf(item, sizeof item, "%s%.4f", i ? "," : "", scores[i]);
+            line += item;
+        }
+        appendDiagnostic(line);
     }
 
     rawr::vk::OwnedImage binned;
@@ -836,7 +869,7 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
         auto binMetadata = baseMetadata;
         binMetadata.cameraContext = binContext;
         capture::ReducedRaw reducer(vulkanContext_, *binContext, width, height, 1);
-        reducer.submit(0, packed, binMetadata);
+        reducer.submit(0, *packedFrames[baseIndex], binMetadata);
         if (!reducer.waitReady(0)) throw std::runtime_error("bin_not_ready");
         binned = reducer.takeOutput(0);
         capture::applyReducedRawMetadata(binMetadata);
@@ -878,12 +911,17 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
     support->referenceMetadata = baseMetadata;
     support->referenceColor = baseColor;
     support->hybridSupport = true;
-    // Keep the 50 MP pixels (and their metadata) for the detail injection after the 12.5 MP merge.
-    support->hybridBasePacked = std::make_shared<const std::vector<uint8_t>>(std::move(packed));
+    // Keep every 50 MP frame (and the base's metadata) for the detail injection after the 12.5 MP merge. The injection
+    // accumulates all of their high-pass passes; hybridBasePacked is the base alone, which the DNG writer needs.
+    support->hybridFullFrames = std::move(packedFrames);
+    support->hybridBaseIndex = baseIndex;
+    support->hybridBasePacked = support->hybridFullFrames[baseIndex];
     support->hybridBaseMetadata = baseFullMetadata;
     const auto total = static_cast<uint32_t>(support->frames.size());
-    appendDiagnostic("HYBRID_BURST_PREPARED support=" + std::to_string(total - 1u) + " base=1 total=" +
-                     std::to_string(total) + " source=" + std::to_string(baseWidth) + "x" + std::to_string(baseHeight));
+    appendDiagnostic("HYBRID_BURST_PREPARED support=" + std::to_string(total - 1u) + " fullRes=" +
+                     std::to_string(support->hybridFullFrames.size()) + " base=" + std::to_string(baseIndex + 1) +
+                     " total=" + std::to_string(total) + " source=" + std::to_string(baseWidth) + "x" +
+                     std::to_string(baseHeight));
     std::lock_guard<std::mutex> lock(mu_);
     return capture_.multiframe().adoptPreparedCapture(
                std::make_unique<rawrcam::capture::multiframe::PendingMultiframeCapture>(std::move(*support)))

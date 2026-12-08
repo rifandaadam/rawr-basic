@@ -500,7 +500,8 @@
           "buffers": {
             "usage": "0x100003"
           },
-          "mergeRoute": "hybridDcg"
+          "mergeRoute": "hybridDcg",
+          "mergeFrameLimit": 3
         }
       },
       "vendorKeys": [

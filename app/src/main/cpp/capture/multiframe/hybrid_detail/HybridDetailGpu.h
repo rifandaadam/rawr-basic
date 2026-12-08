@@ -74,6 +74,12 @@ struct Result {
     Stats stats;
 };
 
+// One full-size frame of the burst: tight RAW16 rows at the base geometry (baseWidth * 2 bytes). All frames share the
+// geometry; frames[0..N) become array layers of the same injection image.
+struct FrameRef {
+    const std::uint8_t* packed = nullptr;
+};
+
 class HybridDetailGpu final {
    public:
     using Submit = std::function<void(const VkSubmitInfo&, VkFence)>;
@@ -84,23 +90,25 @@ class HybridDetailGpu final {
     HybridDetailGpu& operator=(const HybridDetailGpu&) = delete;
 
     void initialize(VkPhysicalDevice physical, VkDevice device, std::uint32_t queueFamily, Submit submit);
-    // basePacked: tight RAW16 rows of the full-size base (baseWidth * 2 bytes).
-    // merged: the merge's normalized CFA output (mergedWidth x mergedHeight),
-    // already in VK_IMAGE_LAYOUT_GENERAL. Returns false on unsupported geometry
-    // or a Vulkan failure; the caller keeps the existing 12.5 MP output path.
-    bool run(const std::uint8_t* basePacked, const Params& params, VkImage merged, VkImageView mergedView,
+    // frames: the burst's full-size frames, tight RAW16 rows at the base geometry; frames[0] is the base (merge
+    // reference) and every frame contributes its high-pass, so the injected noise falls with frame count.
+    // merged: the merge's normalized CFA output (mergedWidth x mergedHeight), already in VK_IMAGE_LAYOUT_GENERAL.
+    // Returns false on unsupported geometry or a Vulkan failure; the caller keeps the existing 12.5 MP output path.
+    bool run(const std::vector<FrameRef>& frames, const Params& params, VkImage merged, VkImageView mergedView,
              Result* result);
     void reset() noexcept;
 
    private:
     struct Push;
-    void ensureResources(const Params& params);
+    void ensureResources(const Params& params, std::uint32_t layers);
     void releaseGeometry() noexcept;
     void releasePipeline() noexcept;
     std::uint32_t memoryType(std::uint32_t bits, VkMemoryPropertyFlags flags) const;
-    void uploadBase(const std::uint8_t* packed, std::uint32_t width, std::uint32_t height);
-    // Copy the run's support map and its geometry into bindings 8 and 9. Must run before bindDescriptors.
-    void uploadSupport(const Params& params);
+    // Copy every frame into its array layer (one staging write, one copy per layer).
+    void uploadFrames(const std::vector<FrameRef>& frames);
+    // Copy the run's support map, its geometry, the frame count and the step limiter into bindings 8 and 9. Must run
+    // before bindDescriptors.
+    void uploadSupport(const Params& params, std::uint32_t frameCount);
     void transition(VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout, VkAccessFlags src,
                     VkAccessFlags dst, VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage, bool init);
     void barrier(VkAccessFlags src, VkAccessFlags dst, VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage,
@@ -164,14 +172,16 @@ class HybridDetailGpu final {
     VkDeviceMemory histogramsMemory_ = VK_NULL_HANDLE;
     void* histogramsMapped_ = nullptr;
     VkDeviceSize histogramsBytes_ = 0;
-    // Binding 9, as hybrid_detail_common.glsl declares SupportInfo. Must stay std140-compatible (16 bytes here).
+    // Binding 9, as hybrid_detail_common.glsl declares SupportInfo. std140: three 16-byte rows, 32 bytes total.
     struct SupportInfoBlock {
         std::uint32_t supportW;
         std::uint32_t supportH;
         float supportFull;
         float boundRel;
         float noiseSd;
-        float pad0, pad1, pad2;
+        std::uint32_t frameCount;
+        float frameInv;
+        float pad;
     };
     static_assert(sizeof(SupportInfoBlock) == 32, "SupportInfo must match the std140 block");
     VkBuffer supportInfo_ = VK_NULL_HANDLE;
@@ -192,6 +202,7 @@ class HybridDetailGpu final {
     std::uint32_t baseHeight_ = 0;
     std::uint32_t mergedWidth_ = 0;
     std::uint32_t mergedHeight_ = 0;
+    std::uint32_t layers_ = 1;  // array layers of base_ = full-res frames this run injects
     std::uint32_t stripRows_ = 0;
     std::uint32_t descriptorWidth_ = 0;
     std::uint32_t descriptorHeight_ = 0;
