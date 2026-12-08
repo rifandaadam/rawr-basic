@@ -918,14 +918,17 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
     support->hybridBasePacked = support->hybridFullFrames[baseIndex];
     support->hybridBaseMetadata = baseFullMetadata;
     const auto total = static_cast<uint32_t>(support->frames.size());
+    // What the shot is named after: the frames the camera actually captured. The binned base is one of the full-res
+    // frames, so the burst is (support frames without it) + full-res frames, not the merge's frame count.
+    const auto burstFrames = static_cast<uint32_t>(total - 1u + support->hybridFullFrames.size());
     appendDiagnostic("HYBRID_BURST_PREPARED support=" + std::to_string(total - 1u) + " fullRes=" +
                      std::to_string(support->hybridFullFrames.size()) + " base=" + std::to_string(baseIndex + 1) +
-                     " total=" + std::to_string(total) + " source=" + std::to_string(baseWidth) + "x" +
-                     std::to_string(baseHeight));
+                     " merged=" + std::to_string(total) + " burst=" + std::to_string(burstFrames) + " source=" +
+                     std::to_string(baseWidth) + "x" + std::to_string(baseHeight));
     std::lock_guard<std::mutex> lock(mu_);
     return capture_.multiframe().adoptPreparedCapture(
                std::make_unique<rawrcam::capture::multiframe::PendingMultiframeCapture>(std::move(*support)))
-               ? total
+               ? burstFrames
                : UINT32_MAX;
 }
 
