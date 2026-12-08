@@ -709,6 +709,32 @@ Measured on the 17U at N=3 (`HYBRID_BURST support=17 fullRes=3`, `lambda=0.50 fr
 unaligned frames were averaged), `dotty` **1.49e-07**. The `detail` metric still counts the base's own noise, so this
 is supporting evidence, not proof — the final check is visual.
 
+### Merge-base experiment: DCG ring frame vs the full-res base
+
+The hybrid merge used to include the binned full-res frame as one more companion **and** as the reference, so the
+merge mixed two capture modes/exposures and the anchor's own (noisier) chroma survived in the bins the gate rejected.
+`prepareHybridBurst` now leaves the full-res frames out of the merge: the anchor is the newest DCG ring frame, the
+DCG frames merge among themselves, and the full-res frames feed only the detail injection and the base DNG.
+
+- Switch without a rebuild: `debug.rawr.hybrid_merge_base=fullres` restores the old route (`dcg` is the default now).
+- The detail residual needs the full-res luma on the merge's exposure. The metadata sensitivity is unreliable in forced
+  DCG modes (a time x sensitivity estimate gave 0.25 and collapsed the detail: ratio 0.009), so the route starts at
+  gain 1 and `debug.rawr.hybrid_residual_gain` overrides it. A luma-matched estimate is still the right long-term fix.
+
+Measured on the 17U, 7 DCG frames + 7 full-res (the profile's `mergeFrameLimit` was edited to 7 on device):
+
+| route | effectiveFrames | chroma R/G · B/G | injected detail / own base |
+|---|---|---|---|
+| fullres base | 7.90 | 1.09 · 0.93 | 0.29 |
+| dcg base, gain 1 | 6.95 | 1.01 · 0.49 | 0.135 |
+| dcg base, gain 0.25 | 6.95 | 1.15 · 0.94 | 0.009 |
+
+**Not conclusive.** The shots were not controlled: green sigma ranged 18..70 between them (auto ISO/exposure moved),
+so absolute chroma and the injected/base ratio are not comparable across rows. The DCG-base route does merge
+homogeneously (all companions accepted at ~7 effective frames), and its chroma ratio is at least no worse; but whether
+it removes the visible chroma, and whether the detail loss is real or just the exposure-gain error, needs a controlled
+A/B: same framing, locked ISO/shutter, both routes back to back. Until then the route stays behind the property.
+
 ### What changes vs today
 
 | | today | plan |

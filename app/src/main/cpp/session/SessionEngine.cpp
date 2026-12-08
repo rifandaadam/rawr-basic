@@ -860,56 +860,87 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
         appendDiagnostic(line);
     }
 
-    rawr::vk::OwnedImage binned;
-    try {
-        // Bin the 50 MP base on the GPU into its own image: no host readback, the merge keeps it on the device.
-        auto binContext = std::make_shared<rawrcam::metadata::CameraContextMetadata>(*context);
-        binContext->photoReduced = true;
-        binContext->photoReduced25 = false;
-        auto binMetadata = baseMetadata;
-        binMetadata.cameraContext = binContext;
-        capture::ReducedRaw reducer(vulkanContext_, *binContext, width, height, 1);
-        reducer.submit(0, *packedFrames[baseIndex], binMetadata);
-        if (!reducer.waitReady(0)) throw std::runtime_error("bin_not_ready");
-        binned = reducer.takeOutput(0);
-        capture::applyReducedRawMetadata(binMetadata);
-        binMetadata.cameraContext = binContext;
-        baseMetadata = std::move(binMetadata);
-    } catch (const std::exception& e) {
-        appendDiagnostic(std::string("HYBRID_BIN_FAILED ") + e.what());
-        return UINT32_MAX;
+    // Which frame anchors the merge: the last DCG ring frame (default) or the binned full-res base (the old behaviour).
+    // A DCG anchor keeps the merge single-mode/single-exposure, so its chroma comes only from DCG frames and the
+    // reference's own chroma is not the full-res frame's. `debug.rawr.hybrid_merge_base=fullres` restores the old route
+    // without a rebuild, which makes this experiment cheap to back out.
+    char mergeBase[PROP_VALUE_MAX] = {};
+    const bool dcgBase =
+        __system_property_get("debug.rawr.hybrid_merge_base", mergeBase) <= 0 || std::strcmp(mergeBase, "fullres") != 0;
+    // Exposure (time x sensitivity) is not a reliable scale for the detail residual in forced DCG modes (the reported
+    // sensitivity sits on a different curve), so the DCG-base route starts at 1 and `debug.rawr.hybrid_residual_gain`
+    // overrides it for A/B until a luma-matched estimate replaces it.
+    std::uint32_t mergeWidth = 0, mergeHeight = 0;
+    if (dcgBase) {
+        // Merge only the DCG ring frames; the full-res frames feed the detail injection and the base DNG. The newest ring
+        // frame is the anchor (closest to the press), and its metadata/colour describe the merged result.
+        const auto refIndex = static_cast<std::uint32_t>(support->frames.size() - 1u);
+        support->referenceIndex = refIndex;
+        support->referenceMetadata = support->metadata[refIndex];
+        support->referenceColor = support->colors[refIndex];
+        support->hybridResidualGain = 1.0f;
+        char gainProp[PROP_VALUE_MAX] = {};
+        if (__system_property_get("debug.rawr.hybrid_residual_gain", gainProp) > 0) {
+            char* end = nullptr;
+            const float parsed = std::strtof(gainProp, &end);
+            if (end && end != gainProp && parsed > 0.0f) support->hybridResidualGain = parsed;
+        }
+        mergeWidth = context->geometry.rawBufferWidth / 2u;
+        mergeHeight = context->geometry.rawBufferHeight / 2u;
+    } else {
+        rawr::vk::OwnedImage binned;
+        try {
+            // Bin the 50 MP base on the GPU into its own image: no host readback, the merge keeps it on the device.
+            auto binContext = std::make_shared<rawrcam::metadata::CameraContextMetadata>(*context);
+            binContext->photoReduced = true;
+            binContext->photoReduced25 = false;
+            auto binMetadata = baseMetadata;
+            binMetadata.cameraContext = binContext;
+            capture::ReducedRaw reducer(vulkanContext_, *binContext, width, height, 1);
+            reducer.submit(0, *packedFrames[baseIndex], binMetadata);
+            if (!reducer.waitReady(0)) throw std::runtime_error("bin_not_ready");
+            binned = reducer.takeOutput(0);
+            capture::applyReducedRawMetadata(binMetadata);
+            binMetadata.cameraContext = binContext;
+            baseMetadata = std::move(binMetadata);
+        } catch (const std::exception& e) {
+            appendDiagnostic(std::string("HYBRID_BIN_FAILED ") + e.what());
+            return UINT32_MAX;
+        }
+
+        struct BinnedOwner {
+            rawr::vk::OwnedImage image;
+            VkDevice device;
+        };
+        mergeWidth = binned.width;
+        mergeHeight = binned.height;
+        auto owner = std::shared_ptr<BinnedOwner>(
+            new BinnedOwner{std::move(binned), vulkanContext_.device()},
+            [](BinnedOwner* o) {
+                rawr::vk::destroyOwnedImage(o->device, o->image);
+                delete o;
+            });
+        support->recoveryImages = owner;
+
+        rawr::raw_gpu_pipeline::BurstFrame base{};
+        base.raw.ref = {support->frames.size() + 1, baseMetadata.timestampNs, mergeWidth, mergeHeight};
+        base.raw.image = owner->image.image;
+        base.raw.view = owner->image.view;
+        base.raw.format = owner->image.format;
+        const std::uint32_t cfa = context->rawPreviewCfa;
+        base.parameters.normalization.blackByPhase =
+            rawrcam::geometry::reorderRggbByCode(baseMetadata.blackLevelPhysicalRggb, cfa);
+        base.parameters.normalization.whiteLevel = baseMetadata.effectiveWhiteLevel;
+        base.parameters.whiteBalance = rawrcam::color::collapseRggbToRgb(baseColor.baselineWbRggb);
+        support->frames.push_back(base);
+        support->refs.push_back(base.raw.ref);
+        support->metadata.push_back(baseMetadata);
+        support->colors.push_back(baseColor);
+        support->referenceIndex = static_cast<std::uint32_t>(support->frames.size() - 1);
+        support->referenceMetadata = baseMetadata;
+        support->referenceColor = baseColor;
+        support->hybridResidualGain = 1.0f;  // the full-res base is the merge reference: same exposure
     }
-
-    struct BinnedOwner {
-        rawr::vk::OwnedImage image;
-        VkDevice device;
-    };
-    const uint32_t baseWidth = binned.width, baseHeight = binned.height;
-    auto owner = std::shared_ptr<BinnedOwner>(
-        new BinnedOwner{std::move(binned), vulkanContext_.device()},
-        [](BinnedOwner* o) {
-            rawr::vk::destroyOwnedImage(o->device, o->image);
-            delete o;
-        });
-    support->recoveryImages = owner;
-
-    rawr::raw_gpu_pipeline::BurstFrame base{};
-    base.raw.ref = {support->frames.size() + 1, baseMetadata.timestampNs, baseWidth, baseHeight};
-    base.raw.image = owner->image.image;
-    base.raw.view = owner->image.view;
-    base.raw.format = owner->image.format;
-    const std::uint32_t cfa = context->rawPreviewCfa;
-    base.parameters.normalization.blackByPhase =
-        rawrcam::geometry::reorderRggbByCode(baseMetadata.blackLevelPhysicalRggb, cfa);
-    base.parameters.normalization.whiteLevel = baseMetadata.effectiveWhiteLevel;
-    base.parameters.whiteBalance = rawrcam::color::collapseRggbToRgb(baseColor.baselineWbRggb);
-    support->frames.push_back(base);
-    support->refs.push_back(base.raw.ref);
-    support->metadata.push_back(baseMetadata);
-    support->colors.push_back(baseColor);
-    support->referenceIndex = static_cast<std::uint32_t>(support->frames.size() - 1);
-    support->referenceMetadata = baseMetadata;
-    support->referenceColor = baseColor;
     support->hybridSupport = true;
     // Keep every 50 MP frame (and the base's metadata) for the detail injection after the 12.5 MP merge. The injection
     // accumulates all of their high-pass passes; hybridBasePacked is the base alone, which the DNG writer needs.
@@ -919,12 +950,17 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
     support->hybridBaseMetadata = baseFullMetadata;
     const auto total = static_cast<uint32_t>(support->frames.size());
     // What the shot is named after: the frames the camera actually captured. The binned base is one of the full-res
-    // frames, so the burst is (support frames without it) + full-res frames, not the merge's frame count.
-    const auto burstFrames = static_cast<uint32_t>(total - 1u + support->hybridFullFrames.size());
-    appendDiagnostic("HYBRID_BURST_PREPARED support=" + std::to_string(total - 1u) + " fullRes=" +
+    // frames, so the burst is the DCG frames plus the full-res frames, not the merge's frame count.
+    // The DCG frames are all of frames[] except the appended binned base on the fullres route.
+    const auto dcgCount = static_cast<std::uint32_t>(total - (dcgBase ? 0u : 1u));
+    LOGI("HYBRID_MERGE_BASE base=%s residualGain=%.4f dcg=%u fullRes=%zu", dcgBase ? "dcg" : "fullres",
+         support->hybridResidualGain, dcgCount, support->hybridFullFrames.size());
+    const auto burstFrames = static_cast<std::uint32_t>(dcgCount + support->hybridFullFrames.size());
+    appendDiagnostic("HYBRID_BURST_PREPARED support=" + std::to_string(dcgCount) + " fullRes=" +
                      std::to_string(support->hybridFullFrames.size()) + " base=" + std::to_string(baseIndex + 1) +
-                     " merged=" + std::to_string(total) + " burst=" + std::to_string(burstFrames) + " source=" +
-                     std::to_string(baseWidth) + "x" + std::to_string(baseHeight));
+                     " mergeBase=" + (dcgBase ? "dcg" : "fullres") + " residualGain=" +
+                     std::to_string(support->hybridResidualGain) + " burst=" + std::to_string(burstFrames) +
+                     " source=" + std::to_string(mergeWidth) + "x" + std::to_string(mergeHeight));
     std::lock_guard<std::mutex> lock(mu_);
     return capture_.multiframe().adoptPreparedCapture(
                std::make_unique<rawrcam::capture::multiframe::PendingMultiframeCapture>(std::move(*support)))
