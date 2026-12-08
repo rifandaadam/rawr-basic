@@ -14,6 +14,8 @@ data class RestoreCapturePreferences(
     val waveformMode: WaveformMode,
     val filmSimEnabled: Boolean,
     val experimentalMultiframeEnabled: Boolean = false,
+    /** True when the lens's still route forces multiframe on, so the capture-screen toggle cannot turn it off. */
+    val multiframeForced: Boolean = false,
     val multiframeAlgorithm: com.rawr.camera.settings.model.MultiframeMergeAlgorithm = com.rawr.camera.settings.model.MultiframeMergeAlgorithm.Rexture,
     /** Frames the next merged photo on the lens in use takes (setting capped by the lens profile). */
     val multiframeFrames: Int = 17,

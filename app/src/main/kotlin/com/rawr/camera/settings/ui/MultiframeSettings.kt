@@ -8,23 +8,27 @@ import com.rawr.camera.settings.model.*
 
 @Composable
 internal fun MultiframeSettings(state: SettingsUiState, dispatch: SettingsDispatch) {
-    val enabled = state.values.experimentalMultiframeEnabled
     val tuning = state.values.activeMultiframeTuning
     val lensId = state.values.lastLensId
     val ownTuning = state.values.activeLensHasOwnMultiframeTuning
     val lensFrameLimit = state.values.activeLensMergeFrameLimit(LocalLensHardware.current.deviceDefaults)
     val spec = { parameter: MultiframeNumericParameter -> MultiframeSpecs.forParameter(parameter) }
     val rexture = tuning.mergeAlgorithm == MultiframeMergeAlgorithm.Rexture
-    // A lens whose route forces a merge (the hybrid HDR-Q route) shows only that merge: the others cannot run it.
+    // A lens whose route forces a merge (the hybrid HDR-Q route) shows only that merge: the others cannot run it. Its
+    // route also turns multiframe on by itself, so the switch shows on and cannot be turned off while that lens is live.
     val forcedMerge = state.values.activeLensForcedMergeAlgorithm(LocalLensHardware.current.deviceDefaults)
+    val enabled = state.values.experimentalMultiframeEnabled || forcedMerge != null
     val mergeChoices = forcedMerge?.let { listOf(it) } ?: MultiframeMergeAlgorithm.entries.toList()
     SettingsPageContainer {
         SettingsGroup(
-            description = "Multiframe still pipeline. Off leaves the existing single-frame capture path untouched."
+            description = if (forcedMerge != null)
+                "Multiframe still pipeline. Forced on by this lens's still merge route."
+            else "Multiframe still pipeline. Off leaves the existing single-frame capture path untouched."
         ) {
             SettingsSwitchRow(
                 title = "Multiframe",
-                checked = enabled
+                checked = enabled,
+                enabled = forcedMerge == null
             ) { dispatch.invoke(SetExperimentalMultiframeEnabled(it)) }
         }
         if (lensId != null) {

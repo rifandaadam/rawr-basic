@@ -88,8 +88,12 @@ internal fun SettingsValues.capturePreferences(lenses: List<LensProfile> = empty
     activeScopes = activeScopes,
     waveformMode = waveformMode,
     filmSimEnabled = filmSimEnabled,
-    experimentalMultiframeEnabled = experimentalMultiframeEnabled,
-    multiframeAlgorithm = activeMultiframeTuning.mergeAlgorithm,
+    // A lens whose still route forces a merge (the hybrid HDR-Q route) runs that merge and nothing else, so both the
+    // viewfinder pill and the burst run with it whatever the multiframe setting says. The setting is left as the user
+    // set it, so switching back to a standard lens restores their choice.
+    experimentalMultiframeEnabled = experimentalMultiframeEnabled || activeLensForcedMergeAlgorithm(lenses) != null,
+    multiframeForced = activeLensForcedMergeAlgorithm(lenses) != null,
+    multiframeAlgorithm = activeLensForcedMergeAlgorithm(lenses) ?: activeMultiframeTuning.mergeAlgorithm,
     multiframeFrames = activeMultiframeFrames(lenses),
     captureLayout = captureControlLayout,
     captureMode = captureModeForId(captureModeId),

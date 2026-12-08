@@ -17,6 +17,7 @@ object CaptureReducer {
                 waveformMode = action.waveformMode,
                 filmSimEnabled = action.filmSimEnabled,
                 experimentalMultiframeEnabled = action.experimentalMultiframeEnabled,
+                multiframeForced = action.multiframeForced,
                 multiframeAlgorithm = action.multiframeAlgorithm,
                 multiframeFrames = action.multiframeFrames,
                 captureLayout = action.captureLayout,
@@ -173,7 +174,10 @@ object CaptureReducer {
         }
 
         ToggleMultiframe -> {
-            state.copy(experimentalMultiframeEnabled = !state.experimentalMultiframeEnabled)
+            // A lens whose still route forces multiframe keeps it on: the toggle would otherwise turn the burst off under
+            // a route that cannot run without it (the next preferences push would flip it back anyway).
+            if (state.multiframeForced) state
+            else state.copy(experimentalMultiframeEnabled = !state.experimentalMultiframeEnabled)
         }
 
         is ToggleOverlayArmed -> {

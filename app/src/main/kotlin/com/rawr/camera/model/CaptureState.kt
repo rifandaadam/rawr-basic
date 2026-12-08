@@ -216,6 +216,8 @@ data class CaptureUiState(
     val selfTimerRunId: Long = 0L,
     /** Mirrors settings experimentalMultiframeEnabled for the V2 shutter-row toggle. */
     val experimentalMultiframeEnabled: Boolean = false,
+    /** The lens's still route forces multiframe on, so the shutter-row toggle must not turn it off. */
+    val multiframeForced: Boolean = false,
     /** Active multiframe merge algorithm; names the shutter-row pill. */
     val multiframeAlgorithm: com.rawr.camera.settings.model.MultiframeMergeAlgorithm = com.rawr.camera.settings.model.MultiframeMergeAlgorithm.Rexture,
     /** Frames the next merged photo on the lens in use takes; shown briefly on a lens switch. */

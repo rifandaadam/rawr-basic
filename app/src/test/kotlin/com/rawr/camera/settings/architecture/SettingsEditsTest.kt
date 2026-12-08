@@ -69,6 +69,59 @@ class SettingsEditsTest {
         assertFalse(edited.filmSimLook.grainEnabled)
         assertSame(initial, initial.withFilmPreset("missing"))
     }
+
+    @Test fun hybridRouteForcesMultiframeAndItsMergeWhateverTheSettingSays() {
+        val hybridLens = LensProfile(
+            name = "3.2x 50DCG",
+            camera = LensCamera("4", ""),
+            streams = LensStreams(
+                raw = RawStreamSettings(),
+                photo = PhotoStreamSettings(
+                    choice = RawStreamChoice(width = 8160, height = 6144),
+                    mergeRoute = StillMergeRoute.HybridDcg
+                )
+            )
+        )
+        val standardLens = LensProfile(
+            name = "3.2x 50MP",
+            camera = LensCamera("4", ""),
+            streams = LensStreams(
+                raw = RawStreamSettings(),
+                photo = PhotoStreamSettings(choice = RawStreamChoice(width = 8160, height = 6144))
+            )
+        )
+        val lenses = listOf(hybridLens, standardLens)
+        // The user has multiframe off and Rexture selected: the hybrid route must still run HDR+ Quality, and switch on.
+        val off = defaults.copy(
+            experimentalMultiframeEnabled = false,
+            multiframeTuning = defaults.multiframeTuning.copy(mergeAlgorithm = MultiframeMergeAlgorithm.Rexture),
+            lastLensId = hybridLens.name
+        )
+        val hybrid = off.capturePreferences(lenses)
+        assertTrue(hybrid.experimentalMultiframeEnabled)
+        assertTrue(hybrid.multiframeForced)
+        assertEquals(MultiframeMergeAlgorithm.HdrPlusQuality, hybrid.multiframeAlgorithm)
+        // A standard lens keeps the user's own choice, so switching back restores it.
+        val standard = off.copy(lastLensId = standardLens.name).capturePreferences(lenses)
+        assertFalse(standard.experimentalMultiframeEnabled)
+        assertFalse(standard.multiframeForced)
+        assertEquals(MultiframeMergeAlgorithm.Rexture, standard.multiframeAlgorithm)
+    }
+
+    @Test fun forcedMultiframeIgnoresTheCaptureScreenToggle() {
+        val state = com.rawr.camera.model.CaptureUiState(com.rawr.camera.fixtures.CaptureFixtures.baseline())
+            .copy(experimentalMultiframeEnabled = true, multiframeForced = true)
+        val toggled = com.rawr.camera.architecture.CaptureReducer.reduce(
+            state, com.rawr.camera.architecture.ToggleMultiframe
+        )
+        assertTrue(toggled.experimentalMultiframeEnabled)
+        assertSame(state, toggled)
+        // Without a forcing route the toggle still works.
+        val free = state.copy(multiframeForced = false)
+        assertFalse(com.rawr.camera.architecture.CaptureReducer.reduce(
+            free, com.rawr.camera.architecture.ToggleMultiframe
+        ).experimentalMultiframeEnabled)
+    }
 }
 
 class AgxLookReducerTest {

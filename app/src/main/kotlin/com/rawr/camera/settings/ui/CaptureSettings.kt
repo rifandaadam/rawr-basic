@@ -45,12 +45,16 @@ internal fun CaptureSettings(state: SettingsUiState, dispatch: SettingsDispatch)
                 onClick = { dispatch.invoke(OpenSection(SettingsSection.Lens)) }
             )
             SettingDivider()
+            // A lens whose still route forces a merge shows that merge and counts as on, matching what the capture
+            // screen and the burst actually use.
+            val forcedMerge = state.values.activeLensForcedMergeAlgorithm(LocalLensHardware.current.deviceDefaults)
+            val multiframeOn = state.values.experimentalMultiframeEnabled || forcedMerge != null
             ToggleSubmenuRow(
                 title = "Multiframe",
-                checked = state.values.experimentalMultiframeEnabled,
+                checked = multiframeOn,
                 value =
-                    if (state.values.experimentalMultiframeEnabled) {
-                        state.values.activeMultiframeTuning.mergeAlgorithm.label
+                    if (multiframeOn) {
+                        (forcedMerge ?: state.values.activeMultiframeTuning.mergeAlgorithm).label
                     } else {
                         "Off"
                     },

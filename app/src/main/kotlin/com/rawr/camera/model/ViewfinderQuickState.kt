@@ -7,6 +7,7 @@ import com.rawr.camera.settings.model.RawrMetering
 import com.rawr.camera.settings.model.SettingsValues
 import com.rawr.camera.settings.model.activeLensHasOwnLook
 import com.rawr.camera.settings.model.activeLensHasOwnMultiframeTuning
+import com.rawr.camera.settings.model.activeLensForcedMergeAlgorithm
 import com.rawr.camera.settings.model.activeLensMergeFrameLimit
 import com.rawr.camera.settings.model.activeMultiframeTuning
 
@@ -98,7 +99,8 @@ internal fun SettingsValues.toViewfinderQuickState(
         ),
         isVideo = isVideo,
         lensId = lastLensId,
-        multiframeEnabled = experimentalMultiframeEnabled,
+        // A lens whose still merge route forces a merge counts as multiframe on, whatever the switch says.
+        multiframeEnabled = experimentalMultiframeEnabled || activeLensForcedMergeAlgorithm(deviceDefaults) != null,
         frames = activeMultiframeTuning.maxFrames,
         frameLimit = activeLensMergeFrameLimit(deviceDefaults),
         ownMultiframe = activeLensHasOwnMultiframeTuning,
