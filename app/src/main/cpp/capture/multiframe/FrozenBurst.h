@@ -12,8 +12,15 @@
 namespace rawrcam::capture::persistence {
 class AcquiredRawJournal;
 }
+namespace rawrcam::capture {
+class RawUpload;
+}
 namespace rawrcam::capture::multiframe {
 class BracketCollector;
+// Which hybrid pipeline a hybrid burst runs. The DCG route merges the ring frames plus a binned full-size base as HDR+
+// Quality and injects detail; the Rexture route merges the full-size frames with Rexture for detail and a DCG-only
+// Rexture merge for chroma, then transfers the chroma across.
+enum class HybridRoute : std::uint8_t { Dcg, Rexture };
 struct FrozenBurst {
     std::shared_ptr<persistence::AcquiredRawJournal> acquiredJournal;
     std::shared_ptr<void> recoveryImages;  // Owns uploaded disk-backed inputs through the final GPU fence.
@@ -53,6 +60,10 @@ struct FrozenBurst {
     // A hybrid burst: DCG support frames from the ring plus a full-size base. Their exposures differ, so the merge
     // must be exposure-weighted (HDR+ Quality), never the equal-exposure Rexture.
     bool hybridSupport = false;
+    // Hybrid Rexture only: the full-size frames uploaded to the GPU so they can be merged (the DCG route keeps them in
+    // the journal and only reads them host-side for the injection). Unset on the DCG route.
+    HybridRoute hybridRoute = HybridRoute::Dcg;
+    std::shared_ptr<capture::RawUpload> hybridUpload;
     // Hybrid only: every full-size frame of the burst, packed RAW16, index-aligned; hybridBaseIndex names the base (the
     // merge reference). The injection accumulates the high-pass of all of them, so its noise falls as frames are added.
     // They live in a journal on disk (like the plain full-size burst), not in RAM: N x ~100 MB was too heavy. The

@@ -277,8 +277,12 @@ uint64_t MultiframeCaptureCoordinator::startPreparedMultiframeCapture(
     }
 
     // A hybrid burst mixes DCG support frames with a full-size base: their exposures differ, so the merge must be
-    // exposure-weighted (HDR+ Quality); the equal-exposure Rexture would be wrong.
-    if (pendingMultiframeCapture_->hybridSupport) tuning.mergeAlgorithm = kMergeAlgorithmHdrPlusQuality;
+    // exposure-weighted (HDR+ Quality). The Rexture route instead merges the ring frames alone (rate matches on the DCG
+    // side) and the full-size frames separately, both with Rexture.
+    if (pendingMultiframeCapture_->hybridSupport) {
+        tuning.mergeAlgorithm = pendingMultiframeCapture_->hybridRoute == HybridRoute::Rexture ? kMergeAlgorithmRexture
+                                                                                             : kMergeAlgorithmHdrPlusQuality;
+    }
 
     // Admission must never throw out of this noexcept entry point: a failure
     // rejects the capture, and the contexts close their outputs on unwinding.

@@ -24,6 +24,9 @@
 #include "capture/multiframe/MergedEdgeCrop.h"
 #include "capture/multiframe/hybrid_detail/HybridDetailGpu.h"
 #include "capture/multiframe/hybrid_detail/HybridDetailPlan.h"
+#include "capture/multiframe/chroma_transfer/ChromaTransferGpu.h"
+#include "capture/RawUpload.h"
+#include "rawr/vk/OwnedImage.h"
 #include "capture/multiframe/MultiframeDescription.h"
 #include "capture/multiframe/MultiframeQueueHelpers.h"
 #include "capture/multiframe/RzslCaptureWriter.h"
@@ -763,7 +766,164 @@ void MfsrCaptureJob::runStages(Published& published) {
         // The result replaces the merged DNG and feeds the JPEG; a failure leaves
         // the 12.5 MP merge outputs in place.
         std::shared_ptr<rawrcam::imaging::RawSnapshot> detailFrame;
-        if (hybridPlan.inject) {
+        // Hybrid Rexture route: Merge B (the 12.5 MP DCG merge just run) supplies clean chroma, a fresh 50 MP Rexture
+        // merge of the uploaded full-size frames supplies detail, and the chroma is transferred onto it. The result is a
+        // 50 MP CFA in the same shape the detail injection produced, so the DNG/JPEG path below is unchanged. A failure
+        // leaves the 12.5 MP merge outputs in place.
+        if (job->hybridRoute == rawrcam::capture::multiframe::HybridRoute::Rexture && job->hybridUpload &&
+            hybridBaseWidth && hybridBaseHeight) {
+            try {
+                const auto begin = std::chrono::steady_clock::now();
+                const auto& baseMeta = job->hybridBaseMetadata;
+                const std::uint32_t donorW = ctx.rawWidth, donorH = ctx.rawHeight;
+                const std::uint32_t fullW = hybridBaseWidth, fullH = hybridBaseHeight;
+
+                // Copy Merge B's output out of the arena before the 50 MP re-init frees it.
+                rawr::vk::OwnedImage donor = rawr::vk::createOwnedImage(
+                    ctx.vulkan.physicalDevice(), ctx.vulkan.device(), donorW, donorH, VK_FORMAT_R16G16B16A16_SFLOAT,
+                    VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+                {
+                    VkCommandPoolCreateInfo pci{};
+                    pci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+                    pci.queueFamilyIndex = ctx.vulkan.queueFamily();
+                    VkCommandPool pool = VK_NULL_HANDLE;
+                    vkCheck(vkCreateCommandPool(ctx.vulkan.device(), &pci, nullptr, &pool), "chroma copy pool");
+                    VkCommandBufferAllocateInfo cbi{};
+                    cbi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+                    cbi.commandPool = pool;
+                    cbi.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+                    cbi.commandBufferCount = 1;
+                    VkCommandBuffer cmd = VK_NULL_HANDLE;
+                    vkCheck(vkAllocateCommandBuffers(ctx.vulkan.device(), &cbi, &cmd), "chroma copy command");
+                    VkCommandBufferBeginInfo bi{};
+                    bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+                    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+                    vkCheck(vkBeginCommandBuffer(cmd, &bi), "chroma copy begin");
+                    VkImageMemoryBarrier barriers[2]{};
+                    for (auto& b : barriers) {
+                        b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                        b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+                        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                    }
+                    barriers[0].oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+                    barriers[0].image = mergeResult->output;
+                    barriers[0].srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+                    barriers[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+                    barriers[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                    barriers[1].image = donor.image;
+                    barriers[1].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
+                                         nullptr, 0, nullptr, 2, barriers);
+                    rawr::vk::recordImageCopy(cmd, mergeResult->output, donor.image, donorW, donorH);
+                    VkImageMemoryBarrier after{};
+                    after.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                    after.oldLayout = after.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+                    after.srcQueueFamilyIndex = after.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    after.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                    after.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                    after.image = donor.image;
+                    after.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0,
+                                         nullptr, 0, nullptr, 1, &after);
+                    vkCheck(vkEndCommandBuffer(cmd), "chroma copy end");
+                    VkFenceCreateInfo fci{};
+                    fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+                    VkFence fence = VK_NULL_HANDLE;
+                    vkCheck(vkCreateFence(ctx.vulkan.device(), &fci, nullptr, &fence), "chroma copy fence");
+                    VkSubmitInfo si{};
+                    si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+                    si.commandBufferCount = 1;
+                    si.pCommandBuffers = &cmd;
+                    mergeSubmit(si, fence);
+                    vkCheck(vkWaitForFences(ctx.vulkan.device(), 1, &fence, VK_TRUE, UINT64_MAX), "chroma copy wait");
+                    vkDestroyFence(ctx.vulkan.device(), fence, nullptr);
+                    vkDestroyCommandPool(ctx.vulkan.device(), pool, nullptr);
+                }
+
+                // Merge A: the uploaded full-size frames, Rexture with both restore stages on.
+                rawr::raw_merge_common::Config cfg{};
+                cfg.cfa = static_cast<rawr::raw_merge_common::CfaPattern>(ctx.cfa);
+                cfg.estimateNoiseFromBurst = true;
+                cfg.mixedModeBurst = false;
+                cfg.hotPixels = baseMeta.hotPixelMap;
+                rawr::raw_merge_hdrplus_gpu::Config hp{};
+                auto& mutableCoordinator = ctx.burstCoordinator;
+                mutableCoordinator.releaseScratch();
+                mutableCoordinator.setRextureDetailRestore(true);
+                mutableCoordinator.setRextureMovingRestore(true);
+                mutableCoordinator.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(),
+                                              ctx.vulkan.queueFamily(), mergeSubmit, fullW, fullH, {}, cfg,
+                                              rawr::raw_gpu_pipeline::MergeAlgorithm::Rexture, hp);
+                std::vector<rawr::raw_gpu_pipeline::BurstFrame> framesA;
+                const std::uint32_t uploadCount = std::min<std::uint32_t>(job->hybridUpload->count(), job->hybridFullCount);
+                framesA.reserve(uploadCount);
+                for (std::uint32_t i = 0; i < uploadCount; ++i) {
+                    rawr::raw_gpu_pipeline::BurstFrame f{};
+                    f.raw.ref = {i + 1u, baseMeta.timestampNs, fullW, fullH};
+                    f.raw.image = job->hybridUpload->image(i);
+                    f.raw.view = job->hybridUpload->view(i);
+                    f.raw.format = job->hybridUpload->format();
+                    f.parameters.normalization.blackByPhase =
+                        rawrcam::geometry::reorderRggbByCode(baseMeta.blackLevelPhysicalRggb, ctx.cfa);
+                    f.parameters.normalization.whiteLevel = baseMeta.effectiveWhiteLevel;
+                    f.parameters.whiteBalance = rawrcam::color::collapseRggbToRgb(job->referenceColor.baselineWbRggb);
+                    framesA.push_back(f);
+                }
+                if (framesA.size() < 1u) throw std::runtime_error("chroma_route_no_frames");
+                const std::uint32_t baseRefIndex =
+                    std::min<std::uint32_t>(job->hybridBaseIndex, static_cast<std::uint32_t>(framesA.size() - 1u));
+                auto resA = mutableCoordinator.run(framesA, baseRefIndex);
+
+                // Chroma transfer: donor = the copied 12.5 MP merge, full = Merge A output.
+                rawrcam::capture::multiframe::chroma_transfer::ChromaTransferGpu transfer;
+                transfer.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(), ctx.vulkan.queueFamily(),
+                                    mergeSubmit);
+                rawrcam::capture::multiframe::chroma_transfer::Params tp{};
+                tp.donorWidth = donorW;
+                tp.donorHeight = donorH;
+                tp.fullWidth = fullW;
+                tp.fullHeight = fullH;
+                tp.eps = 1e-4f;
+                rawrcam::capture::multiframe::chroma_transfer::Result tr;
+                const bool ok = transfer.run(donor.image, donor.view, resA.output, resA.outputView, tp, &tr);
+                if (!ok) throw std::runtime_error("chroma_transfer_failed");
+
+                // Project the transferred RGB to 16-bit CFA at the full frame's levels.
+                outputAdapter.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(), ctx.vulkan.queueFamily(),
+                                         mergeSubmit, fullW, fullH);
+                outputAdapterReady = true;
+                rawr::raw_multiframe_output::CfaProjectionParameters proj{};
+                proj.blackByPhase = rawrcam::geometry::reorderRggbByCode(baseMeta.blackLevelPhysicalRggb, ctx.cfa);
+                proj.whiteLevel = baseMeta.effectiveWhiteLevel;
+                proj.cfa = ctx.cfa;
+                proj.codeScale = rawr::raw_multiframe_output::sixteenBitCodeScale(proj.whiteLevel);
+                proj.sourceIsCfaR32f = false;
+                auto packed = outputAdapter.projectMerged(tr.image, tr.view, proj);
+                transfer.releaseOutput();
+                transfer.reset();
+
+                detailFrame = std::make_shared<rawrcam::imaging::RawSnapshot>();
+                detailFrame->requestId = requestId;
+                detailFrame->timestampNs = baseMeta.timestampNs;
+                detailFrame->width = packed.width;
+                detailFrame->height = packed.height;
+                detailFrame->packedRowStrideBytes = packed.rowStrideBytes;
+                detailFrame->sourceRowStrideBytes = static_cast<int32_t>(packed.rowStrideBytes);
+                detailFrame->sourcePixelStrideBytes = static_cast<int32_t>(sizeof(std::uint16_t));
+                detailFrame->metadata = baseMeta;
+                detailFrame->colorState = job->referenceColor;
+                detailFrame->raw16 = std::move(packed.pixels);
+                rawrcam::capture::keepCroppedEdges(*detailFrame);
+                for (auto& black : detailFrame->metadata.blackLevelPhysicalRggb) black *= proj.codeScale;
+                detailFrame->metadata.effectiveWhiteLevel *= proj.codeScale;
+                LOGI("MULTIFRAME_HYBRID_REXTURE donor=%ux%u full=%ux%u frames=%zu ms=%.1f", donorW, donorH, fullW, fullH,
+                     framesA.size(), wallMs(begin));
+            } catch (const std::exception& e) {
+                LOGE("MULTIFRAME_HYBRID_REXTURE_FAIL %s", e.what());
+                detailFrame.reset();
+            }
+        } else if (hybridPlan.inject) {
             try {
                 rawrcam::capture::multiframe::hybrid_detail::HybridDetailGpu detail;
                 detail.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(), ctx.vulkan.queueFamily(),

@@ -17,8 +17,9 @@ rawr::raw_gpu_pipeline::BurstRunResult MergeProcessor::run(
     mergeConfig.cfa = static_cast<rawr::raw_merge_common::CfaPattern>(cfa);
     mergeConfig.estimateNoiseFromBurst = true;
     // The hybrid DCG route is the only burst that mixes capture modes, and the only one that needs the HDR+ Quality steps
-    // written for that mismatch. Same-mode bursts keep the standard merge unchanged.
-    mergeConfig.mixedModeBurst = burst.hybridSupport;
+    // written for that mismatch. Same-mode bursts keep the standard merge unchanged; the Rexture route's two merges are
+    // each single-mode.
+    mergeConfig.mixedModeBurst = burst.hybridSupport && burst.hybridRoute == HybridRoute::Dcg;
     mergeConfig.hotPixels = burst.referenceMetadata.hotPixelMap;
     auto stageSink = rawrcam::capture::multiframe::makeTraceStageSink();
     // One Rexture window holds ~72 bytes of arena per pixel. The job splits larger frames into strips of at most
@@ -39,7 +40,10 @@ rawr::raw_gpu_pipeline::BurstRunResult MergeProcessor::run(
             burst.frames[i].exposure = float(linearExposure(burst.metadata[i]) * 1.0e-6);
     rawr::raw_merge_hdrplus_gpu::Config hdrplusConfig{};
     // Strength and tile size are fixed (Config defaults); the journaled tuning slots are reserved.
-    coordinator.setRextureDetailRestore(tuning.rextureDetailRestore != 0);
+    // The Rexture route's donor merge wants clean chroma, so both restore stages are off there (Merge A turns them on).
+    const bool rextureHybrid = burst.hybridSupport && burst.hybridRoute == HybridRoute::Rexture;
+    coordinator.setRextureDetailRestore(!rextureHybrid && tuning.rextureDetailRestore != 0);
+    coordinator.setRextureMovingRestore(!rextureHybrid);
     coordinator.initialize(context.physicalDevice(), context.device(), context.queueFamily(), mergeSubmit, width,
                            height, stageSink, mergeConfig, algorithm, hdrplusConfig);
     ScopedSemaphore mfStartSem(context.device(), useMfQueue);

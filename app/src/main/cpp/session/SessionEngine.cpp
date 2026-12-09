@@ -1,4 +1,5 @@
 #include "capture/ReducedRaw.h"
+#include "capture/RawUpload.h"
 #include "capture/single/StillCfaRemosaic.h"
 #include "capture/ReducedRawMetadata.h"
 #include "diagnostics/timing/GpuTimingTracker.h"
@@ -781,6 +782,9 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
     // Full-res frames come from the lens profile's mergeFrameLimit: N of them, all injected. 0 means the profile did not
     // set a limit; one base then, which is the old single-frame behaviour.
     const uint32_t fullCount = std::max(1u, controller->fullSizeBurstLimit());
+    // The Rexture route does not merge the ring frames with a binned base: it merges the full-size frames for detail and
+    // a DCG-only merge of the ring frames for chroma. Its full-size frames therefore have to reach the GPU.
+    const bool rextureRoute = controller->stillMergeRoute() == rawrcam::camera::StillMergeRoute::HybridRexture;
     // Support frames are exactly the multiframe tuning's count. They are additive to the full-res frames: nothing is
     // reserved or clamped for the base any more (the user manages memory; a failure is reported, not trimmed).
     const uint32_t supportWanted = maxFrames;
@@ -888,6 +892,8 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
         appendDiagnostic(line);
     }
 
+    std::uint32_t baseWidth = width, baseHeight = height;
+    if (!rextureRoute) {
     rawr::vk::OwnedImage binned;
     try {
         // Bin the 50 MP base on the GPU into its own image: no host readback, the merge keeps it on the device.
@@ -914,7 +920,8 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
         rawr::vk::OwnedImage image;
         VkDevice device;
     };
-    const uint32_t baseWidth = binned.width, baseHeight = binned.height;
+    baseWidth = binned.width;
+    baseHeight = binned.height;
     auto owner = std::shared_ptr<BinnedOwner>(
         new BinnedOwner{std::move(binned), vulkanContext_.device()},
         [](BinnedOwner* o) {
@@ -940,6 +947,27 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
     support->referenceIndex = static_cast<std::uint32_t>(support->frames.size() - 1);
     support->referenceMetadata = baseMetadata;
     support->referenceColor = baseColor;
+    } else {
+        // Rexture route: the ring frames merge on their own (Merge B, chroma); the full-size frames have to reach the GPU
+        // for Merge A (detail). Upload them one at a time; the journal stays for the base DNG readback.
+        try {
+            auto upload = std::make_shared<capture::RawUpload>(vulkanContext_, width, height, frameCount);
+            std::vector<std::uint8_t> buffer(frameBytes);
+            for (std::uint32_t i = 0; i < frameCount; ++i) {
+                if (journal) {
+                    journal->readFrameInto(i, buffer.data());
+                } else {
+                    std::memcpy(buffer.data(), packedFallback[i]->data(), frameBytes);
+                }
+                upload->upload(i, buffer.data());
+            }
+            support->hybridRoute = rawrcam::capture::multiframe::HybridRoute::Rexture;
+            support->hybridUpload = std::move(upload);
+        } catch (const std::exception& e) {
+            appendDiagnostic(std::string("HYBRID_REXTURE_UPLOAD_FAILED ") + e.what());
+            return UINT32_MAX;
+        }
+    }
     support->hybridSupport = true;
     // Every 50 MP frame for the detail injection after the 12.5 MP merge: the journal on disk, or the RAM fallback.
     support->hybridFullJournal = std::move(journal);
@@ -948,10 +976,10 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
     support->hybridBaseIndex = baseIndex;
     support->hybridBaseMetadata = baseFullMetadata;
     const auto total = static_cast<uint32_t>(support->frames.size());
-    // What the shot is named after: the frames the camera actually captured. The binned base is one of the full-res
-    // frames, so the burst is (support frames without it) + full-res frames, not the merge's frame count.
-    const auto burstFrames = static_cast<uint32_t>(total - 1u + frameCount);
-    appendDiagnostic("HYBRID_BURST_PREPARED support=" + std::to_string(total - 1u) + " fullRes=" +
+    // What the shot is named after: the frames the camera actually captured. On the DCG route the binned base is one of
+    // the full-res frames (the last support frame); on the Rexture route the ring frames are all the merge sees.
+    const auto burstFrames = static_cast<std::uint32_t>(rextureRoute ? total + frameCount : total - 1u + frameCount);
+    appendDiagnostic("HYBRID_BURST_PREPARED support=" + std::to_string(rextureRoute ? total : total - 1u) + " fullRes=" +
                      std::to_string(frameCount) + " storage=" +
                      (support->hybridFullJournal ? "journal" : "ram") + " base=" + std::to_string(baseIndex + 1) +
                      " merged=" + std::to_string(total) + " burst=" + std::to_string(burstFrames) + " source=" +
