@@ -18,6 +18,10 @@ class AcquiredRawJournal {
     AcquiredRawJournal(const AcquiredRawJournal&) = delete;
     AcquiredRawJournal& operator=(const AcquiredRawJournal&) = delete;
     void append(const std::vector<uint8_t>& pixels);
+    // Read frame `index` (0-based) back out of the journal, without the GPU. Used by a route that keeps its full-size
+    // frames here instead of in RAM: the detail injection streams them one at a time.
+    void readFrameInto(std::size_t index, std::uint8_t* destination) const;
+    std::uint64_t frameBytes() const noexcept { return bytes_; }
     // One frame fewer will be appended (the camera returned an unusable one).
     // Safe beside an append running on another thread (the writes overlap the next frame's work).
     void dropExpected() {

@@ -88,6 +88,13 @@ struct FrameRef {
     const std::uint8_t* packed = nullptr;
 };
 
+// Where the full-size frames come from. The hybrid route keeps them in a journal on disk (N x ~100 MB of RAM was too
+// heavy), so the injection pulls one layer at a time: read() fills a buffer the size of one frame.
+struct FrameSource {
+    std::uint32_t count = 0;
+    std::function<void(std::uint32_t, std::uint8_t*)> read;
+};
+
 class HybridDetailGpu final {
    public:
     using Submit = std::function<void(const VkSubmitInfo&, VkFence)>;
@@ -98,11 +105,11 @@ class HybridDetailGpu final {
     HybridDetailGpu& operator=(const HybridDetailGpu&) = delete;
 
     void initialize(VkPhysicalDevice physical, VkDevice device, std::uint32_t queueFamily, Submit submit);
-    // frames: the burst's full-size frames, tight RAW16 rows at the base geometry; frames[0] is the base (merge
-    // reference) and every frame contributes its high-pass, so the injected noise falls with frame count.
+    // frames: the burst's full-size frames; layer 0 is the base (merge reference) and every frame contributes its
+    // high-pass, so the injected noise falls with frame count. They are read one at a time through `frames.read`.
     // merged: the merge's normalized CFA output (mergedWidth x mergedHeight), already in VK_IMAGE_LAYOUT_GENERAL.
     // Returns false on unsupported geometry or a Vulkan failure; the caller keeps the existing 12.5 MP output path.
-    bool run(const std::vector<FrameRef>& frames, const Params& params, VkImage merged, VkImageView mergedView,
+    bool run(const FrameSource& frames, const Params& params, VkImage merged, VkImageView mergedView,
              Result* result);
     void reset() noexcept;
 
@@ -112,8 +119,9 @@ class HybridDetailGpu final {
     void releaseGeometry() noexcept;
     void releasePipeline() noexcept;
     std::uint32_t memoryType(std::uint32_t bits, VkMemoryPropertyFlags flags) const;
-    // Copy every frame into its array layer (one staging write, one copy per layer).
-    void uploadFrames(const std::vector<FrameRef>& frames);
+    // Copy one frame into its array layer through the single-frame staging buffer. The source may hold only one frame at
+    // a time (a journal on disk).
+    void uploadFrame(const FrameSource& frames, std::uint32_t index, std::uint32_t layer);
     // Copy the run's support map, its geometry, the frame count and the step limiter into bindings 8 and 9. Must run
     // before bindDescriptors.
     void uploadSupport(const Params& params, std::uint32_t frameCount);

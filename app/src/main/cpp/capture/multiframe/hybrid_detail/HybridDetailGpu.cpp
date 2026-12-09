@@ -282,7 +282,9 @@ void HybridDetailGpu::ensureResources(const Params& params, std::uint32_t layers
     // The full-size frames are one array layer each; the shaders read them as uimage2DArray.
     createImage(VK_FORMAT_R16_UINT, baseWidth_, baseHeight_, layers_, storage | VK_IMAGE_USAGE_TRANSFER_DST_BIT, base_,
                 baseMemory_, baseView_);
-    createImage(VK_FORMAT_R16_SFLOAT, baseWidth_, baseHeight_, 1u, storage, hp_, hpMemory_, hpView_);
+    // hp_ is cleared before the accumulation (one dispatch per frame), so it needs a transfer destination too.
+    createImage(VK_FORMAT_R16_SFLOAT, baseWidth_, baseHeight_, 1u, storage | VK_IMAGE_USAGE_TRANSFER_DST_BIT, hp_,
+                hpMemory_, hpView_);
     createImage(VK_FORMAT_R16_SFLOAT, baseWidth_, baseHeight_, 1u, storage, solveScratch_, solveScratchMemory_,
                 solveScratchView_);
     const std::uint32_t cellWidth = mergedWidth_ / 2, cellHeight = mergedHeight_ / 2;
@@ -309,7 +311,7 @@ void HybridDetailGpu::ensureResources(const Params& params, std::uint32_t layers
         check(vkBindBufferMemory(device_, buffer, memory, 0), "hybrid detail bind buffer memory");
         if (mapped) check(vkMapMemory(device_, memory, 0, bytes, 0, mapped), "hybrid detail map buffer");
     };
-    stagingBytes_ = VkDeviceSize(baseWidth_) * baseHeight_ * sizeof(std::uint16_t) * layers_;
+    stagingBytes_ = VkDeviceSize(baseWidth_) * baseHeight_ * sizeof(std::uint16_t);
     createBuffer(stagingBytes_, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, staging_,
                  stagingMemory_, &stagingMapped_);
@@ -372,25 +374,19 @@ void HybridDetailGpu::uploadSupport(const Params& params, std::uint32_t frameCou
     }
 }
 
-void HybridDetailGpu::uploadFrames(const std::vector<FrameRef>& frames) {
+void HybridDetailGpu::uploadFrame(const FrameSource& frames, std::uint32_t index, std::uint32_t layer) {
     const VkDeviceSize layerBytes = VkDeviceSize(baseWidth_) * baseHeight_ * sizeof(std::uint16_t);
-    const std::uint32_t layers = std::max(1u, std::min<std::uint32_t>(layers_, std::uint32_t(frames.size())));
-    auto* base = static_cast<std::uint8_t*>(stagingMapped_);
-    for (std::uint32_t layer = 0; layer < layers; ++layer)
-        std::memcpy(base + layerBytes * layer, frames[layer].packed, static_cast<std::size_t>(layerBytes));
-    transition(base_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
-               VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, true);
+    frames.read(index, static_cast<std::uint8_t*>(stagingMapped_));
+    // Copy into `layer`; the image stays in GENERAL, which is a valid copy destination, so the other layer (the base) is
+    // never re-transitioned and keeps its contents.
     VkBufferImageCopy copy{};
     copy.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    copy.imageSubresource.baseArrayLayer = layer;
     copy.imageSubresource.layerCount = 1;
     copy.imageExtent = {baseWidth_, baseHeight_, 1};
-    for (std::uint32_t layer = 0; layer < layers; ++layer) {
-        copy.bufferOffset = layerBytes * layer;
-        copy.imageSubresource.baseArrayLayer = layer;
-        vkCmdCopyBufferToImage(command_, staging_, base_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-    }
-    transition(base_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT,
-               VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, false);
+    copy.bufferOffset = 0;
+    vkCmdCopyBufferToImage(command_, staging_, base_, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+    (void)layerBytes;
 }
 
 void HybridDetailGpu::bindDescriptors(VkImageView mergedView) {
@@ -669,9 +665,9 @@ void HybridDetailGpu::logStats(const Stats& stats) {
          stats.applyMs);
 }
 
-bool HybridDetailGpu::run(const std::vector<FrameRef>& frames, const Params& params, VkImage merged,
+bool HybridDetailGpu::run(const FrameSource& frames, const Params& params, VkImage merged,
                           VkImageView mergedView, Result* result) {
-    if (frames.empty() || !frames.front().packed || !result || merged == VK_NULL_HANDLE ||
+    if (frames.count == 0 || !frames.read || !result || merged == VK_NULL_HANDLE ||
         mergedView == VK_NULL_HANDLE)
         return false;
     if (params.baseWidth == 0 || params.baseHeight == 0 || params.mergedWidth == 0 || params.mergedHeight == 0)
@@ -684,8 +680,9 @@ bool HybridDetailGpu::run(const std::vector<FrameRef>& frames, const Params& par
     if (params.cfa > 3) return false;
 
     try {
-        const std::uint32_t layerCount = std::uint32_t(frames.size());
-        ensureResources(params, layerCount);
+        const std::uint32_t layerCount = std::uint32_t(frames.count);
+        // Two array layers only (base + the frame being processed): the frames are streamed, not resident.
+        ensureResources(params, 2);
         const std::uint32_t cellWidth = mergedWidth_ / 2, cellHeight = mergedHeight_ / 2;
         const std::uint32_t groupsCellX = (cellWidth + kTile - 1) / kTile;
         const std::uint32_t groupsCellY = (cellHeight + kTile - 1) / kTile;
@@ -711,11 +708,12 @@ bool HybridDetailGpu::run(const std::vector<FrameRef>& frames, const Params& par
         Stats stats{};
         const auto begin = std::chrono::steady_clock::now();
 
-        // Pass 1: build the detail target b (aligned full-res luma - merged luma) and the motion gate, then solve b into
-        // the detail field z with over-relaxed Jacobi steps. Everything stays on device; only the histograms come back.
+        // Pass 1: the motion gate, then the full-res luma accumulated over the frames (one dispatch each, streamed from
+        // the journal), then the Jacobi solve that turns the accumulated luma into the detail field z.
         beginCommand();
-        uploadFrames(frames);
         bindDescriptors(mergedView);
+        transition(base_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_READ_BIT,
+                   VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, true);
         transition(hp_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_WRITE_BIT,
                    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, true);
         transition(solveScratch_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_WRITE_BIT,
@@ -725,14 +723,52 @@ bool HybridDetailGpu::run(const std::vector<FrameRef>& frames, const Params& par
         transition(motionB_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_WRITE_BIT,
                    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, true);
 
-        dispatch(motionPipeline_, groupsCellX, groupsCellY, push);
+        // The accumulated luma starts at zero. hp.comp adds into it, so it must be cleared first; a copy clears it, since
+        // there is no separate clear pass.
+        {
+            VkClearColorValue zero{};
+            zero.float32[0] = zero.float32[1] = zero.float32[2] = zero.float32[3] = 0.0f;
+            VkImageSubresourceRange range{};
+            range.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            range.levelCount = 1;
+            range.layerCount = 1;
+            vkCmdClearColorImage(command_, hp_, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &range);
+        }
+
+        // The base goes into layer 0 and stays there: it is both the motion gate's input and the registration target.
+        uploadFrame(frames, 0, 0);
+        barrier(VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, base_);
+
+        Push basePush = push;
+        basePush.mode = 0;  // layer 0, no shift
+        dispatch(motionPipeline_, groupsCellX, groupsCellY, basePush);
         barrier(VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, motionA_);
-        dispatch(hpPipeline_, groupsBaseX, groupsBaseY, push);
+        dispatch(hpPipeline_, groupsBaseX, groupsBaseY, basePush);
         barrier(VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, hp_);
+        submitAndWait();
+
+        // One submission per companion: its frame is read from the journal, copied over layer 1 and accumulated. Layer 0
+        // (the base) is untouched, so the registration target survives.
+        Push companionPush = push;
+        companionPush.mode = 1;
+        for (std::uint32_t i = 1; i < layerCount; ++i) {
+            beginCommand();
+            bindDescriptors(mergedView);
+            uploadFrame(frames, i, 1);
+            barrier(VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, base_);
+            dispatch(hpPipeline_, groupsBaseX, groupsBaseY, companionPush);
+            barrier(VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, hp_);
+            submitAndWait();
+        }
 
         // Blur the motion map: horizontal into motionB, vertical back into motionA.
+        beginCommand();
+        bindDescriptors(mergedView);
         Push blurred = push;
         blurred.mode = 0;
         dispatch(blurPipeline_, groupsCellX, groupsCellY, blurred);

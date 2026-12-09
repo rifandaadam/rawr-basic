@@ -29,6 +29,7 @@
 #include "capture/multiframe/RzslCaptureWriter.h"
 #include "capture/multiframe/StripMerge.h"
 #include "capture/multiframe/mfsr/MergeProcessor.h"
+#include "capture/persistence/AcquiredRawJournal.h"
 #include "capture/persistence/CaptureJob.h"
 #include "capture/persistence/FrameRecipe.h"
 #include "capture/persistence/ProcessingRecipe.h"
@@ -95,7 +96,7 @@ HybridDetailPlan hybridDetailPlanFor(const FrozenBurst& burst, bool stripMerge) 
         const float parsed = std::strtof(value, &end);
         if (end && end != value) lambda = parsed;  // unparsable keeps the default
     }
-    return planHybridDetail(burst.hybridSupport, burst.hybridBasePacked && !burst.hybridBasePacked->empty(), enabled,
+    return planHybridDetail(burst.hybridSupport, burst.hybridFullJournal || !burst.hybridFullFrames.empty(), enabled,
                             stripMerge, lambda);
 }
 
@@ -401,8 +402,26 @@ void MfsrCaptureJob::runStages(Published& published) {
         hybridBaseMeta ? hybridBaseMeta->cameraContext.get() : nullptr;
     const std::uint32_t hybridBaseWidth = hybridBaseContext ? hybridBaseContext->geometry.rawBufferWidth : 0;
     const std::uint32_t hybridBaseHeight = hybridBaseContext ? hybridBaseContext->geometry.rawBufferHeight : 0;
+    // The full-size frames live in a journal on disk (N x ~100 MB of RAM was too heavy). One frame at a time is read out
+    // into a reused buffer; the fallback vector is kept for the case where the journal could not be created.
+    const std::size_t hybridFrameBytes =
+        hybridBaseWidth && hybridBaseHeight ? std::size_t(hybridBaseWidth) * hybridBaseHeight * sizeof(std::uint16_t) : 0;
+    std::vector<std::uint8_t> hybridFrameBuffer;
+    const auto readHybridFrame = [&](std::uint32_t index, std::uint8_t* destination) {
+        if (!destination) throw std::runtime_error("hybrid_frame_null");
+        if (job->hybridFullJournal) {
+            job->hybridFullJournal->readFrameInto(index, destination);
+            return;
+        }
+        if (index >= job->hybridFullFrames.size() || !job->hybridFullFrames[index] ||
+            job->hybridFullFrames[index]->size() < hybridFrameBytes)
+            throw std::runtime_error("hybrid_frame_index_invalid");
+        std::memcpy(destination, job->hybridFullFrames[index]->data(), hybridFrameBytes);
+    };
+    const std::uint32_t hybridFullCount = job->hybridFullJournal ? job->hybridFullCount
+                                                                : std::uint32_t(job->hybridFullFrames.size());
     if (baseRequested && hybridPlan.inject && hybridBaseMeta && hybridBaseWidth && hybridBaseHeight &&
-        job->hybridBasePacked) try {
+        hybridFullCount > 0 && job->hybridBaseIndex < hybridFullCount) try {
             const auto baseBegin = std::chrono::steady_clock::now();
             auto baseFrame = std::make_shared<rawrcam::imaging::RawSnapshot>();
             baseFrame->requestId = requestId;
@@ -416,8 +435,9 @@ void MfsrCaptureJob::runStages(Published& published) {
             baseFrame->colorState = job->referenceColor;
             const std::size_t baseBytes =
                 std::size_t(baseFrame->packedRowStrideBytes) * baseFrame->height;
-            if (job->hybridBasePacked->size() < baseBytes) throw std::runtime_error("hybrid_base_geometry");
-            baseFrame->raw16.assign(job->hybridBasePacked->begin(), job->hybridBasePacked->begin() + baseBytes);
+            if (baseBytes != hybridFrameBytes) throw std::runtime_error("hybrid_base_geometry");
+            baseFrame->raw16.resize(baseBytes);
+            readHybridFrame(job->hybridBaseIndex, baseFrame->raw16.data());
             rawrcam::capture::keepCroppedEdges(*baseFrame);
             baseReadMs = wallMs(baseBegin);
             baseDng.imageDescription =
@@ -794,20 +814,19 @@ void MfsrCaptureJob::runStages(Published& published) {
                 rawrcam::capture::multiframe::hybrid_detail::Result result;
                 const auto detailBegin = std::chrono::steady_clock::now();
                 // Every full-size frame of the burst contributes its high-pass; the base comes first so layer 0 is the
-                // merge reference. A burst that only kept the base still runs (one frame).
-                std::vector<rawrcam::capture::multiframe::hybrid_detail::FrameRef> detailFrames;
-                const auto& full = job->hybridFullFrames;
-                if (!full.empty()) {
-                    const std::uint32_t baseIndex = std::min<std::uint32_t>(
-                        job->hybridBaseIndex, static_cast<std::uint32_t>(full.size()) - 1u);
-                    detailFrames.reserve(full.size());
-                    detailFrames.push_back({full[baseIndex]->data()});
-                    for (std::size_t i = 0; i < full.size(); ++i)
-                        if (i != baseIndex) detailFrames.push_back({full[i]->data()});
-                } else if (job->hybridBasePacked) {
-                    detailFrames.push_back({job->hybridBasePacked->data()});
-                }
-                const bool ok = detail.run(detailFrames, params, mergeResult->output, mergeResult->outputView, &result);
+                // merge reference. The frames are streamed from the journal one at a time (see readHybridFrame), so no
+                // pass needs the whole burst resident.
+                std::uint32_t baseLayer = 0;
+                if (hybridFullCount > 0) baseLayer = std::min<std::uint32_t>(job->hybridBaseIndex, hybridFullCount - 1u);
+                rawrcam::capture::multiframe::hybrid_detail::FrameSource source;
+                source.count = hybridFullCount;
+                source.read = [&, baseLayer](std::uint32_t layer, std::uint8_t* destination) {
+                    // Layer 0 is the base; the rest are the burst's other frames in order, the base skipped.
+                    const std::uint32_t index =
+                        layer == 0 ? baseLayer : (layer <= baseLayer ? layer - 1u : layer);
+                    readHybridFrame(index, destination);
+                };
+                const bool ok = detail.run(source, params, mergeResult->output, mergeResult->outputView, &result);
                 detail.reset();
                 if (!ok) throw std::runtime_error("hybrid_detail_failed");
                 // The base's own frame metadata, on the full grid. The injection output is already in widened
@@ -827,8 +846,8 @@ void MfsrCaptureJob::runStages(Published& published) {
                 rawrcam::capture::keepCroppedEdges(*detailFrame);
                 for (auto& black : detailFrame->metadata.blackLevelPhysicalRggb) black *= params.codeScale;
                 detailFrame->metadata.effectiveWhiteLevel *= params.codeScale;
-                LOGI("MULTIFRAME_HYBRID_DETAIL lambda=%.2f frames=%zu raw=%ux%u merged=%ux%u ms=%.1f",
-                     params.fitLambda, job->hybridFullFrames.size(), detailFrame->width, detailFrame->height,
+                LOGI("MULTIFRAME_HYBRID_DETAIL lambda=%.2f frames=%u raw=%ux%u merged=%ux%u ms=%.1f",
+                     params.fitLambda, hybridFullCount, detailFrame->width, detailFrame->height,
                      params.mergedWidth, params.mergedHeight, wallMs(detailBegin));
             } catch (const std::exception& e) {
                 LOGE("MULTIFRAME_HYBRID_DETAIL_FAIL %s", e.what());

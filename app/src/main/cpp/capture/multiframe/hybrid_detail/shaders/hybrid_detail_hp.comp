@@ -5,10 +5,12 @@
 // The detail target b = (aligned full-res luma) - (merged luma). The merged image is a clean, several-frame render of
 // the same scene, so the difference is the structure the merge lost plus the full-res frames' own noise. rx_fit does
 // not scale a high-pass with a gain; it solves for a detail field z that best reproduces this residual, and the
-// magnitude comes out of the fit. This pass only builds b; hybrid_detail_solve.comp refines it into z.
+// magnitude comes out of the fit.
 //
-// Every full-res frame contributes; they are registered to the base per tile first, because a hand-held burst moves
-// between frames and averaging unaligned luma cancels the detail. Layer 0 is the base and uses no shift.
+// One dispatch per full-res frame, accumulating that frame's registered luma into hpImage (cleared before the first). The
+// frames are read one at a time from a journal, so baseRaw holds only two layers: 0 = the base, 1 = this dispatch's
+// frame. p.mode picks which: 0 = the base (shift 0), 1 = a companion (registered to the base per tile). hybrid_detail_
+// solve.comp turns the accumulated luma into the residual, so this pass never needs all frames resident.
 const int kSearch = 3;
 const int kSpan = 2 * kSearch + 1;
 const int kShifts = kSpan * kSpan;
@@ -35,35 +37,32 @@ void main() {
     const ivec2 q = origin + local;
     // No early return: the barriers below are workgroup-wide, and every invocation must reach them.
     const bool inRange = all(lessThan(q, imageSize(hpImage)));
+    const int layer = p.mode == 0u ? 0 : 1;
 
     for (int i = li; i < 32 * 32; i += 256) sB[i] = baseLuma(0, origin + ivec2(i % 32 - 8, i / 32 - 8));
     barrier();
 
-    float lumaSum = 0.0;
-    for (uint layer = 0u; layer < supInfo.frameCount; ++layer) {
-        for (int i = li; i < 36 * 36; i += 256) sL[i] = baseLuma(int(layer), origin + ivec2(i % 36 - 10, i / 36 - 10));
+    for (int i = li; i < 36 * 36; i += 256) sL[i] = baseLuma(layer, origin + ivec2(i % 36 - 10, i / 36 - 10));
+    barrier();
+
+    ivec2 s = ivec2(0);
+    if (layer != 0) {
+        for (int c = li; c < kShifts; c += 256) sCost[c] = matchCost(c % kSpan - kSearch, c / kSpan - kSearch);
         barrier();
-
-        ivec2 s = ivec2(0);
-        if (layer != 0u) {
-            for (int c = li; c < kShifts; c += 256) sCost[c] = matchCost(c % kSpan - kSearch, c / kSpan - kSearch);
-            barrier();
-            if (li == 0) {
-                int best = 0;
-                for (int c = 1; c < kShifts; ++c)
-                    if (sCost[c] < sCost[best]) best = c;
-                sShift = best;
-            }
-            barrier();
-            s = ivec2(sShift % kSpan - kSearch, sShift / kSpan - kSearch);
+        if (li == 0) {
+            int best = 0;
+            for (int c = 1; c < kShifts; ++c)
+                if (sCost[c] < sCost[best]) best = c;
+            sShift = best;
         }
-
-        lumaSum += sLat(local.x + s.x, local.y + s.y);
-        barrier();  // this layer's shared luma is fully read before the next one overwrites it
+        barrier();
+        s = ivec2(sShift % kSpan - kSearch, sShift / kSpan - kSearch);
     }
 
     if (inRange) {
-        const float residual = lumaSum * supInfo.frameInv * supInfo.residualGain - mergedLumaAtOutput(q);
-        imageStore(hpImage, q, vec4(residual));
+        // Accumulate: read-modify-write of this pixel only, and each dispatch is separated by a barrier, so the sum is
+        // exact regardless of dispatch order.
+        const float previous = imageLoad(hpImage, q).r;
+        imageStore(hpImage, q, vec4(previous + sLat(local.x + s.x, local.y + s.y)));
     }
 }

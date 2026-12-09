@@ -811,9 +811,14 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
     const uint32_t height = context->geometry.rawBufferHeight;
     const size_t frameBytes = size_t(width) * height * 2;
     std::vector<FullSizeFrame> frames;
-    std::vector<std::shared_ptr<const std::vector<uint8_t>>> packedFrames;
     std::vector<float> scores;
     std::vector<int64_t> timestamps;
+    // The full-size frames go to a journal on disk, exactly like the plain full-size burst: N x ~100 MB of RAM was too
+    // heavy to keep through the merge. One buffer is reused for the copy, so peak host memory stays at one frame. If the
+    // journal cannot be created the burst falls back to RAM, which still works but is the old, heavy behaviour.
+    std::shared_ptr<capture::persistence::AcquiredRawJournal> journal;
+    std::vector<std::shared_ptr<const std::vector<uint8_t>>> packedFallback;
+    std::uint32_t keptFrames = 0;
     bool salvaged = false;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10 + fullCount * 2);
     for (uint32_t index = 0; index < fullCount; ++index) {
@@ -821,9 +826,9 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
         // Keep the frames that already arrived: a burst that ends early still injects what it got, and one frame is a
         // valid (if noisier) injection source.
         if (wait != FrameWait::Received || frames.empty()) break;
-        auto packed = std::make_shared<std::vector<uint8_t>>(frameBytes);
+        std::vector<uint8_t> packed(frameBytes);
         auto& lease = frames.back().lease;
-        const auto copy = imaging::copyCompletedRaw16AhbToPacked(lease.ahb(), width, height, *packed, lease.fence(),
+        const auto copy = imaging::copyCompletedRaw16AhbToPacked(lease.ahb(), width, height, packed, lease.fence(),
                                                                  lease.image());
         lease = imaging::RawFrameLease(imaging::AcquiredRawFrame{});
         captureFrameIngress_.resumeAfterRelease(context->cameraContextGeneration);
@@ -835,13 +840,26 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
         const auto& m = frames.back().metadata;
         const float black = 0.25f * (m.blackLevelPhysicalRggb[0] + m.blackLevelPhysicalRggb[1] +
                                      m.blackLevelPhysicalRggb[2] + m.blackLevelPhysicalRggb[3]);
-        scores.push_back(capture::multiframe::bayerSharpness(reinterpret_cast<const uint16_t*>(packed->data()), width,
+        scores.push_back(capture::multiframe::bayerSharpness(reinterpret_cast<const uint16_t*>(packed.data()), width,
                                                              height, black));
         timestamps.push_back(static_cast<int64_t>(m.timestampNs));
-        packedFrames.push_back(std::move(packed));
+        if (!journal && packedFallback.empty()) {
+            try {
+                journal = std::make_shared<capture::persistence::AcquiredRawJournal>(filesDir_, frameBytes, fullCount);
+            } catch (const std::exception& e) {
+                appendDiagnostic(std::string("HYBRID_JOURNAL_UNAVAILABLE ") + e.what());
+            }
+        }
+        if (journal) {
+            journal->append(packed);
+        } else {
+            packedFallback.push_back(std::make_shared<const std::vector<uint8_t>>(std::move(packed)));
+        }
+        ++keptFrames;
     }
     forgetTag();
-    if (packedFrames.empty()) return UINT32_MAX;
+    if (keptFrames == 0) return UINT32_MAX;
+    const std::uint32_t frameCount = keptFrames;
 
     // The base is the sharpest full-size frame near the press (the press can shake the first), as the plain full-size
     // burst does: FullSizeBaseFrame.h. It is also the merge reference, so the merged chroma keeps its anchor.
@@ -849,9 +867,19 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
     auto baseColor = frames[baseIndex].color;
     const auto baseFullMetadata = frames[baseIndex].metadata;
     auto baseMetadata = frames[baseIndex].metadata;
+    // One frame at a time out of wherever the frames live now (journal or fallback).
+    std::vector<uint8_t> frameBuffer;
+    const auto readFrame = [&](std::uint32_t i, std::vector<uint8_t>& out) {
+        out.resize(frameBytes);
+        if (journal) {
+            journal->readFrameInto(i, out.data());
+            return;
+        }
+        std::memcpy(out.data(), packedFallback[i]->data(), frameBytes);
+    };
     {
         std::string line = "HYBRID_BASE base=" + std::to_string(baseIndex + 1) + "/" +
-                           std::to_string(packedFrames.size()) + " scores=";
+                           std::to_string(frameCount) + " scores=";
         for (size_t i = 0; i < scores.size(); ++i) {
             char item[40];
             std::snprintf(item, sizeof item, "%s%.4f", i ? "," : "", scores[i]);
@@ -869,7 +897,9 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
         auto binMetadata = baseMetadata;
         binMetadata.cameraContext = binContext;
         capture::ReducedRaw reducer(vulkanContext_, *binContext, width, height, 1);
-        reducer.submit(0, *packedFrames[baseIndex], binMetadata);
+        // The base frame comes out of the journal (or the fallback), one frame buffer.
+        readFrame(baseIndex, frameBuffer);
+        reducer.submit(0, frameBuffer, binMetadata);
         if (!reducer.waitReady(0)) throw std::runtime_error("bin_not_ready");
         binned = reducer.takeOutput(0);
         capture::applyReducedRawMetadata(binMetadata);
@@ -911,18 +941,19 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
     support->referenceMetadata = baseMetadata;
     support->referenceColor = baseColor;
     support->hybridSupport = true;
-    // Keep every 50 MP frame (and the base's metadata) for the detail injection after the 12.5 MP merge. The injection
-    // accumulates all of their high-pass passes; hybridBasePacked is the base alone, which the DNG writer needs.
-    support->hybridFullFrames = std::move(packedFrames);
+    // Every 50 MP frame for the detail injection after the 12.5 MP merge: the journal on disk, or the RAM fallback.
+    support->hybridFullJournal = std::move(journal);
+    support->hybridFullFrames = std::move(packedFallback);
+    support->hybridFullCount = frameCount;
     support->hybridBaseIndex = baseIndex;
-    support->hybridBasePacked = support->hybridFullFrames[baseIndex];
     support->hybridBaseMetadata = baseFullMetadata;
     const auto total = static_cast<uint32_t>(support->frames.size());
     // What the shot is named after: the frames the camera actually captured. The binned base is one of the full-res
     // frames, so the burst is (support frames without it) + full-res frames, not the merge's frame count.
-    const auto burstFrames = static_cast<uint32_t>(total - 1u + support->hybridFullFrames.size());
+    const auto burstFrames = static_cast<uint32_t>(total - 1u + frameCount);
     appendDiagnostic("HYBRID_BURST_PREPARED support=" + std::to_string(total - 1u) + " fullRes=" +
-                     std::to_string(support->hybridFullFrames.size()) + " base=" + std::to_string(baseIndex + 1) +
+                     std::to_string(frameCount) + " storage=" +
+                     (support->hybridFullJournal ? "journal" : "ram") + " base=" + std::to_string(baseIndex + 1) +
                      " merged=" + std::to_string(total) + " burst=" + std::to_string(burstFrames) + " source=" +
                      std::to_string(baseWidth) + "x" + std::to_string(baseHeight));
     std::lock_guard<std::mutex> lock(mu_);

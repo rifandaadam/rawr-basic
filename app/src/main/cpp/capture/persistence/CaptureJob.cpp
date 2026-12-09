@@ -508,7 +508,7 @@ void attachLensProfile(CaptureJob& job, const std::optional<geometry::LensDistor
 
 AcquiredRawJournal::AcquiredRawJournal(const std::string& filesDir, uint64_t frameBytes, uint32_t frames)
     : bytes_(frameBytes), expected_(frames) {
-    if (!bytes_ || bytes_ > 1024 * MiB || frames < 2 || frames > 30)
+    if (!bytes_ || bytes_ > 1024 * MiB || frames < 1 || frames > 30)
         throw std::runtime_error("capture_job_acquisition_geometry_invalid");
     const auto directory = std::filesystem::path(filesDir) / "still_jobs";
     std::filesystem::create_directories(directory);
@@ -559,6 +559,18 @@ void AcquiredRawJournal::append(const std::vector<uint8_t>& pixels) {
     }
     std::lock_guard<std::mutex> lock(mutex_);
     ++count_;
+}
+void AcquiredRawJournal::readFrameInto(std::size_t index, std::uint8_t* destination) const {
+    if (path_.empty() || !fd_.valid() || index >= size_t(expected_) || !destination)
+        throw std::runtime_error("capture_job_acquisition_read_invalid");
+    size_t done = 0;
+    while (done < bytes_) {
+        const auto n = pread(fd_.get(), destination + done, bytes_ - done,
+                             acquisitionPrefixBytes + off_t(index) * off_t(bytes_) + off_t(done));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) throw std::runtime_error("capture_job_acquisition_read_failed");
+        done += size_t(n);
+    }
 }
 void AcquiredRawJournal::commit(const std::string& path, CaptureJob& job) {
     if (path_.empty() || !job.multiframe || payloadSize(job) != bytes_ || count_ != expected_ ||

@@ -25,7 +25,10 @@ void main() {
     const ivec2 size = imageSize(hpImage);
     if (any(greaterThanEqual(q, size))) return;
 
-    const float b = imageLoad(hpImage, q).r;
+    // hpImage holds the accumulated full-res luma over the frames (hybrid_detail_hp.comp runs once per frame, reading
+    // them one at a time from the journal). Turn it into the residual b here, so no pass needs every frame resident.
+    const float accumulatedLuma = imageLoad(hpImage, q).r;
+    const float b = accumulatedLuma * supInfo.frameInv * supInfo.residualGain - mergedLumaAtOutput(q);
     const bool first = supInfo.firstPass != 0u;
 
     float gz = 0.0;

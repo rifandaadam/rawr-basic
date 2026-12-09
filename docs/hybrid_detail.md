@@ -814,6 +814,23 @@ out        = bilinear_cell(merged) + gain * alpha * hp
   so the same gain should read more detailed, not more dotty. **Do not change `detailGain` until
   N >= 2 is measured**; the earlier A/B was never approved.
 
+### Full-res frames live in a journal (implemented)
+
+The hybrid burst used to keep every full-size frame in RAM (`hybridFullFrames`, N x ~100 MB) through the whole merge,
+and the injection uploaded them as an N-layer array image. That was too heavy. They now go to an `AcquiredRawJournal`
+on disk, exactly like the plain full-size burst:
+
+- `prepareHybridBurst` appends each frame as it arrives, reusing one copy buffer, so peak host memory is one frame. If
+  the journal cannot be created the burst falls back to RAM (the old, heavy behaviour) rather than failing.
+- `HybridDetailGpu` takes a `FrameSource` (count + a `read(index, dst)` callback) instead of frame pointers. The base
+  goes into array layer 0 once and stays there as the registration target; each companion is read from the journal,
+  copied over layer 1, and accumulated by `hybrid_detail_hp.comp` (one dispatch per frame, cleared first). The image is
+  two layers instead of N, and the staging buffer is one frame instead of N.
+- `hybrid_detail_solve.comp` turns the accumulated luma into the residual, so no pass needs the whole burst resident.
+
+Verified on the 17U: `HYBRID_BURST_PREPARED ... storage=journal`, the journal directory is empty afterwards, and the
+output matches the previous build (R/G 1.017, B/G 0.835, detail 0.16x base).
+
 ### Constraints learned the hard way (do not regress)
 
 These cost a day of debugging; a later change must not undo them.

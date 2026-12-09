@@ -53,14 +53,16 @@ struct FrozenBurst {
     // A hybrid burst: DCG support frames from the ring plus a full-size base. Their exposures differ, so the merge
     // must be exposure-weighted (HDR+ Quality), never the equal-exposure Rexture.
     bool hybridSupport = false;
-    // Hybrid only: the full-size base pixels (packed RAW16) and their metadata, kept until the merge finishes so the
-    // detail injection can restore the 50 MP high frequencies on top of the 12.5 MP merged result.
-    std::shared_ptr<const std::vector<std::uint8_t>> hybridBasePacked;
-    rawrcam::metadata::FrameMetadataSnapshot hybridBaseMetadata{};
     // Hybrid only: every full-size frame of the burst, packed RAW16, index-aligned; hybridBaseIndex names the base (the
     // merge reference). The injection accumulates the high-pass of all of them, so its noise falls as frames are added.
+    // They live in a journal on disk (like the plain full-size burst), not in RAM: N x ~100 MB was too heavy. The
+    // fallback vector is used only when the journal could not be created.
+    std::shared_ptr<persistence::AcquiredRawJournal> hybridFullJournal;
     std::vector<std::shared_ptr<const std::vector<std::uint8_t>>> hybridFullFrames;
+    std::uint32_t hybridFullCount = 0;
     std::uint32_t hybridBaseIndex = 0;
+    // The base frame's own metadata: its geometry sizes the injected DNG and its black/white widen with it.
+    rawrcam::metadata::FrameMetadataSnapshot hybridBaseMetadata{};
     // Gain that puts the full-res luma on the merged image's exposure for the detail residual. 1 when the merge base is
     // the full-res frame (same exposure); the DCG-base route sets the measured ratio.
     float hybridResidualGain = 1.0f;
