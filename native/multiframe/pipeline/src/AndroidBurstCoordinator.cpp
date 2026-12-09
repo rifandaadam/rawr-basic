@@ -45,6 +45,27 @@ float exposureGain(const std::vector<BurstFrame>& frames, std::uint32_t ref, std
     const float gain = r / e;
     return std::fabs(gain - 1.0f) > 1.0e-3f ? gain : 1.0f;
 }
+// Anchored run: the same exposure scaling against the external reference's exposure rather than the burst's reference.
+float exposureGainTo(float frameExposure, float referenceExposure) {
+    if (!(referenceExposure > 0.0f) || !(frameExposure > 0.0f)) return 1.0f;
+    const float gain = referenceExposure / frameExposure;
+    return std::fabs(gain - 1.0f) > 1.0e-3f ? gain : 1.0f;
+}
+// The defaults an anchored run needs from the external reference: its levels, its white balance and its exposure.
+struct AnchoredDefaults {
+    bool valid = false;
+    float exposure = 0.0f;
+    std::array<float, 3> whiteBalance{{1.0f, 1.0f, 1.0f}};
+    MultiframeFrameParameters parameters{};
+};
+AnchoredDefaults makeAnchoredDefault(const AndroidBurstCoordinator::AlignmentReference& reference) {
+    AnchoredDefaults out{};
+    out.valid = true;
+    out.whiteBalance = reference.parameters.whiteBalance;
+    out.exposure = reference.exposure;
+    out.parameters = reference.parameters;
+    return out;
+}
 }  // namespace
 void AndroidBurstCoordinator::ensureHostBuffer(HostBuffer& hb, VkDeviceSize bytes) {
     if (hb.buffer && hb.bytes >= bytes) return;
@@ -490,6 +511,10 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
         ~RestoreMerge() { target = saved; }
     } restoreMerge{merge_, merge_};
     const bool noiseFitted = estimateNoiseFromBurst(frames, ref, frameLoad, timings);
+    // An external alignment anchor (Hybrid Rexture): the DCG burst is aligned to the full-size base, and no frame of the
+    // burst is special — every one of them is accumulated.
+    const bool anchored = alignmentReference_.view != VK_NULL_HANDLE;
+    const AnchoredDefaults anchoredDefault = anchored ? makeAnchoredDefault(alignmentReference_) : AnchoredDefaults{};
     // Large frames: the next companion (journal read, staging copy, upload and its fence wait, ~100 ms at 50 MP) loads on a
     // worker while the GPU merges the current one, instead of between the chunks. One frame more is resident. The loader
     // is only ever called by one thread at a time: this one up to here (the base and the noise neighbour), then the worker,
@@ -498,7 +523,7 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
     std::future<void> prefetch;
     std::uint32_t prefetchIndex = UINT32_MAX;
     if (prefetchEnabled) {
-        const std::uint32_t first = ref == 0u ? 1u : 0u;
+        const std::uint32_t first = anchored ? 0u : (ref == 0u ? 1u : 0u);
         if (first < frames.size()) {
             prefetchIndex = first;
             prefetch = std::async(std::launch::async, [&frameLoad, first] { frameLoad(first); });
@@ -514,7 +539,7 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
         config.noiseAlpha = .25f * (n.slopeBySite[0] + n.slopeBySite[1] + n.slopeBySite[2] + n.slopeBySite[3]);
         config.noiseBeta = .25f * (n.offsetBySite[0] + n.offsetBySite[1] + n.offsetBySite[2] + n.offsetBySite[3]);
     }
-    config.whiteBalance = frames[ref].parameters.whiteBalance;
+    config.whiteBalance = anchored ? anchoredDefault.whiteBalance : frames[ref].parameters.whiteBalance;
     config.burstFrames = float(frames.size());
     config.detailRestore = rextureDetailRestore_;
     config.movingRestore = rextureMovingRestore_;
@@ -557,7 +582,9 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
     timings.referencePrepareMs = profiled(1u, ref, 3u + fitMark, [&] {
         if (initializeLayouts) arena_.recordInitializeLayouts(command_);
         recorder.recordBurstClear(command_);
-        recorder.recordPrepare(command_, true, frames[ref].raw.view, frames[ref].parameters);
+        recorder.recordPrepare(command_, true,
+                               anchored ? alignmentReference_.view : frames[ref].raw.view,
+                               anchored ? alignmentReference_.parameters : frames[ref].parameters);
     });
     if (initializeLayouts) layoutsInitialized_ = true;
     if (rextureObserver_) rextureObserver_("base_prepare", ref, arena_);
@@ -569,21 +596,31 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
     // Fallback demosaic of the base: production runs it strip by strip inside the final pass; the verification build runs it
     // once on the whole frame here so that it can be dumped.
     if (rextureDebug_) {
-        timings.referenceStatsMs += profiled(3u, ref, 6u, [&] {
-            recorder.recordBaseDemosaic(command_, frames[ref].raw.view, frames[ref].parameters);
-        });
-        if (rextureObserver_) rextureObserver_("base_demosaic", ref, arena_);
+        // Anchored: frames[ref] is an ordinary frame, and the debug demosaic is of the anchor, which is already prepared.
+        const bool demosaicRef = !anchored && frames[ref].raw.view != alignmentReference_.view;
+        if (demosaicRef) {
+            timings.referenceStatsMs += profiled(3u, ref, 6u, [&] {
+                recorder.recordBaseDemosaic(command_, frames[ref].raw.view, frames[ref].parameters);
+            });
+            if (rextureObserver_) rextureObserver_("base_demosaic", ref, arena_);
+        }
     }
     bool samePairLevels = true;  // pair accumulation needs one black / white level set for the burst
-    for (const auto& fr : frames)
-        samePairLevels = samePairLevels && fr.parameters.normalization.whiteLevel == frames[ref].parameters.normalization.whiteLevel &&
-                         fr.parameters.normalization.blackByPhase == frames[ref].parameters.normalization.blackByPhase;
+    for (const auto& fr : frames) {
+        const auto& target = anchored ? alignmentReference_.parameters : frames[ref].parameters;
+        samePairLevels = samePairLevels && fr.parameters.normalization.whiteLevel == target.normalization.whiteLevel &&
+                         fr.parameters.normalization.blackByPhase == target.normalization.blackByPhase;
+    }
+    // Anchored: frames[ref] is an ordinary frame, so every loop must visit it (the skip below is about the reference).
+    if (anchored) samePairLevels = false;
     // AE may still be settling while the ZSL ring fills: every companion is scaled to the base's exposure, as in the HDR+ path.
-    const auto gainOf = [&](std::uint32_t i) { return exposureGain(frames, ref, i); };
+    const auto gainOf = [&](std::uint32_t i) {
+        return anchored ? exposureGainTo(frames[i].exposure, anchoredDefault.exposure) : exposureGain(frames, ref, i);
+    };
     int pending = -1;  // first frame of a pair waiting for its partner (production path)
     std::uint32_t companions = 0;
     for (std::uint32_t i = 0; i < frames.size(); ++i) {
-        if (i == ref) continue;
+        if (!anchored && i == ref) continue;
         if (frames[i].raw.ref.width != width_ || frames[i].raw.ref.height != height_)
             throw std::invalid_argument("multiframe burst: RAW geometry mismatch");
         const auto loadBegin = Clock::now();
@@ -596,7 +633,7 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
         hostLoad += std::chrono::duration<double, std::milli>(Clock::now() - loadBegin).count();
         if (prefetchEnabled) {
             std::uint32_t next = i + 1u;
-            if (next == ref) ++next;
+            if (!anchored && next == ref) ++next;
             if (next < frames.size()) {
                 prefetchIndex = next;
                 prefetch = std::async(std::launch::async, [&frameLoad, next] { frameLoad(next); });
@@ -675,8 +712,12 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
         if (frameConsumed) frameConsumed(i);
     }
     if (rextureObserver_) rextureObserver_("companions_done", ref, arena_);
+    // Anchored: the fallback demosaic reads the anchor itself (the binned full-size base), matching recordPrepare(base),
+    // so the donor's low-frequency colour sits in the same pose as the full-size merge.
+    const VkImageView finalizeRaw = anchored ? alignmentReference_.view : frames[ref].raw.view;
     timings.finalizeMs = profiled(20u, ref, RextureRecorder::finalizeMarks(height_, rextureDebug_, rextureDetailRestore_), [&] {
-        recorder.recordFinalize(command_, frames[ref].raw.view, frames[ref].parameters, rextureDebug_);
+        recorder.recordFinalize(command_, finalizeRaw,
+                                anchored ? anchoredDefault.parameters : frames[ref].parameters, rextureDebug_);
     });
     if (profile) {
         std::fprintf(stderr, "rexture_profile companions=%u chunks=%u gpu_ms=%.2f chunk_wall_ms=%.2f frame_load_ms=%.2f stages:",
@@ -708,6 +749,8 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
     result.timings = timings;
     result.noiseEstimated = noiseFitted;
     if (noiseFitted) result.estimatedNoise = *merge_.sensorNoiseProfile;
+    // The anchor is for one run only; the next burst supplies its own.
+    alignmentReference_ = AlignmentReference{};
     return result;
 }
 BurstRunResult AndroidBurstCoordinator::runHdrPlusFrequency(const std::vector<BurstFrame>& frames, std::uint32_t ref,

@@ -44,6 +44,17 @@ rawr::raw_gpu_pipeline::BurstRunResult MergeProcessor::run(
     const bool rextureHybrid = burst.hybridSupport && burst.hybridRoute == HybridRoute::Rexture;
     coordinator.setRextureDetailRestore(!rextureHybrid && tuning.rextureDetailRestore != 0);
     coordinator.setRextureMovingRestore(!rextureHybrid);
+    // Hybrid Rexture: the donor merge is aligned to the full-size base (alignment only — its pixels never merge), so the
+    // donor chroma sits in the same pose as the full-size merge and the transfer does not need a registration.
+    if (rextureHybrid && burst.hybridAlignmentReference.view != VK_NULL_HANDLE) {
+        rawr::raw_gpu_pipeline::AndroidBurstCoordinator::AlignmentReference reference{};
+        reference.view = burst.hybridAlignmentReference.view;
+        reference.parameters = burst.hybridAlignmentReference.parameters;
+        reference.exposure = burst.hybridAlignmentReference.exposure;
+        coordinator.setRextureAlignmentReference(reference);
+        LOGI("MULTIFRAME_REXTURE_ANCHOR exposure=%.6g white=%.1f", reference.exposure,
+             reference.parameters.normalization.whiteLevel);
+    }
     coordinator.initialize(context.physicalDevice(), context.device(), context.queueFamily(), mergeSubmit, width,
                            height, stageSink, mergeConfig, algorithm, hdrplusConfig);
     ScopedSemaphore mfStartSem(context.device(), useMfQueue);

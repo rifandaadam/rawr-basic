@@ -1,5 +1,6 @@
 #include "capture/ReducedRaw.h"
 #include "capture/RawUpload.h"
+#include "capture/multiframe/MergeExposure.h"
 #include "capture/single/StillCfaRemosaic.h"
 #include "capture/ReducedRawMetadata.h"
 #include "diagnostics/timing/GpuTimingTracker.h"
@@ -951,6 +952,44 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
         // Rexture route: the ring frames merge on their own (Merge B, chroma); the full-size frames have to reach the GPU
         // for Merge A (detail). Upload them one at a time; the journal stays for the base DNG readback.
         try {
+            // The binned base is the donor merge's alignment anchor (never merged): it puts the DCG chroma in the same
+            // pose as the full-size merge, which is what the transfer needs.
+            rawr::vk::OwnedImage binned;
+            auto binContext = std::make_shared<rawrcam::metadata::CameraContextMetadata>(*context);
+            binContext->photoReduced = true;
+            binContext->photoReduced25 = false;
+            auto binMetadata = baseMetadata;
+            binMetadata.cameraContext = binContext;
+            capture::ReducedRaw reducer(vulkanContext_, *binContext, width, height, 1);
+            readFrame(baseIndex, frameBuffer);
+            reducer.submit(0, frameBuffer, binMetadata);
+            if (!reducer.waitReady(0)) throw std::runtime_error("bin_not_ready");
+            binned = reducer.takeOutput(0);
+            capture::applyReducedRawMetadata(binMetadata);
+            binMetadata.cameraContext = binContext;
+            baseWidth = binned.width;
+            baseHeight = binned.height;
+            struct AnchorOwner {
+                rawr::vk::OwnedImage image;
+                VkDevice device;
+            };
+            auto anchor = std::shared_ptr<AnchorOwner>(
+                new AnchorOwner{std::move(binned), vulkanContext_.device()},
+                [](AnchorOwner* o) {
+                    rawr::vk::destroyOwnedImage(o->device, o->image);
+                    delete o;
+                });
+            support->recoveryImages = anchor;
+            const std::uint32_t cfa = context->rawPreviewCfa;
+            support->hybridAlignmentReference.view = anchor->image.view;
+            support->hybridAlignmentReference.parameters.normalization.blackByPhase =
+                rawrcam::geometry::reorderRggbByCode(binMetadata.blackLevelPhysicalRggb, cfa);
+            support->hybridAlignmentReference.parameters.normalization.whiteLevel = binMetadata.effectiveWhiteLevel;
+            support->hybridAlignmentReference.parameters.whiteBalance =
+                rawrcam::color::collapseRggbToRgb(baseColor.baselineWbRggb);
+            support->hybridAlignmentReference.exposure =
+                float(rawrcam::capture::multiframe::linearExposure(binMetadata) * 1.0e-6);
+
             auto upload = std::make_shared<capture::RawUpload>(vulkanContext_, width, height, frameCount);
             std::vector<std::uint8_t> buffer(frameBytes);
             for (std::uint32_t i = 0; i < frameCount; ++i) {

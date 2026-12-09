@@ -161,6 +161,16 @@ class AndroidBurstCoordinator final {
     void setRextureDetailRestore(bool on) noexcept { rextureDetailRestore_ = on; }
     // Rexture moving-texture restore (raw_merge_rexture_gpu::Config::movingRestore) for the next run(); on by default.
     void setRextureMovingRestore(bool on) noexcept { rextureMovingRestore_ = on; }
+    // Rexture only: an external frame that anchors alignment (its pyramid, kernel and tiles) but is never accumulated, so
+    // every frame of the burst stays purely its own kind. The Hybrid Rexture route uses it to align the DCG burst to the
+    // full-size base. Cleared after one run. Unset keeps the burst's own reference as the anchor.
+    struct AlignmentReference {
+        VkImageView view = VK_NULL_HANDLE;
+        MultiframeFrameParameters parameters{};
+        // Linear exposure of the anchor: every burst frame is scaled to it, as it would be to a reference frame's.
+        float exposure = 0.0f;
+    };
+    void setRextureAlignmentReference(AlignmentReference reference) noexcept { alignmentReference_ = reference; }
     // Frees the large per-geometry image/buffer arena after the merged output
     // has been projected, while retaining pipelines and command infrastructure.
     void releaseScratch() noexcept;
@@ -212,6 +222,7 @@ class AndroidBurstCoordinator final {
     bool rextureDebug_ = false, arenaRextureDebug_ = false;
     bool rextureDetailRestore_ = false;
     bool rextureMovingRestore_ = true;
+    AlignmentReference alignmentReference_{};
     bool arenaRextureDetail_ = false;
     BurstRunResult runRexture(const std::vector<BurstFrame>& frames, std::uint32_t referenceIndex,
                               const FrameConsumed& frameConsumed, const FrameLoad& frameLoad);

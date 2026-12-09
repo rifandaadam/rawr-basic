@@ -64,6 +64,14 @@ struct FrozenBurst {
     // the journal and only reads them host-side for the injection). Unset on the DCG route.
     HybridRoute hybridRoute = HybridRoute::Dcg;
     std::shared_ptr<capture::RawUpload> hybridUpload;
+    // Hybrid Rexture: the binned full-size base, used by the donor merge as an alignment anchor only (its pixels never
+    // merge). Cleared from the coordinator after the donor run.
+    struct AlignmentReference {
+        VkImageView view = VK_NULL_HANDLE;
+        rawr::raw_gpu_pipeline::MultiframeFrameParameters parameters{};
+        float exposure = 0.0f;
+    };
+    AlignmentReference hybridAlignmentReference{};
     // Hybrid only: every full-size frame of the burst, packed RAW16, index-aligned; hybridBaseIndex names the base (the
     // merge reference). The injection accumulates the high-pass of all of them, so its noise falls as frames are added.
     // They live in a journal on disk (like the plain full-size burst), not in RAM: N x ~100 MB was too heavy. The
