@@ -392,6 +392,22 @@ void testProfileJson() {
     // The escaped name survives a second round trip.
     assert(parseCameraProfile(serializeCameraProfile(*parsed))->lenses[0].lensId == "W\"1");
 
+    // Every still-merge route parses and round-trips, including the third (hybrid Rexture) route.
+    for (const char* wire : {"standard", "hybridDcg", "hybridRexture"}) {
+        const std::string json = std::string(R"({"schema":3,"lenses":[{"id":"a","camera":{"id":"0"},"streams":{"photo":{"format":"RAW16","width":8160,"height":6144,"mergeRoute":")") +
+                                 wire + R"("}}}]})";
+        const auto p = parseCameraProfile(json, &error);
+        assert(p && error.empty() && p->lenses.size() == 1 && p->lenses[0].photoStream);
+        const auto serialized = serializeCameraProfile(*p);
+        if (std::string(wire) == "standard")
+            assert(serialized.find("\"mergeRoute\"") == std::string::npos);
+        else
+            assert(serialized.find(std::string("\"mergeRoute\":\"") + wire + "\"") != std::string::npos);
+        const auto again = parseCameraProfile(serialized, &error);
+        assert(again && again->lenses[0].stillMergeRoute == p->lenses[0].stillMergeRoute);
+    }
+    assert(!parseCameraProfile(R"({"schema":3,"lenses":[{"id":"a","camera":{"id":"0"},"streams":{"photo":{"format":"RAW16","width":8160,"height":6144,"mergeRoute":"nope"}}}]})", &error));
+
     const auto trimmed = parseCameraProfile(R"({"lenses":[{"id":"a","cameraId":"0","keys":[{"tag":" \tvendor.mode\n","values":[7]}]}]})");
     assert(trimmed && trimmed->lenses[0].vendorKeys[0].tag == "vendor.mode");
     assert(!parseCameraProfile(R"({"lenses":[{"id":"a","cameraId":"0","keys":[{"tag":"vendor.mode\nInt32\n7","values":[7]}]}]})", &error));

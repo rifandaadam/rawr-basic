@@ -612,7 +612,8 @@ std::string serializeCameraProfile(const CameraProfile& profile) {
             if (!r.photoIncludePreview) photo.flag("includePreview", false);
             if (r.mergeFrameLimit) photo.number("mergeFrameLimit", r.mergeFrameLimit);
             if (r.mergeFramesOneByOne) photo.flag("mergeFramesOneByOne", true);
-            if (r.stillMergeRoute != StillMergeRoute::Standard) photo.text("mergeRoute", "hybridDcg");
+            if (r.stillMergeRoute != StillMergeRoute::Standard)
+                photo.text("mergeRoute", r.stillMergeRoute == StillMergeRoute::HybridRexture ? "hybridRexture" : "hybridDcg");
             if (r.photoLevels) photo.raw("levels", levelsJson(*r.photoLevels));
             streams.raw("photo", appendStreamFields(streamJson(*r.photoStream), photo));
         }
@@ -1027,8 +1028,10 @@ std::optional<LensRoute> readLens(const Json& l, std::string* error) {
             r.stillMergeRoute = StillMergeRoute::Standard;
         } else if (route == "hybridDcg") {
             r.stillMergeRoute = StillMergeRoute::HybridDcg;
+        } else if (route == "hybridRexture") {
+            r.stillMergeRoute = StillMergeRoute::HybridRexture;
         } else {
-            if (error) *error = "invalid mergeRoute \"" + route + "\" for lens " + r.lensId + " (standard, hybridDcg)";
+            if (error) *error = "invalid mergeRoute \"" + route + "\" for lens " + r.lensId + " (standard, hybridDcg, hybridRexture)";
             return std::nullopt;
         }
         r.photoStream = photo;

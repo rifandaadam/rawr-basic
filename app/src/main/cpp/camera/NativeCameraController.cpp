@@ -686,15 +686,17 @@ struct NativeCameraController::Impl final : CameraEventSink {
         return route && route->photoStream.has_value();
     }
 
-    bool profileUsesHybridMergeRoute() const {
+    bool profileUsesHybridMergeRoute() const { return stillMergeRouteValue() != StillMergeRoute::Standard; }
+
+    StillMergeRoute stillMergeRouteValue() const {
         std::lock_guard<std::mutex> lock(mutex);
         auto route = routeForLens(profile, lensId);
         if (!route && !profile.lenses.empty()) route = defaultLensRoute(profile);
-        if (!route) return false;
+        if (!route) return StillMergeRoute::Standard;
         // The profile says so directly (LensRoute::stillMergeRoute). It used to look for
         // org.codeaurora...sensor_meta_data.current_mode == 6, which is a vendor tag: a different vendor never matches,
         // and a lens that carries the key for another reason silently took the hybrid path.
-        return route->stillMergeRoute == StillMergeRoute::HybridDcg;
+        return route->stillMergeRoute;
     }
 
     bool captureLongExposure(uint64_t requestId, NativeCameraController::LongExposure* submitted, uint32_t count) {
@@ -2485,6 +2487,7 @@ void NativeCameraController::releaseFullSizeFocus() {
 bool NativeCameraController::hasFullSizeCapture() const { return impl_->hasFullSizeCapture(); }
 bool NativeCameraController::profileHasFullSizeCapture() const { return impl_->profileHasFullSizeCapture(); }
 bool NativeCameraController::profileUsesHybridMergeRoute() const { return impl_->profileUsesHybridMergeRoute(); }
+StillMergeRoute NativeCameraController::stillMergeRoute() const { return impl_->stillMergeRouteValue(); }
 uint32_t NativeCameraController::fullSizeBurstLimit() const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     return impl_->fullSizeBurstLimit;

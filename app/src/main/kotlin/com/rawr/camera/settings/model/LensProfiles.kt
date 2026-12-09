@@ -230,11 +230,22 @@ enum class StillMergeRoute(val wireName: String, val label: String) {
      * Hybrid DCG burst: viewfinder support frames plus one binned full-size base, merged as HDR+ Quality and then
      * detail-injected. Selecting it pins the merge to HDR+ Quality, which is the only one it supports.
      */
-    HybridDcg("hybridDcg", "Hybrid HDR-Q Route");
+    HybridDcg("hybridDcg", "Hybrid HDR-Q Route"),
+
+    /**
+     * Hybrid Rexture burst: the full-size frames are merged with Rexture for detail, and a second Rexture merge of the
+     * viewfinder DCG frames supplies clean chroma, transferred onto the full-size merge. Selecting it pins the merge to
+     * Rexture, which is the only one it supports.
+     */
+    HybridRexture("hybridRexture", "Hybrid Rexture Route");
 
     /** The merge this route forces, or null when the multiframe setting decides. */
     val forcedMerge: MultiframeMergeAlgorithm?
-        get() = if (this == HybridDcg) MultiframeMergeAlgorithm.HdrPlusQuality else null
+        get() = when (this) {
+            HybridDcg -> MultiframeMergeAlgorithm.HdrPlusQuality
+            HybridRexture -> MultiframeMergeAlgorithm.Rexture
+            Standard -> null
+        }
 
     companion object {
         fun fromWire(value: String?): StillMergeRoute? = entries.firstOrNull { it.wireName == value }

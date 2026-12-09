@@ -86,9 +86,11 @@ class NativeCameraController {
     // The active profile route has a full-size photo stream: the pipeline then keeps the binned RAW copies the
     // viewfinder ring uses. Read from the profile route, so it is known before the session streams are configured.
     [[nodiscard]] bool profileHasFullSizeCapture() const;
-    // The active route selects the hybrid merge (LensRoute::stillMergeRoute == HybridDcg): the hybrid support burst
+    // The active route selects the hybrid merge (LensRoute::stillMergeRoute != Standard): the hybrid support burst
     // applies. An explicit profile field, not a vendor-key detection.
     [[nodiscard]] bool profileUsesHybridMergeRoute() const;
+    // Which still-merge pipeline the active route selects (LensRoute::stillMergeRoute). Standard when the lens has none.
+    [[nodiscard]] StillMergeRoute stillMergeRoute() const;
     // LensRoute::mergeFrameLimit of the open route (0 = no profile limit).
     uint32_t fullSizeBurstLimit() const;
     // LensRoute::mergeFramesOneByOne of the open route.

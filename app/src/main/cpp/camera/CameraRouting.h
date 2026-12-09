@@ -111,8 +111,10 @@ inline constexpr int32_t kExtendedIsoMax = 409'600;
 // detection of a vendor key: the key that marks a DCG preview stream differs per vendor and per device, so inferring the
 // pipeline from it made the hybrid path appear on lenses that never asked for it, and never appear on ones that did.
 enum class StillMergeRoute : uint8_t {
-    Standard,  // the merge selected in the multiframe settings (HDR+ Quality or Rexture)
-    HybridDcg, // hybrid DCG burst: viewfinder support frames + one binned full-size base, merged as HDR+ Quality
+    Standard,     // the merge selected in the multiframe settings (HDR+ Quality or Rexture)
+    HybridDcg,    // hybrid DCG burst: viewfinder support frames + one binned full-size base, merged as HDR+ Quality
+    HybridRexture,  // hybrid Rexture burst: full-size frames merged with Rexture for detail, plus a DCG-only Rexture merge
+                    // whose clean chroma is transferred onto the full-size merge
 };
 
 // How one UI lens maps onto the device. A camera profile is the full set of

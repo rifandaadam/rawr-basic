@@ -322,6 +322,9 @@ internal fun CaptureGroup(lens: LensProfile, camera: ProbedCamera?, onPickStream
                         StillMergeRoute.HybridDcg ->
                             "Hybrid DCG burst: viewfinder support frames plus one binned full-size base, merged as " +
                                 "HDR+ Quality and detail-injected back to full size. Pins the merge to HDR+ Quality."
+                        StillMergeRoute.HybridRexture ->
+                            "Hybrid Rexture burst: the full-size frames merged with Rexture for detail, and a second " +
+                                "Rexture merge of the viewfinder frames for clean chroma. Pins the merge to Rexture."
                     },
                     onSelect = { update { copy(mergeRoute = it) } },
                     testTag = lensEditorTag("merge_route")
