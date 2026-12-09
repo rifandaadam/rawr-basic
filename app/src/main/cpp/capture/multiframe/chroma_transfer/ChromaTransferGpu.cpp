@@ -371,7 +371,6 @@ void ChromaTransferGpu::reset() noexcept {
         if (*p) vkDestroyPipeline(device_, *p, nullptr);
     if (commandPool_) vkDestroyCommandPool(device_, commandPool_, nullptr);
     if (fence_) vkDestroyFence(device_, fence_, nullptr);
-    if (timestampPool_) vkDestroyQueryPool(device_, timestampPool_, nullptr);
     releaseOutput();
     destroyImage(donorCell_, donorCellMemory_, donorCellView_);
     destroyImage(fullCell_, fullCellMemory_, fullCellView_);
@@ -383,7 +382,6 @@ void ChromaTransferGpu::reset() noexcept {
     commandPool_ = VK_NULL_HANDLE;
     command_ = VK_NULL_HANDLE;
     fence_ = VK_NULL_HANDLE;
-    timestampPool_ = VK_NULL_HANDLE;
     cellW_ = cellH_ = fullW_ = fullH_ = 0;
     device_ = VK_NULL_HANDLE;
 }

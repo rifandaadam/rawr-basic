@@ -72,8 +72,6 @@ class ChromaTransferGpu final {
     VkCommandPool commandPool_ = VK_NULL_HANDLE;
     VkCommandBuffer command_ = VK_NULL_HANDLE;
     VkFence fence_ = VK_NULL_HANDLE;
-    VkQueryPool timestampPool_ = VK_NULL_HANDLE;
-    float timestampPeriodNs_ = 0.0f;
 
     VkPipeline cellDonorPipeline_ = VK_NULL_HANDLE;
     VkPipeline cellFullPipeline_ = VK_NULL_HANDLE;
