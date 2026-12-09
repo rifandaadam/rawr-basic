@@ -16,6 +16,7 @@ layout(push_constant) uniform Parameters {
     uint cellW;
     uint cellH;
     float eps;
+    uint mode;  // 2/3: no luma-guided linear term (a = 0), used to isolate the color-fringe cause
 }
 p;
 
@@ -43,8 +44,9 @@ void main() {
         }
     const float mI = sumI / n, mII = sumII / n, mR = sumR / n, mB = sumB / n, mIR = sumIR / n, mIB = sumIB / n;
     const float var = mII - mI * mI;
-    const float aR = (mIR - mI * mR) / (var + p.eps);
-    const float aB = (mIB - mI * mB) / (var + p.eps);
+    float aR = (mIR - mI * mR) / (var + p.eps);
+    float aB = (mIB - mI * mB) / (var + p.eps);
+    if (p.mode >= 2u) { aR = 0.0; aB = 0.0; }
 
     const vec4 me = imageLoad(donorCell, c0);
     const float Yd = me.a;

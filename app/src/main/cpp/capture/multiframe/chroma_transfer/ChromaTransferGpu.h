@@ -85,6 +85,7 @@ class ChromaTransferGpu final {
                 outView_ = VK_NULL_HANDLE;
 
     std::uint32_t cellW_ = 0, cellH_ = 0, fullW_ = 0, fullH_ = 0;
+    std::uint32_t mode_ = 1;  // debug.rawr.chroma_transfer: 1 normal, 2 no linear term, 3 edge-gated
     bool layoutsReady_ = false;  // owned images are past UNDEFINED
 };
 

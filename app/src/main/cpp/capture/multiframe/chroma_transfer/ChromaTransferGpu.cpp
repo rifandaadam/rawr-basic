@@ -1,9 +1,11 @@
 #include "capture/multiframe/chroma_transfer/ChromaTransferGpu.h"
 
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <sys/system_properties.h>
 
 #include "chroma_transfer_apply.h"
 #include "chroma_transfer_cell_donor.h"
@@ -14,7 +16,7 @@
 namespace rawrcam::capture::multiframe::chroma_transfer {
 namespace {
 constexpr std::uint32_t kLocal = 8;
-constexpr std::uint32_t kPushBytes = 16;  // longest push block (cell_full / apply); the range covers all passes
+constexpr std::uint32_t kPushBytes = 20;  // longest push block (apply, with the debug mode); the range covers all passes
 
 void check(VkResult result, const char* operation) {
     if (result != VK_SUCCESS) throw std::runtime_error(std::string(operation) + " VkResult=" + std::to_string(result));
@@ -34,6 +36,14 @@ struct FitPush {
     std::uint32_t cellW;
     std::uint32_t cellH;
     float eps;
+    std::uint32_t mode;
+};
+struct ApplyPush {
+    std::uint32_t cellW;
+    std::uint32_t cellH;
+    std::uint32_t fullW;
+    std::uint32_t fullH;
+    std::uint32_t mode;
 };
 
 std::uint32_t groups(std::uint32_t extent) { return (extent + kLocal - 1) / kLocal; }
@@ -303,7 +313,7 @@ void ChromaTransferGpu::record(VkImageView donorView, VkImageView fullView, cons
 
     // Pass 2: guided filter coefficients.
     vkCmdBindPipeline(command_, VK_PIPELINE_BIND_POINT_COMPUTE, fitPipeline_);
-    FitPush fp{cellW, cellH, params.eps};
+    FitPush fp{cellW, cellH, params.eps, mode_};
     vkCmdPushConstants(command_, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(fp), &fp);
     vkCmdDispatch(command_, groups(cellW), groups(cellH), 1);
     barrier(VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -311,7 +321,7 @@ void ChromaTransferGpu::record(VkImageView donorView, VkImageView fullView, cons
 
     // Pass 3: apply at full resolution.
     vkCmdBindPipeline(command_, VK_PIPELINE_BIND_POINT_COMPUTE, applyPipeline_);
-    CellFullPush ap{cellW, cellH, fullW_, fullH_};
+    ApplyPush ap{cellW, cellH, fullW_, fullH_, mode_};
     vkCmdPushConstants(command_, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ap), &ap);
     vkCmdDispatch(command_, groups(fullW_), groups(fullH_), 1);
     // Make the result visible to the caller's projection pass.
@@ -325,6 +335,11 @@ bool ChromaTransferGpu::run(VkImage donorRgb, VkImageView donorView, VkImage ful
     (void)fullRgb;
     if (result) *result = Result{};
     if (!device_ || !submit_) return false;
+    // debug.rawr.chroma_transfer: 1 (or unset) normal, 2 drop the luma-guided linear term, 3 edge-gated chroma.
+    char modeValue[PROP_VALUE_MAX] = {};
+    mode_ = 1;
+    if (__system_property_get("debug.rawr.chroma_transfer", modeValue) > 0 && modeValue[0] >= '1' && modeValue[0] <= '9')
+        mode_ = static_cast<std::uint32_t>(modeValue[0] - '0');
     if (!ensureResources(params)) return false;
     try {
         bindDescriptors(donorView, fullView);

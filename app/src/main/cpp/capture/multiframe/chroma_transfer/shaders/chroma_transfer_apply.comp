@@ -17,8 +17,15 @@ layout(push_constant) uniform Parameters {
     uint cellH;
     uint fullW;
     uint fullH;
+    uint mode;  // 3: keep Merge A's own chroma where the luma edge is strong (anti-fringe test)
 }
 p;
+
+float lumaAt(ivec2 q) {
+    q = clamp(q, ivec2(0), ivec2(int(p.fullW) - 1, int(p.fullH) - 1));
+    const vec3 c = imageLoad(fullRgb, q).rgb;
+    return max(0.299 * c.r + 0.587 * c.g + 0.114 * c.b, 1e-6);
+}
 
 void bspline(float t, out float w[4]) {
     const float t2 = t * t;
@@ -54,6 +61,17 @@ void main() {
 
     const float r = acc.x * Y + acc.y;   // a_r_up * Y + b_r_up
     const float beta = acc.z * Y + acc.w;  // a_b_up * Y + b_b_up
-    const float gcoef = max(1.0 - 0.299 * r - 0.114 * beta, 1e-3) / 0.587;
-    imageStore(outRgb, q, vec4(Y * r, Y * gcoef, Y * beta, 1.0));
+    float rOut = r;
+    float bOut = beta;
+    if (p.mode >= 3u) {
+        // At a strong luma edge, keep Merge A's own chroma ratio (sharp and aligned) instead of the donor's smoothed
+        // one. Flats keep the donor.
+        const float gx = abs(lumaAt(q + ivec2(1, 0)) - lumaAt(q - ivec2(1, 0)));
+        const float gy = abs(lumaAt(q + ivec2(0, 1)) - lumaAt(q - ivec2(0, 1)));
+        const float m = smoothstep(0.010, 0.040, gx + gy);
+        rOut = mix(r, rgb.r / Y, m);
+        bOut = mix(beta, rgb.b / Y, m);
+    }
+    const float gcoef = max(1.0 - 0.299 * rOut - 0.114 * bOut, 1e-3) / 0.587;
+    imageStore(outRgb, q, vec4(Y * rOut, Y * gcoef, Y * bOut, 1.0));
 }
