@@ -12,6 +12,7 @@ import com.rawr.camera.model.CaptureOutputFormat
 import com.rawr.camera.settings.model.SettingsValues
 import com.rawr.camera.settings.model.StillPath
 import com.rawr.camera.settings.model.activeMultiframeTuning
+import com.rawr.camera.settings.model.activeLensForcedMergeAlgorithm
 import com.rawr.camera.settings.model.describeFilm
 import com.rawr.camera.settings.model.resolve
 import com.rawr.camera.settings.model.toModesArray
@@ -183,8 +184,12 @@ class StillCaptureCoordinator(
             "workerElapsedMs=${(android.os.SystemClock.elapsedRealtimeNanos() - workerStartedNs) / 1e6}")
         val acquireStartedNs = if (BuildConfig.DEBUG) android.os.SystemClock.elapsedRealtimeNanos() else 0L
         if (BuildConfig.DEBUG) Log.i(TAG, "CAPTURE_TIMING stage=acquire event=begin token=${input.requestedAtNs} monoMs=${System.nanoTime() / 1e6}")
+        // A lens whose still merge route forces a merge runs the burst even when the switch is off: the route cannot work
+        // without it. Same rule the capture-screen state uses (ViewfinderQuickState); without it the shot fell through
+        // to a single frame and the route silently did nothing.
+        val forcedMultiframe = input.settings.activeLensForcedMergeAlgorithm(DeviceLensDefaults.lenses) != null
         val multiframeFrames =
-            if (current.experimentalMultiframeEnabled) {
+            if (current.experimentalMultiframeEnabled || forcedMultiframe) {
                 preview.prepareExperimentalMultiframe(current.activeMultiframeTuning.maxFrames).also { frames ->
                     check(frames >= 0) { "Full-resolution acquisition failed; no replacement capture was submitted" }
                 }.coerceAtMost(30)
@@ -195,7 +200,7 @@ class StillCaptureCoordinator(
             "wallMs=${(android.os.SystemClock.elapsedRealtimeNanos() - acquireStartedNs) / 1e6}")
         val multiframe = multiframeFrames >= 2
         val namedFrames = multiframeFrames
-        if (current.experimentalMultiframeEnabled && !multiframe) {
+        if ((current.experimentalMultiframeEnabled || forcedMultiframe) && !multiframe) {
             Log.i(TAG, "Multiframe ring unavailable; capturing a fresh single frame")
         }
         val outputStartedNs = if (BuildConfig.DEBUG) android.os.SystemClock.elapsedRealtimeNanos() else 0L
