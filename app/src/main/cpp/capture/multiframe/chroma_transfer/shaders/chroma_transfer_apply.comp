@@ -63,9 +63,9 @@ void main() {
     const float beta = acc.z * Y + acc.w;  // a_b_up * Y + b_b_up
     float rOut = r;
     float bOut = beta;
-    if (p.mode >= 3u) {
+    if (p.mode == 3u) {
         // At a strong luma edge, keep Merge A's own chroma ratio (sharp and aligned) instead of the donor's smoothed
-        // one. Flats keep the donor.
+        // one. Flats keep the donor. Mode 3 only; mode 4 is the pure donor chroma.
         const float gx = abs(lumaAt(q + ivec2(1, 0)) - lumaAt(q - ivec2(1, 0)));
         const float gy = abs(lumaAt(q + ivec2(0, 1)) - lumaAt(q - ivec2(0, 1)));
         const float m = smoothstep(0.010, 0.040, gx + gy);
