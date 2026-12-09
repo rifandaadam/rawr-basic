@@ -778,8 +778,15 @@ void MfsrCaptureJob::runStages(Published& published) {
                 const std::uint32_t donorW = ctx.rawWidth, donorH = ctx.rawHeight;
                 const std::uint32_t fullW = hybridBaseWidth, fullH = hybridBaseHeight;
 
+                // debug.rawr.chroma_transfer=0: skip the transfer and project Merge A alone, to tell whether the "two
+                // layers" is Merge A's own ghosting or the chroma transfer.
+                char transferValue[PROP_VALUE_MAX] = {};
+                const bool transferOn = !(__system_property_get("debug.rawr.chroma_transfer", transferValue) > 0 &&
+                                          std::strcmp(transferValue, "0") == 0);
+                rawr::vk::OwnedImage donor{};
+                if (transferOn) {
                 // Copy Merge B's output out of the arena before the 50 MP re-init frees it.
-                rawr::vk::OwnedImage donor = rawr::vk::createOwnedImage(
+                donor = rawr::vk::createOwnedImage(
                     ctx.vulkan.physicalDevice(), ctx.vulkan.device(), donorW, donorH, VK_FORMAT_R16G16B16A16_SFLOAT,
                     VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
                 {
@@ -840,6 +847,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                     vkDestroyFence(ctx.vulkan.device(), fence, nullptr);
                     vkDestroyCommandPool(ctx.vulkan.device(), pool, nullptr);
                 }
+                }
 
                 // Merge A: the uploaded full-size frames, Rexture with both restore stages on.
                 rawr::raw_merge_common::Config cfg{};
@@ -877,19 +885,21 @@ void MfsrCaptureJob::runStages(Published& published) {
 
                 // Chroma transfer: donor = the copied 12.5 MP merge, full = Merge A output.
                 rawrcam::capture::multiframe::chroma_transfer::ChromaTransferGpu transfer;
-                transfer.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(), ctx.vulkan.queueFamily(),
-                                    mergeSubmit);
-                rawrcam::capture::multiframe::chroma_transfer::Params tp{};
-                tp.donorWidth = donorW;
-                tp.donorHeight = donorH;
-                tp.fullWidth = fullW;
-                tp.fullHeight = fullH;
-                tp.eps = 1e-4f;
                 rawrcam::capture::multiframe::chroma_transfer::Result tr;
-                const bool ok = transfer.run(donor.image, donor.view, resA.output, resA.outputView, tp, &tr);
-                if (!ok) throw std::runtime_error("chroma_transfer_failed");
+                if (transferOn) {
+                    transfer.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(), ctx.vulkan.queueFamily(),
+                                        mergeSubmit);
+                    rawrcam::capture::multiframe::chroma_transfer::Params tp{};
+                    tp.donorWidth = donorW;
+                    tp.donorHeight = donorH;
+                    tp.fullWidth = fullW;
+                    tp.fullHeight = fullH;
+                    tp.eps = 1e-4f;
+                    const bool ok = transfer.run(donor.image, donor.view, resA.output, resA.outputView, tp, &tr);
+                    if (!ok) throw std::runtime_error("chroma_transfer_failed");
+                }
 
-                // Project the transferred RGB to 16-bit CFA at the full frame's levels.
+                // Project the (transferred, or Merge A alone) RGB to 16-bit CFA at the full frame's levels.
                 outputAdapter.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(), ctx.vulkan.queueFamily(),
                                          mergeSubmit, fullW, fullH);
                 outputAdapterReady = true;
@@ -899,8 +909,9 @@ void MfsrCaptureJob::runStages(Published& published) {
                 proj.cfa = ctx.cfa;
                 proj.codeScale = rawr::raw_multiframe_output::sixteenBitCodeScale(proj.whiteLevel);
                 proj.sourceIsCfaR32f = false;
-                auto packed = outputAdapter.projectMerged(tr.image, tr.view, proj);
-                transfer.releaseOutput();
+                auto packed = transferOn ? outputAdapter.projectMerged(tr.image, tr.view, proj)
+                                         : outputAdapter.projectMerged(resA.output, resA.outputView, proj);
+                if (transferOn) transfer.releaseOutput();
                 transfer.reset();
 
                 detailFrame = std::make_shared<rawrcam::imaging::RawSnapshot>();
