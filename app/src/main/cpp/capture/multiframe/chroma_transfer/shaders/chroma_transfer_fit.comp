@@ -16,7 +16,6 @@ layout(push_constant) uniform Parameters {
     uint cellW;
     uint cellH;
     float eps;
-    uint mode;  // 2/3: no luma-guided linear term (a = 0), used to isolate the color-fringe cause
 }
 p;
 
@@ -44,18 +43,10 @@ void main() {
         }
     const float mI = sumI / n, mII = sumII / n, mR = sumR / n, mB = sumB / n, mIR = sumIR / n, mIB = sumIB / n;
     const float var = mII - mI * mI;
-    float aR = (mIR - mI * mR) / (var + p.eps);
-    float aB = (mIB - mI * mB) / (var + p.eps);
-    if (p.mode >= 2u) { aR = 0.0; aB = 0.0; }
+    const float aR = (mIR - mI * mR) / (var + p.eps);
+    const float aB = (mIB - mI * mB) / (var + p.eps);
 
     const vec4 me = imageLoad(donorCell, c0);
-    // Mode 4: bypass the guided filter entirely. The cell's own chroma replaces the 3x3-cell box mean, so a small
-    // feature keeps its colour instead of being smeared over ~12 px. a = 0; b = the cell chroma.
-    if (p.mode >= 4u) {
-        const float inv0 = 1.0 / max(me.a, 1e-6);
-        imageStore(coeff, c0, vec4(0.0, me.r * inv0, 0.0, me.b * inv0));
-        return;
-    }
     const float Yd = me.a;
     const float Yf = imageLoad(fullCell, c0).r;
     const float gain = Yd / max(Yf, 1e-6);
