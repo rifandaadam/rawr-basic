@@ -1,0 +1,31 @@
+#version 450
+// Chroma transfer, pass 1b: reduce the full merge (50 MP RGB) to the same donor cell grid, luma only.
+// One cell is a 4x4 block of full pixels — the same sensor area as a 2x2 block of donor pixels — so the two cell grids
+// line up one to one. The cell luma is the local exposure scale the guided filter needs: a is fitted against the donor
+// luma and applied against the full luma, and the two captures need not share an exposure.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 1, rgba16f) readonly uniform image2D fullRgb;
+layout(set = 0, binding = 3, r32f) writeonly uniform image2D fullCell;
+
+layout(push_constant) uniform Parameters {
+    uint cellW;
+    uint cellH;
+    uint fullW;
+    uint fullH;
+}
+p;
+
+void main() {
+    ivec2 c = ivec2(gl_GlobalInvocationID.xy);
+    if (c.x >= int(p.cellW) || c.y >= int(p.cellH)) return;
+    const ivec2 base = c * 4;
+    float sum = 0.0;
+    for (int dy = 0; dy < 4; ++dy)
+        for (int dx = 0; dx < 4; ++dx) {
+            const ivec2 q = base + ivec2(dx, dy);
+            const vec3 rgb = imageLoad(fullRgb, min(q, ivec2(int(p.fullW) - 1, int(p.fullH) - 1))).rgb;
+            sum += 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b;
+        }
+    imageStore(fullCell, c, vec4(max(sum / 16.0, 1e-6), 0.0, 0.0, 0.0));
+}

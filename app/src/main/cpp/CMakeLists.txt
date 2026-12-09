@@ -229,6 +229,13 @@ foreach(HYBRID_DETAIL_PASS motion blur hp solve stats apply)
     ${HYBRID_DETAIL_SHADER_DIR}/hybrid_detail_${HYBRID_DETAIL_PASS}.comp
     hybrid_detail_${HYBRID_DETAIL_PASS}_spv ${HYBRID_DETAIL_DEPENDS})
 endforeach()
+# Hybrid Rexture chroma transfer: donor/full reduces to the cell grid, the guided fit, and the full-res apply.
+set(CHROMA_TRANSFER_SHADER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/capture/multiframe/chroma_transfer/shaders)
+foreach(CHROMA_TRANSFER_PASS cell_donor cell_full fit apply)
+  embed_shader(chroma_transfer_${CHROMA_TRANSFER_PASS}
+    ${CHROMA_TRANSFER_SHADER_DIR}/chroma_transfer_${CHROMA_TRANSFER_PASS}.comp
+    chroma_transfer_${CHROMA_TRANSFER_PASS}_spv)
+endforeach()
 embed_shader(tonemap ${TONEMAP_SHADER} tonemap_spv ${TONEMAP_CST_SHADER} ${TONEMAP_LUT_SHADER})
 embed_shader(dcp ${CMAKE_CURRENT_SOURCE_DIR}/develop/render/shaders/dcp.comp dcp_spv)
 set(EMBED_FLAGS_tonemap_video_linear -DRAWR_TONEMAP_OUTPUT_RGBA16F=1 -DRAWR_TONEMAP_VIDEO_MONITOR=1 -DLOCAL_X=8 -DLOCAL_Y=8)

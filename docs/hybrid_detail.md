@@ -1090,3 +1090,29 @@ Donor resolution is the DCG 2x2-cell grid (2040x1536). Full resolution is the 50
 
 So: guided filter = steps 1 and 3. B-spline = step 2 only. If a future reader sees "B-spline" in this plan, it refers to
 the coefficient upsampling, never to the chroma reconstruction.
+
+### Correction after reading the actual merge output (supersedes the CFA steps above)
+
+The steps above described the transfer on a CFA grid reconstructed from a raw Bayer plane. That was wrong for this
+route: `project_cfa_u16.comp` shows the merge output is **RGB RGBA16F**, and it picks `rgb[channelForSite(q)]` per site
+to build the DNG. So the transfer works on RGB directly, and no black/white level enters it — both merges are already
+normalized by their own levels.
+
+Corrected pass (`ChromaTransferGpu` + `chroma_transfer_{cell_donor,cell_full,fit,apply}.comp`):
+
+```
+cell_donor : donor RGB (4080x3072) -> cell (2040x1536): R,G,B = 2x2 mean, Yd = 0.299R+0.587G+0.114B
+cell_full  : full  RGB (8160x6144) -> cell (2040x1536): Yf = 4x4 mean luma        (same sensor area as a donor cell)
+fit        : r = R/Yd, b = B/Yd; guided filter a,b over a 3x3 cell window; store a pre-scaled by Yd/Yf
+apply      : at full res, Y = luma; a_up,b_up = cubic B-spline (4 taps/axis) of the cell coefficients;
+             r_h = a_up*Y + b_r_up, b_h = a_b_up*Y + b_b_up; R = Y*r_h, B = Y*b_h, G = (Y-0.299R-0.114B)/0.587
+             -> output RGBA16F RGB, consumed by the existing CFA projection unchanged
+```
+
+Why `a` is pre-scaled by `Yd/Yf`: the coefficients are fitted against the donor luma and applied against the full
+luma, and the two captures need not share an exposure. Per-cell `Yd/Yf` is the local gain, so no global mean and no
+metadata gain is needed — `a*Yd` and `(a*Yd/Yf)*Yf` are equal by construction.
+
+Status: shaders compile with `glslc --target-env=vulkan1.1`; the C++ module mirrors `HybridDetailGpu`'s Vulkan
+conventions but has **not** been through an Android build yet, and nothing is wired into the capture job (that is
+Stage C).

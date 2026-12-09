@@ -1,0 +1,59 @@
+#version 450
+// Chroma transfer, pass 3: apply the guided filter at full resolution, with the coefficients carried by a separable
+// cubic B-spline (C2, no overshoot at the cell kinks — a bilinear upsample leaves 4x4 steps here).
+//
+//   r_h = a_r_up * Y + b_r_up ,  b_h = a_b_up * Y + b_b_up
+//   R = Y*r_h , B = Y*b_h , G = (Y - 0.299R - 0.114B)/0.587
+//
+// Output is the same RGB RGBA16F the merge produced, so the existing CFA projection picks the site's channel unchanged.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 1, rgba16f) readonly uniform image2D fullRgb;
+layout(set = 0, binding = 4, rgba32f) readonly uniform image2D coeff;   // (a_r, b_r, a_b, b_b) at the cell grid
+layout(set = 0, binding = 5, rgba16f) writeonly uniform image2D outRgb;
+
+layout(push_constant) uniform Parameters {
+    uint cellW;
+    uint cellH;
+    uint fullW;
+    uint fullH;
+}
+p;
+
+void bspline(float t, out float w[4]) {
+    const float t2 = t * t;
+    const float t3 = t2 * t;
+    w[0] = (1.0 - t) * (1.0 - t) * (1.0 - t) / 6.0;
+    w[1] = (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0;
+    w[2] = (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0;
+    w[3] = t3 / 6.0;
+}
+
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= int(p.fullW) || q.y >= int(p.fullH)) return;
+
+    const vec3 rgb = imageLoad(fullRgb, q).rgb;
+    const float Y = max(0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b, 1e-6);
+
+    // Full pixel (q) -> cell coordinate: one cell is four full pixels per axis.
+    const vec2 pos = (vec2(q) + 0.5) / 4.0 - 0.5;
+    const vec2 base = floor(pos);
+    const vec2 frac = pos - base;
+    float wy[4], wx[4];
+    bspline(frac.y, wy);
+    bspline(frac.x, wx);
+
+    vec4 acc = vec4(0.0);
+    for (int ky = 0; ky < 4; ++ky)
+        for (int kx = 0; kx < 4; ++kx) {
+            const ivec2 c = clamp(ivec2(base) + ivec2(kx - 1, ky - 1), ivec2(0),
+                                  ivec2(int(p.cellW) - 1, int(p.cellH) - 1));
+            acc += (wy[ky] * wx[kx]) * imageLoad(coeff, c);
+        }
+
+    const float r = acc.x * Y + acc.y;   // a_r_up * Y + b_r_up
+    const float beta = acc.z * Y + acc.w;  // a_b_up * Y + b_b_up
+    const float gcoef = max(1.0 - 0.299 * r - 0.114 * beta, 1e-3) / 0.587;
+    imageStore(outRgb, q, vec4(Y * r, Y * gcoef, Y * beta, 1.0));
+}

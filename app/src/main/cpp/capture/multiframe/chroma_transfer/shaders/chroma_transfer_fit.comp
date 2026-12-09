@@ -1,0 +1,54 @@
+#version 450
+// Chroma transfer, pass 2: the guided filter, fitted at the donor cell grid (He, Sun & Tang, TPAMI 2013).
+// For each chroma channel p in {r = R/Y, b = B/Y}: a = cov(I,p)/(var(I)+eps), b = mean(p) - a*mean(I), over a 3x3 cell
+// window. The coefficients are stored for two channels at once.
+//
+// The a stored is pre-scaled by the local exposure ratio donor_luma/full_luma, so the apply pass can multiply it by the
+// full-resolution luma directly: a_full = a * (Yd/Yf) makes a*I_donor == a_full*I_full at every cell, which is what lets
+// the two captures have different exposures without any global mean.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 2, rgba32f) readonly uniform image2D donorCell;  // (Rc,Gc,Bc,Yd)
+layout(set = 0, binding = 3, r32f) readonly uniform image2D fullCell;      // (Yf)
+layout(set = 0, binding = 4, rgba32f) writeonly uniform image2D coeff;     // (a_r, b_r, a_b, b_b)
+
+layout(push_constant) uniform Parameters {
+    uint cellW;
+    uint cellH;
+    float eps;
+}
+p;
+
+ivec2 cell(const ivec2 c) { return clamp(c, ivec2(0), ivec2(int(p.cellW) - 1, int(p.cellH) - 1)); }
+
+void main() {
+    ivec2 c0 = ivec2(gl_GlobalInvocationID.xy);
+    if (c0.x >= int(p.cellW) || c0.y >= int(p.cellH)) return;
+
+    float sumI = 0.0, sumII = 0.0, sumR = 0.0, sumB = 0.0, sumIR = 0.0, sumIB = 0.0, n = 0.0;
+    for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx) {
+            const vec4 cellRgb = imageLoad(donorCell, cell(c0 + ivec2(dx, dy)));
+            const float I = cellRgb.a;
+            const float inv = 1.0 / max(I, 1e-6);
+            const float r = cellRgb.r * inv;
+            const float b = cellRgb.b * inv;
+            sumI += I;
+            sumII += I * I;
+            sumR += r;
+            sumB += b;
+            sumIR += I * r;
+            sumIB += I * b;
+            n += 1.0;
+        }
+    const float mI = sumI / n, mII = sumII / n, mR = sumR / n, mB = sumB / n, mIR = sumIR / n, mIB = sumIB / n;
+    const float var = mII - mI * mI;
+    const float aR = (mIR - mI * mR) / (var + p.eps);
+    const float aB = (mIB - mI * mB) / (var + p.eps);
+
+    const vec4 me = imageLoad(donorCell, c0);
+    const float Yd = me.a;
+    const float Yf = imageLoad(fullCell, c0).r;
+    const float gain = Yd / max(Yf, 1e-6);
+    imageStore(coeff, c0, vec4(aR * gain, mR - aR * mI, aB * gain, mB - aB * mI));
+}

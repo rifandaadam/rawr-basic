@@ -1,0 +1,27 @@
+#version 450
+// Chroma transfer, pass 1a: reduce the donor merge (12.5 MP RGB) to the donor cell grid.
+// One cell is a 2x2 block of donor pixels; it stores the block's mean R,G,B and its luma Y = 0.299R+0.587G+0.114B.
+// The chroma ratio r = R/Y, b = B/Y is what the transfer moves, and it is exposure-invariant, so no black/white level
+// enters here — both merges are already normalized by their own levels.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rgba16f) readonly uniform image2D donorRgb;
+layout(set = 0, binding = 2, rgba32f) writeonly uniform image2D donorCell;
+
+layout(push_constant) uniform Parameters {
+    uint cellW;
+    uint cellH;
+}
+p;
+
+void main() {
+    ivec2 c = ivec2(gl_GlobalInvocationID.xy);
+    if (c.x >= int(p.cellW) || c.y >= int(p.cellH)) return;
+    const ivec2 base = c * 2;
+    vec3 sum = vec3(0.0);
+    for (int dy = 0; dy < 2; ++dy)
+        for (int dx = 0; dx < 2; ++dx) sum += imageLoad(donorRgb, base + ivec2(dx, dy)).rgb;
+    const vec3 rgb = sum * 0.25;
+    const float y = max(0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b, 1e-6);
+    imageStore(donorCell, c, vec4(rgb, y));
+}
