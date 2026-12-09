@@ -897,3 +897,196 @@ These cost a day of debugging; a later change must not undo them.
   the code only fails cleanly when the allocation does not fit.
 - **Cost**: N × (bin + HP + stats) grows the detail stage roughly linearly; today the whole injection
   is ~0.9-1.3 s at N = 1 (`MULTIFRAME_HYBRID_DETAIL ms=…`).
+
+## Plan B: reverse route — merge 50 MP with Rexture, take chroma from the Rexture DCG merge
+
+Direction reversed after the DCG route kept bleeding chroma and produced halos/double layers. Instead of injecting
+full-res detail into a 12.5 MP merge, merge the 50 MP frames (detail) and take the chroma from a separate, very clean
+12.5 MP DCG merge. Chroma is donated, not injected; nothing is added back into luma.
+
+```
+Merge A (50 MP, Rexture):
+    base  = sharpest 50 MP frame
+    comps = the other 50 MP frames
+    detailRestore = ON, movingRestore = ON     -> CFA50: maximum detail, chroma still noisy
+
+Merge B (12.5 MP, Rexture):
+    the DCG ring frames only (native 12.5 MP, no binned base, no full-res frames)
+    detailRestore = OFF, movingRestore = OFF   -> CFAdcg: clean chroma donor
+
+Chroma transfer (new pass):
+    Y    = CFA50 luma per site (own channel exact, the other two from its 2x2 cell)
+    r,b  = R/Y and B/Y of CFAdcg at its 2x2-cell resolution (2040x1536)
+    R = Y*r ; B = Y*b ; G = (Y - 0.299R - 0.114B)/0.587, written into each site's own channel
+```
+
+The old `hybrid_detail` stage is **removed** from this route (not kept as a fallback). Rexture for the standard mode
+must not change: the hybrid route gets its own Rexture wiring, the standard merge keeps the current one.
+
+### Why ratios, not differences
+
+`r = R/Y` and `b = B/Y` are exposure-invariant, so no gain is needed. Gains from metadata were proven wrong
+(0.25 and 4.0 both wrong; the correct value was 1.0). A difference `R - Y` would need a matched gain; a ratio does not.
+
+### Measured (Gate 1: grid phase)
+
+50 MP merge vs DCG merge, same scene, high-passed green planes cross-correlated:
+peak at **(dx=0, dy=-1) DCG px**, ncc 0.661; at (0,0) 0.614. The grids are phase-aligned; the 1 px residual is
+hand motion between two separate captures, not a grid offset. So `DCG(x,y) -> 50MP(2x..2x+1, 2y..2y+1)` is valid.
+
+### Measured (single-capture pair, both Rexture + Rexturation)
+
+`RAWR_20261209_122239_945_MF7.dng` (50 MP) and `RAWR_20261209_122227_810_MF7.dng` (12.5 MP DCG), same scene:
+
+| | chroma R·B (rel. green) | chroma abs | green abs | detail/base | dotty |
+|---|---|---|---|---|---|
+| 12.5 MP DCG | 0.54 · 0.49 | 31.7 · 30.0 | 61.6 | 0.568 | 2.26e-07 |
+| 50 MP | 0.94 · 0.88 | 51.4 · 48.1 | 54.5 | 0.623 | 1.73e-07 |
+
+The DCG donor's chroma is **1.57x cleaner in absolute terms** and 1.74x cleaner relative to its own luma. 50 MP keeps
+more detail even with Rexturation on (0.623 vs 0.568). Exposure is not identical (ISO 320 vs 355, aePostGain 1.0665 vs
+1.0), so the exposure-invariant chroma/green ratio is the basis for the claim, not the absolute sigma.
+
+### Measured (Gate 2: chroma transfer prototype, numpy, `tmp/ui/gate2_*.py`)
+
+Prototype applies the transfer above with a bilinear upsample of the donor chromaticity.
+
+| | chroma/green |
+|---|---|
+| 50 MP before | 0.87x |
+| 50 MP after transfer | **0.59x** |
+| 12.5 MP DCG donor | 0.54x |
+
+Per-CFA-phase means after the transfer: R 0.992x, G 1.003x, B 0.993x — colour and brightness preserved within 1 %.
+Luma high-pass variance ratio 0.988, green 0.992, luma mean identical — detail is kept.
+
+Two defects the prototype exposes, both to fix in the real pass:
+
+1. **4x4 grid blockiness**: chroma steps on the cell boundaries are 1.13-1.18x the off-grid steps. The donor's chroma
+   resolution is 2040x1536 while the 50 MP cell grid is 4080x3072, so a plain bilinear upsample leaves visible steps.
+   A luma-guided joint-bilateral upsample removes them in principle but the simple version tested here did not (1.13x
+   both) and slightly sharpened edges (1.07-1.14x on real luma edges) — needs a better guided filter, or transfer at
+   cell resolution and upsample the *resulting* chroma with edge awareness.
+2. **Some colour-edge softening**: on real luma edges (top 1 % gradient) chroma step R 0.85x, B 0.97x. Mild, but it is
+   the cost of donor resolution 2x coarser; acceptable only if the eye does not see it.
+
+### Open decisions (settled)
+
+- `detailRestore` in Merge A: **ON** (measured 0.623x detail with it on; keep the existing step bound).
+- Old `hybrid_detail` stage in this route: **removed**, not a fallback.
+- Merge B: **DCG ring frames only** (no binned base, no full-res frames).
+- Standard-mode Rexture: **unchanged**; the hybrid route gets separate wiring.
+
+### Next step
+
+Implement the chroma transfer as a real pass after Merge A/B, at cell resolution, with an edge-aware upsample that does
+not leave 4x4 steps. Re-measure with `tmp/ui/gate2_*.py` equivalents on the real DNG before judging by eye.
+
+### Gate 2 result — B-spline reconstruction is the fix (prototype verified)
+
+The 4x4 blockiness reported earlier was in the *reconstruction kernel*, not in the combination with luma. Measured on the
+upsampled chroma plane alone (control: the piecewise-constant donor reads exactly 1.00):
+
+| kernel | blockiness (50 MP cell grid) |
+|---|---|
+| bilinear | 1.21 |
+| Catmull-Rom cubic | 1.33 (overshoots at the cell kinks) |
+| Gaussian-preblurred donor, sigma 1.0 cell | 1.11 |
+| **cubic B-spline (C2, no overshoot)** | **1.00** |
+
+Chosen: **cubic B-spline** (`tmp/ui/gate2_kernel.py::bspline_weights`, applied separably). It is C2 and non-negative, so
+it cannot ring at the donor-cell boundaries the way Catmull-Rom does.
+
+Final consolidated run (`tmp/ui/gate2_report.py`) on the single-capture Rexture pair:
+
+| metric | before | after (B-spline) |
+|---|---|---|
+| chroma R/G · B/G | 0.87 · 0.88 | **0.51 · 0.57** |
+| chroma absolute | 1.0e-3 | 6e-4 |
+| blockiness | 0.86 | **1.00** |
+| luma detail (high-pass var) | 3.62e-6 | 3.57e-6 (**0.986x**) |
+| luma mean | 0.089119 | 0.089117 |
+| phase means R · G · B | 1.0 | 0.992 · 1.003 · 0.993 |
+| colour-edge chroma step (real edges) | 1.0 | R 0.83 · B 0.95 |
+
+Every gate is met: chroma roughly halves (to the donor's own 0.54/0.49), the 4x4 grid is gone, luma detail and brightness
+are preserved within 1.5 %, and colour edges lose at most 17 % of their step height — the inherent cost of a donor whose
+chroma resolution is 2x coarser, and the one thing left to judge by eye on a real DNG.
+
+The shader implementation should reconstruct the donor chromaticity with this same separable cubic B-spline (4 taps per
+axis), not bilinear.
+
+### Gate 3: classic guided filter beats the B-spline (prototype verified)
+
+Sources, confirmed by reading the code: `Dhr-Lqq/DeepGuidedFilter` is an exact fork of the official
+`wuhuikai/DeepGuidedFilter`. That repo *does* contain the classic, non-learnable guided filter
+(`GuidedFilteringLayer/GuidedFilter_PyTorch/guided_filter_pytorch/guided_filter.py`, class `GuidedFilter`), but in PyTorch.
+The authoritative references are **He, Sun & Tang, "Guided Image Filtering", TPAMI 2013** (the filter) and
+**Kopf et al., "Joint Bilateral Upsampling", TOG 2007**; the 2018 paper itself is the *trainable* FCN layer, which does not
+apply here (no network to train, deterministic pipeline). The equations were re-implemented in numpy
+(`tmp/ui/gate3_guided.py`) from He 2013, not ported from the PyTorch module.
+
+The one deliberate deviation from the repo: its `FastGuidedFilter` up-samples the coefficients `a, b` with bilinear
+`F.interpolate`, which we measured to leave 4x4 steps. Here the coefficients are up-sampled with the cubic B-spline.
+Guides are normalised by their own mean so the two captures' exposure difference does not enter the linear model.
+
+Result on the single-capture Rexture pair (`tmp/ui/gate3_control.py`), all measured identically:
+
+| method | chroma/G | blockiness | edge R | edge B |
+|---|---|---|---|---|
+| B-spline (previous best) | 0.54 | 1.00 | 0.83 | 0.95 |
+| box-blur r=1 + B-spline (control) | 0.50 | 0.95 | 0.82 | 0.93 |
+| **guided filter r=1** | **0.43** | **0.94** | **0.88** | **1.03** |
+| guided filter r=2 | 0.39 | 0.94 | 0.88 | 1.00 |
+
+The control matters: a plain box-blur gets chroma down to 0.50 but *degrades* edges (0.82). The guided filter gets chroma
+lower still (0.43) while *sharpening* edges (0.88 / 1.03). That is the piecewise-smoothing behaviour the theory promises,
+and it is why the guided filter is not just "more blur".
+
+Halo check: an amplified |guided − B-spline| difference showed no seam along edges (mean 1.7e-4, p99.9 1.7e-3), and the
+signed-residual sign-flip rate at strong edges is 0.53 — indistinguishable from chance, i.e. no systematic halo. A local
+linear model fitted *across* an edge is the classic halo source; here it does not materialise at r=1.
+
+Joint bilateral (Kopf 2007) was also tried and is **not** the answer: even after fixing a gather-indexing bug it either
+smooths too much or, at tight range sigma, produces large edge artifacts (edge R > 1.5). It is dropped.
+
+Decision: use the **guided filter r=1, eps=1e-4**, coefficients up-sampled with the cubic B-spline. It dominates the
+B-spline on every metric. chroma/G 0.43 is *below* the donor's own 0.54 because the filter smooths flat chroma hard while
+keeping edges — measured, not assumed.
+
+### The pass, precisely (do not confuse the filter with the upsampler)
+
+The apply step is the **guided filter's local linear model**, evaluated at full resolution. The B-spline is only the
+upsampler for the two coefficients; it never touches chroma directly.
+
+Donor resolution is the DCG 2x2-cell grid (2040x1536). Full resolution is the 50 MP pixel grid (8160x6144).
+
+```
+1. FIT, at donor resolution, per chroma channel c in {r=R/Y, b=B/Y}:
+     I  = normalised donor luma            (mean 1)
+     p  = donor chroma channel             (r or b)
+     mu_I   = box_mean(I,   r=1)
+     mu_p   = box_mean(p,   r=1)
+     cov    = box_mean(I*p, r=1) - mu_I*mu_p
+     var    = box_mean(I*I, r=1) - mu_I*mu_I
+     a      = cov / (var + eps)            (eps = 1e-4)
+     b      = mu_p - a*mu_I
+     a_s    = box_mean(a,   r=1)           (standard guided-filter coefficient smoothing)
+     b_s    = box_mean(b,   r=1)
+   Box means are integral-image (O(1) per pixel), two of them (for a and b, both derived from the same mean/cov passes).
+
+2. UPSAMPLE, coefficients only, to the 50 MP grid:
+     a_h = cubic_bspline(a_s, 4x)
+     b_h = cubic_bspline(b_s, 4x)
+
+3. APPLY, guided-filter linear model at full resolution:
+     chroma_h = a_h * luma50_normalised + b_h
+   This is the guided filter output. No B-spline is applied to chroma_h itself.
+
+4. RECONSTRUCT CFA, per site (unchanged from Plan B):
+     R = Y50 * r_h ,  B = Y50 * b_h ,  G = (Y50 - 0.299R - 0.114B)/0.587
+     written into the site's own channel.
+```
+
+So: guided filter = steps 1 and 3. B-spline = step 2 only. If a future reader sees "B-spline" in this plan, it refers to
+the coefficient upsampling, never to the chroma reconstruction.
