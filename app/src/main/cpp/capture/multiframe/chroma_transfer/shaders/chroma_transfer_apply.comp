@@ -11,12 +11,14 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 1, rgba16f) readonly uniform image2D fullRgb;
 layout(set = 0, binding = 4, rgba32f) readonly uniform image2D coeff;   // (a_r, b_r, a_b, b_b) at the cell grid
 layout(set = 0, binding = 5, rgba16f) writeonly uniform image2D outRgb;
+layout(set = 0, binding = 6, r16f) readonly uniform image2D supportImg;  // donor per-cell support
 
 layout(push_constant) uniform Parameters {
     uint cellW;
     uint cellH;
     uint fullW;
     uint fullH;
+    uint gate;  // 1: keep Merge A's own chroma where the donor has no companion support
 }
 p;
 
@@ -54,6 +56,17 @@ void main() {
 
     const float r = acc.x * Y + acc.y;   // a_r_up * Y + b_r_up
     const float beta = acc.z * Y + acc.w;  // a_b_up * Y + b_b_up
-    const float gcoef = max(1.0 - 0.299 * r - 0.114 * beta, 1e-3) / 0.587;
-    imageStore(outRgb, q, vec4(Y * r, Y * gcoef, Y * beta, 1.0));
+    float rOut = r;
+    float bOut = beta;
+    if (p.gate != 0u) {
+        // No companion covered this donor cell (e.g. the anchored donor's border): keep the full-size merge's own chroma
+        // there instead of the single-frame donor noise/hot pixels the transfer would otherwise spread 4x4.
+        const ivec2 c = clamp(q / 4, ivec2(0), imageSize(supportImg) - 1);
+        if (imageLoad(supportImg, c).x < 0.5) {
+            rOut = rgb.r / Y;
+            bOut = rgb.b / Y;
+        }
+    }
+    const float gcoef = max(1.0 - 0.299 * rOut - 0.114 * bOut, 1e-3) / 0.587;
+    imageStore(outRgb, q, vec4(Y * rOut, Y * gcoef, Y * bOut, 1.0));
 }

@@ -784,11 +784,23 @@ void MfsrCaptureJob::runStages(Published& published) {
                 const bool transferOn = !(__system_property_get("debug.rawr.chroma_transfer", transferValue) > 0 &&
                                           std::strcmp(transferValue, "0") == 0);
                 rawr::vk::OwnedImage donor{};
+                rawr::vk::OwnedImage supportCopy{};
+                VkImageView supportView = VK_NULL_HANDLE;
+                const std::uint32_t supW = mergeResult->supportExtent.width;
+                const std::uint32_t supH = mergeResult->supportExtent.height;
                 if (transferOn) {
                 // Copy Merge B's output out of the arena before the 50 MP re-init frees it.
                 donor = rawr::vk::createOwnedImage(
                     ctx.vulkan.physicalDevice(), ctx.vulkan.device(), donorW, donorH, VK_FORMAT_R16G16B16A16_SFLOAT,
                     VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+                // Donor support (cell grid, r16f): copied out too, so the transfer can keep Merge A's chroma where the
+                // donor had no companion coverage (the anchor-only border).
+                if (mergeResult->supportView != VK_NULL_HANDLE && supW && supH) {
+                    supportCopy = rawr::vk::createOwnedImage(
+                        ctx.vulkan.physicalDevice(), ctx.vulkan.device(), supW, supH, VK_FORMAT_R16_SFLOAT,
+                        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+                    supportView = supportCopy.view;
+                }
                 {
                     VkCommandPoolCreateInfo pci{};
                     pci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -833,6 +845,29 @@ void MfsrCaptureJob::runStages(Published& published) {
                     after.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
                     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0,
                                          nullptr, 0, nullptr, 1, &after);
+                    if (supportView != VK_NULL_HANDLE) {
+                        VkImageMemoryBarrier sb[2]{};
+                        for (auto& b : sb) {
+                            b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                            b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+                            b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                            b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                        }
+                        sb[0].oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+                        sb[0].image = mergeResult->supportImage;
+                        sb[0].srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+                        sb[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+                        sb[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                        sb[1].image = supportCopy.image;
+                        sb[1].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
+                                             nullptr, 0, nullptr, 2, sb);
+                        rawr::vk::recordImageCopy(cmd, mergeResult->supportImage, supportCopy.image, supW, supH);
+                        VkImageMemoryBarrier sa = after;
+                        sa.image = supportCopy.image;
+                        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                             0, 0, nullptr, 0, nullptr, 1, &sa);
+                    }
                     vkCheck(vkEndCommandBuffer(cmd), "chroma copy end");
                     VkFenceCreateInfo fci{};
                     fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
@@ -895,6 +930,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                     tp.fullWidth = fullW;
                     tp.fullHeight = fullH;
                     tp.eps = 1e-4f;
+                    tp.supportView = supportView;
                     const bool ok = transfer.run(donor.image, donor.view, resA.output, resA.outputView, tp, &tr);
                     if (!ok) throw std::runtime_error("chroma_transfer_failed");
                 }
@@ -913,6 +949,9 @@ void MfsrCaptureJob::runStages(Published& published) {
                                          : outputAdapter.projectMerged(resA.output, resA.outputView, proj);
                 if (transferOn) transfer.releaseOutput();
                 transfer.reset();
+                // The donor copies are only needed by the transfer.
+                rawr::vk::destroyOwnedImage(ctx.vulkan.device(), donor);
+                if (supportCopy.image != VK_NULL_HANDLE) rawr::vk::destroyOwnedImage(ctx.vulkan.device(), supportCopy);
 
                 detailFrame = std::make_shared<rawrcam::imaging::RawSnapshot>();
                 detailFrame->requestId = requestId;

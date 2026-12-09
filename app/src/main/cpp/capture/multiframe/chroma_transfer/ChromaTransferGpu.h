@@ -19,6 +19,9 @@ struct Params {
     std::uint32_t fullWidth = 0;    // 8160x6144 (full-size merge), must be 2x the donor per axis
     std::uint32_t fullHeight = 0;
     float eps = 1e-4f;              // guided-filter regularisation
+    // Donor support map (r16f, the cell grid): where it is ~0 no companion covered the donor, so the transfer keeps the
+    // full-size merge's own chroma there instead of the donor's (the anchored donor's border). Null: no gating.
+    VkImageView supportView = VK_NULL_HANDLE;
 };
 
 struct Result {
@@ -85,6 +88,7 @@ class ChromaTransferGpu final {
                 outView_ = VK_NULL_HANDLE;
 
     std::uint32_t cellW_ = 0, cellH_ = 0, fullW_ = 0, fullH_ = 0;
+    VkImageView supportView_ = VK_NULL_HANDLE;
     bool layoutsReady_ = false;  // owned images are past UNDEFINED
 };
 

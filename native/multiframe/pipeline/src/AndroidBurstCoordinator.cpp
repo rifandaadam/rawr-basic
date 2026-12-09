@@ -741,6 +741,12 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
     result.outputView = out.view;
     result.outputFormat = out.format;
     result.outputExtent = out.extent;
+    {
+        const auto& support = arena_.image("rx_support");
+        result.supportImage = support.image;
+        result.supportView = support.view;
+        result.supportExtent = support.extent;
+    }
     result.physicalImageBytes = arena_.physicalImageBytes();
     result.physicalBufferBytes = arena_.physicalBufferBytes();
     result.submissionCount = 1u + companions;

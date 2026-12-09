@@ -65,6 +65,12 @@ struct BurstRunResult {
     // output) for the 16-bit merged DNG projection. HDR+ Quality only (null for Rexture).
     VkImage cfaImage = VK_NULL_HANDLE;
     VkImageView cfaView = VK_NULL_HANDLE;
+    // Rexture only: per-pixel support (sum of robustness over the burst), half resolution = the CFA cell grid. Null when
+    // the run did not produce one. The chroma transfer falls back to the base where this is ~0 (regions no companion
+    // covered, e.g. the anchor-only border of an anchored run).
+    VkImage supportImage = VK_NULL_HANDLE;
+    VkImageView supportView = VK_NULL_HANDLE;
+    Extent2D supportExtent{};
     // Set when estimateNoiseFromBurst produced the profile this run merged with.
     bool noiseEstimated = false;
     rawr::raw_merge_common::CfaNoiseProfile estimatedNoise{};

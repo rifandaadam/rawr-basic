@@ -14,7 +14,7 @@
 namespace rawrcam::capture::multiframe::chroma_transfer {
 namespace {
 constexpr std::uint32_t kLocal = 8;
-constexpr std::uint32_t kPushBytes = 16;  // longest push block (cell_full / apply); the range covers all passes
+constexpr std::uint32_t kPushBytes = 20;  // longest push block (cell_full / apply); the range covers all passes
 
 void check(VkResult result, const char* operation) {
     if (result != VK_SUCCESS) throw std::runtime_error(std::string(operation) + " VkResult=" + std::to_string(result));
@@ -29,6 +29,13 @@ struct CellFullPush {
     std::uint32_t cellH;
     std::uint32_t fullW;
     std::uint32_t fullH;
+};
+struct ApplyPush {
+    std::uint32_t cellW;
+    std::uint32_t cellH;
+    std::uint32_t fullW;
+    std::uint32_t fullH;
+    std::uint32_t gate;  // 1: use Merge A's chroma where the donor support is ~0
 };
 struct FitPush {
     std::uint32_t cellW;
@@ -103,7 +110,7 @@ void ChromaTransferGpu::initialize(VkPhysicalDevice physical, VkDevice device, s
     submit_ = std::move(submit);
 
     VkDescriptorSetLayoutBinding bindings[6]{};
-    for (std::uint32_t i = 0; i < 6; ++i) {
+    for (std::uint32_t i = 0; i < 7; ++i) {
         bindings[i].binding = i;
         bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
         bindings[i].descriptorCount = 1;
@@ -111,7 +118,7 @@ void ChromaTransferGpu::initialize(VkPhysicalDevice physical, VkDevice device, s
     }
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutInfo.bindingCount = 6;
+    layoutInfo.bindingCount = 7;
     layoutInfo.pBindings = bindings;
     check(vkCreateDescriptorSetLayout(device_, &layoutInfo, nullptr, &descriptorLayout_), "chroma transfer layout");
 
@@ -152,7 +159,7 @@ void ChromaTransferGpu::initialize(VkPhysicalDevice physical, VkDevice device, s
     makePipeline(chroma_transfer_fit_spv, chroma_transfer_fit_spv_size, &fitPipeline_);
     makePipeline(chroma_transfer_apply_spv, chroma_transfer_apply_spv_size, &applyPipeline_);
 
-    VkDescriptorPoolSize poolSizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 6}};
+    VkDescriptorPoolSize poolSizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 7}};
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     poolInfo.maxSets = 1;
@@ -219,10 +226,11 @@ bool ChromaTransferGpu::ensureResources(const Params& params) {
 }
 
 void ChromaTransferGpu::bindDescriptors(VkImageView donorView, VkImageView fullView) {
-    const VkImageView views[6] = {donorView, fullView, donorCellView_, fullCellView_, coeffView_, outView_};
-    VkDescriptorImageInfo infos[6]{};
-    VkWriteDescriptorSet writes[6]{};
-    for (std::uint32_t i = 0; i < 6; ++i) {
+    const VkImageView supportView = supportView_ ? supportView_ : donorCellView_;
+    const VkImageView views[7] = {donorView, fullView, donorCellView_, fullCellView_, coeffView_, outView_, supportView};
+    VkDescriptorImageInfo infos[7]{};
+    VkWriteDescriptorSet writes[7]{};
+    for (std::uint32_t i = 0; i < 7; ++i) {
         infos[i].imageView = views[i];
         infos[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
         writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -232,7 +240,7 @@ void ChromaTransferGpu::bindDescriptors(VkImageView donorView, VkImageView fullV
         writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
         writes[i].pImageInfo = &infos[i];
     }
-    vkUpdateDescriptorSets(device_, 6, writes, 0, nullptr);
+    vkUpdateDescriptorSets(device_, 7, writes, 0, nullptr);
 }
 
 void ChromaTransferGpu::barrier(VkAccessFlags src, VkAccessFlags dst, VkPipelineStageFlags srcStage,
@@ -311,7 +319,7 @@ void ChromaTransferGpu::record(VkImageView donorView, VkImageView fullView, cons
 
     // Pass 3: apply at full resolution.
     vkCmdBindPipeline(command_, VK_PIPELINE_BIND_POINT_COMPUTE, applyPipeline_);
-    CellFullPush ap{cellW, cellH, fullW_, fullH_};
+    ApplyPush ap{cellW, cellH, fullW_, fullH_, supportView_ ? 1u : 0u};
     vkCmdPushConstants(command_, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ap), &ap);
     vkCmdDispatch(command_, groups(fullW_), groups(fullH_), 1);
     // Make the result visible to the caller's projection pass.
@@ -325,6 +333,7 @@ bool ChromaTransferGpu::run(VkImage donorRgb, VkImageView donorView, VkImage ful
     (void)fullRgb;
     if (result) *result = Result{};
     if (!device_ || !submit_) return false;
+    supportView_ = params.supportView;
     if (!ensureResources(params)) return false;
     try {
         bindDescriptors(donorView, fullView);
