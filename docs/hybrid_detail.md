@@ -753,6 +753,21 @@ most pixels to the black level (median at black, 1 % at the floor, detail 1.8e-0
 route needs the merged image rescaled to the base's normalized range before the injection can add detail to it. That is
 the next step if the chroma path is to be pursued.
 
+### Halos at edges: the fit must start from the merge, not from zero
+
+The first version started the Jacobi iteration from z = 0 and stored `z - G z`. Rexturation's `rx_fit.comp` does
+something different and this is why: it takes **one** step from the guide (`z0` = the merged luma) and adds only the
+step's change (`g - z0`). Starting from zero makes the field carry the whole edge, and keeping `z - G z` then leaves a
+two-sided ring at every strong edge. That is the halo.
+
+`hybrid_detail_solve.comp` now mirrors rx_fit: one over-relaxed step from `z0 = merged luma`, storing only the step,
+with rx_fit's `clipFade` (the step fades within 2 px of a near-clipped luma, where the fit is badly conditioned and
+rings along the edge). The pipeline runs one solve submission instead of two.
+
+Honest note on measurement: a script that looks for overshoot at strong horizontal edges (`tmp/ui/halo_check.py`) was
+written for this, but it reads 73 % on the **base DNG**, which has no injection at all - it is measuring texture, not
+halos. It is not evidence, and the halo judgement here is visual.
+
 ### What changes vs today
 
 | | today | plan |

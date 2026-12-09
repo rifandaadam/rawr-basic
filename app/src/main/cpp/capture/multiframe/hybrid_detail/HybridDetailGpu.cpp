@@ -749,19 +749,8 @@ bool HybridDetailGpu::run(const std::vector<FrameRef>& frames, const Params& par
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, motionA_);
         submitAndWait();
 
-        // Solve z: two over-relaxed Jacobi steps. The first starts from z = 0 and writes the scratch; the second reads the
-        // scratch and writes the final field back into hp_, which the apply pass reads. firstPass rides the UBO, so the
-        // two steps are separate submissions.
-        const auto setFirstPass = [&](bool first) {
-            if (supportInfoMapped_)
-                static_cast<SupportInfoBlock*>(supportInfoMapped_)->firstPass = first ? 1u : 0u;
-        };
-        setFirstPass(true);
-        beginCommand();
-        bindDescriptors(mergedView);
-        dispatch(solvePipeline_, groupsBaseX, groupsBaseY, push);
-        submitAndWait();
-        setFirstPass(false);
+        // Solve: one over-relaxed Jacobi step from the guide (the merged luma), as rx_fit does. It reads the residual b
+        // that hp.comp left in hp_ and writes the step back into hp_, which the apply pass adds.
         beginCommand();
         bindDescriptors(mergedView);
         dispatch(solvePipeline_, groupsBaseX, groupsBaseY, push);

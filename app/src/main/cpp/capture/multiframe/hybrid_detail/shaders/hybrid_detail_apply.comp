@@ -35,13 +35,18 @@ void main() {
     //    applies exactly this (kStepBoundRel = 0.12 plus 4 sigma): an unbounded step overshoots at steep edges on every
     //    other pixel, which is the row-of-dots artefact.
     const float support = companionSupportAt(q);
-    const float limit = max(supInfo.boundRel * max(merged, 0.0) + 2.0 * supInfo.noiseSd, 1.0e-6);
+    // The bound is relative to the pixel's own value and a few noise SDs, and it may never add more than half the value
+    // again: without that second term a large noiseSd (or a rescaled merged image) let the step exceed the signal itself
+    // and the output clipped.
+    const float value = max(merged, 0.0);
+    const float limit =
+        max(min(supInfo.boundRel * value + 2.0 * supInfo.noiseSd, 0.5 * value + 2.0 * supInfo.noiseSd), 1.0e-6);
     const float bounded = clamp(alpha * z * support, -limit, limit);
-    const float value = clamp(merged + bounded, 0.0, 1.0);
+    const float result = clamp(merged + bounded, 0.0, 1.0);
 
     const float black = p.black[sitePhase(q)];
     const float range = max(1.0, p.white - black);
-    precise float code = fma(value, range, black) * p.codeScale;
+    precise float code = fma(result, range, black) * p.codeScale;
     const uint packed = uint(roundEven(clamp(code + tpdf(q), 0.0, 65535.0)));
     imageStore(outStrip, local, uvec4(packed, 0u, 0u, 0u));
 }

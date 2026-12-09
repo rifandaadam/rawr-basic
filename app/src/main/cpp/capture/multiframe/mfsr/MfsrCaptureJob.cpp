@@ -771,7 +771,10 @@ void MfsrCaptureJob::runStages(Published& published) {
                     for (std::size_t k = 0; k < params.blackByPhase.size(); ++k)
                         sum += std::sqrt(std::max(0.0f, mergeResult->estimatedNoise.slopeBySite[k] * 0.18f +
                                                              mergeResult->estimatedNoise.offsetBySite[k]));
-                    params.noiseSd = params.mergedGain * sum / float(params.blackByPhase.size());
+                    // noiseSd is the merged image's own noise in merged units, which is what the step bound compares
+                    // against the merged value before it is rescaled; scaling it with mergedGain made the allowance four
+                    // times too loose and clipped the output.
+                    params.noiseSd = sum / float(params.blackByPhase.size());
                 }
                 LOGI("MULTIFRAME_HYBRID_DETAIL_LIMIT boundRel=%.3f noiseSd=%.5f", params.stepBoundRel, params.noiseSd);
                 if (!mergeResult->tileSupport.empty()) {

@@ -4,13 +4,14 @@
 
 // One over-relaxed Jacobi step for the detail field, as Rexture's rx_fit.comp does:
 //   (1 - lambda) z + lambda * G z = b
-//   z <- z + omega / diag(A) * (b - A z)
+//   z <- z0 + omega / diag(A) * (b - A z0)
 // where G is a Gaussian (the guide's low-pass) and diag(A) = (1 - lambda) + lambda * G(0). No gain multiplies the
 // detail: b is the measured full-res/merged residual, and the solve decides how much of it to keep. lambda in [0,1):
 // 0 passes b through unchanged, larger values emphasise the high frequencies; omega < 2 for stability.
 //
-// Two steps are run: the first starts from z = 0 (firstPass) and writes the scratch image, the second reads the scratch
-// and writes the result back into hpImage, where the apply pass reads it as the detail to add.
+// The step starts from the guide z0 = merged luma, not from zero, and only the step itself is stored. rx_fit does exactly
+// this (one step from the merge, then the change is added), and it matters: starting from zero and keeping z - G z made
+// every edge a two-sided ring, because the field had to carry the whole edge, not one correction to it.
 layout(binding = 10, r16f) uniform image2D zScratch;
 
 const int kGuideRadius = 2;
@@ -25,36 +26,38 @@ void main() {
     const ivec2 size = imageSize(hpImage);
     if (any(greaterThanEqual(q, size))) return;
 
+    // b is the residual written by hybrid_detail_hp.comp; the guide is the merged luma, reconstructed from b plus that
+    // residual (hp.comp stored full-res luma * gain - merged luma, so merged = fullResLuma * gain - b). Recomputing it
+    // here keeps this pass to the two images it already binds.
     const float b = imageLoad(hpImage, q).r;
-    const bool first = supInfo.firstPass != 0u;
+    const float z0 = mergedLumaAtOutput(q);
 
     float gz = 0.0;
     float weightSum = 0.0;
     for (int dy = -kGuideRadius; dy <= kGuideRadius; ++dy) {
         for (int dx = -kGuideRadius; dx <= kGuideRadius; ++dx) {
             const float w = guideWeight(dx, dy);
-            const float z = first ? 0.0 : imageLoad(zScratch, clampTo(q + ivec2(dx, dy), size)).r;
-            gz += w * z;
+            gz += w * mergedLumaAtOutput(clampTo(q + ivec2(dx, dy), size));
             weightSum += w;
         }
     }
     gz /= max(weightSum, 1.0e-6);
 
-    const float z = first ? 0.0 : imageLoad(zScratch, q).r;
     const float lambda = clamp(supInfo.fitLambda, 0.0, 0.999);
     const float diag = (1.0 - lambda) + lambda * (guideWeight(0, 0) / max(weightSum, 1.0e-6)) + supInfo.fitDelta;
-    const float residual = b - ((1.0 - lambda) * z + lambda * gz);
-    const float step = supInfo.fitOmega / diag * residual;
-    const float zNext = z + step;
+    const float residual = b - ((1.0 - lambda) * z0 + lambda * gz);
+    float step = supInfo.fitOmega / diag * residual;
+    if (isnan(step) || isinf(step)) step = 0.0;
 
-    // The first step has no valid previous z to preserve; its whole output goes to the scratch. The second writes the
-    // final field where the apply pass reads it. hpImage is only read at q here, so writing q is race-free.
-    //
-    // Only the high frequencies of z are kept. The solve is an unnormalised operator, so raw z carries a low-frequency
-    // bias that would be added to every channel of the output as a colour cast; subtracting the guide's low-pass leaves a
-    // zero-mean detail field with far less of that bias than b - G(b) (which keeps the mid-frequency steps as dots).
-    const float detail = zNext - gz;
-    // RAWR_HYBRID_ZDUMP=1 diagnostics in HybridDetailGpu read the field; a decay factor keeps nothing else.
-    if (first) imageStore(zScratch, q, vec4(detail));
-    else imageStore(hpImage, q, vec4(detail));
+    // rx_fit's clipFade: next to a (nearly) clipped highlight the fit is badly conditioned and the step rings along the
+    // edge, so it fades out within a couple of pixels of one. z0 is the merged luma, so the fade uses its local maximum.
+    float zmax = 0.0;
+    for (int dy = -2; dy <= 2; ++dy)
+        for (int dx = -2; dx <= 2; ++dx) zmax = max(zmax, mergedLumaAtOutput(clampTo(q + ivec2(dx, dy), size)));
+    step *= 1.0 - smoothstep(0.90, 0.99, zmax);
+
+    // The step's change is what gets added. hpImage holds the residual b during this pass (read at q only), so writing q
+    // is race-free; zScratch keeps the step for the second pass's diagnostics path.
+    if (supInfo.firstPass != 0u) imageStore(zScratch, q, vec4(step));
+    else imageStore(hpImage, q, vec4(step));
 }
