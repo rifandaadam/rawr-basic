@@ -23,6 +23,11 @@ struct Config {
     // burst itself (reference vs neighbouring frame, flat static blocks).
     // Falls back to the configured profile when the fit is not usable.
     bool estimateNoiseFromBurst = false;
+    // A burst that mixes capture modes (the hybrid DCG route: a binned full-size base against DCG ring frames). Only then
+    // do the HDR+ Quality steps that exist for that mismatch run: the per-site noise model, the per-companion code-space
+    // scale and the pair affine registration of the burst fit. false keeps the merge exactly as it was for same-mode
+    // bursts, so the standard HDR+ Quality output does not depend on the hybrid work.
+    bool mixedModeBurst = false;
     // Sensor-reported hot/defective pixels, flat [x0, y0, x1, y1, ...] in RAW
     // pixels (Camera2 STATISTICS_HOT_PIXEL_MAP). Concealed in every frame
     // right after normalization; empty disables the pass.

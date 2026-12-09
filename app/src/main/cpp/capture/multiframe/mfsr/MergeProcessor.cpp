@@ -16,6 +16,9 @@ rawr::raw_gpu_pipeline::BurstRunResult MergeProcessor::run(
     rawr::raw_merge_common::Config mergeConfig{};
     mergeConfig.cfa = static_cast<rawr::raw_merge_common::CfaPattern>(cfa);
     mergeConfig.estimateNoiseFromBurst = true;
+    // The hybrid DCG route is the only burst that mixes capture modes, and the only one that needs the HDR+ Quality steps
+    // written for that mismatch. Same-mode bursts keep the standard merge unchanged.
+    mergeConfig.mixedModeBurst = burst.hybridSupport;
     mergeConfig.hotPixels = burst.referenceMetadata.hotPixelMap;
     auto stageSink = rawrcam::capture::multiframe::makeTraceStageSink();
     // One Rexture window holds ~72 bytes of arena per pixel. The job splits larger frames into strips of at most

@@ -394,10 +394,19 @@ bool AndroidBurstCoordinator::estimateNoiseFromBurst(const std::vector<BurstFram
         pc.width = std::int32_t(width_);
         pc.height = std::int32_t(height_);
         pc.blocksX = std::int32_t(blocksX);
-        // Exposure first: AE may still be settling, and a pure exposure ratio is known from metadata, so it never needs
-        // the second pass. This is what the merge already does to its companions (exposureGain).
-        const float exposure = exposureGain(frames, ref, neighbour);
-        for (std::size_t s = 0; s < 4u; ++s) pc.neighbourGain[s] = exposure;
+        // Exposure and pair registration: hybrid DCG burst only. A same-mode burst measures noise on two frames of one
+        // transfer curve, so the difference is noise already and the original single pass is what it used.
+        if (merge_.mixedModeBurst) {
+            // Exposure first: AE may still be settling, and a pure exposure ratio is known from metadata, so it never
+            // needs the second pass. This is what the merge already does to its companions (exposureGain).
+            const float exposure = exposureGain(frames, ref, neighbour);
+            for (std::size_t s = 0; s < 4u; ++s) pc.neighbourGain[s] = exposure;
+        } else {
+            for (std::size_t s = 0; s < 4u; ++s) {
+                pc.neighbourGain[s] = 1.0f;
+                pc.neighbourOffset[s] = 0.0f;
+            }
+        }
         const auto runPass = [&] {
             const auto timing = executeChunk(2u, neighbour, 2u, [&] {
                 timestamp(0u);
@@ -416,20 +425,22 @@ bool AndroidBurstCoordinator::estimateNoiseFromBurst(const std::vector<BurstFram
             timings.noiseEstimateMs += timing.second.empty() ? timing.first : timing.second.front();
         };
         runPass();
-        // Bandwidth is symmetric, the transfer curves are not: a hybrid burst puts a mode-1 base opposite a mode-6
-        // companion, whose DCG knee is not an exposure ratio, so part of the measured "difference" is signal. Register
-        // the pair on its flat blocks and redo the pass with the residual affine, so the difference is noise again.
-        // Same-mode bursts fit an identity and keep the single pass.
-        const PairAffine affine = fitPairAffine(static_cast<const float*>(noiseStats_.mapped), blocksX * blocksY);
+        // Hybrid DCG burst only: bandwidth is symmetric but the transfer curves are not — a mode-1 base opposite a
+        // mode-6 companion has a DCG knee that is not an exposure ratio, so part of the measured "difference" is signal.
+        // Register the pair on its flat blocks and redo the pass with the residual affine, so the difference is noise
+        // again. A same-mode burst keeps the original single pass.
         bool registered = false;
-        for (std::uint32_t s = 0; s < 4u; ++s) {
-            if (!affine.fitted[s]) continue;
-            if (std::fabs(affine.gain[s] - 1.0f) < 1.0e-3f && std::fabs(affine.offset[s]) < 1.0e-5f) continue;
-            pc.neighbourGain[s] = exposure * affine.gain[s];
-            pc.neighbourOffset[s] = affine.offset[s];
-            registered = true;
+        if (merge_.mixedModeBurst) {
+            const PairAffine affine = fitPairAffine(static_cast<const float*>(noiseStats_.mapped), blocksX * blocksY);
+            for (std::uint32_t s = 0; s < 4u; ++s) {
+                if (!affine.fitted[s]) continue;
+                if (std::fabs(affine.gain[s] - 1.0f) < 1.0e-3f && std::fabs(affine.offset[s]) < 1.0e-5f) continue;
+                pc.neighbourGain[s] *= affine.gain[s];
+                pc.neighbourOffset[s] = affine.offset[s];
+                registered = true;
+            }
+            if (registered) runPass();
         }
-        if (registered) runPass();
         for (std::uint32_t s = 0; s < 4u; ++s) {
             lastPairGain_[s] = pc.neighbourGain[s];
             lastPairOffset_[s] = pc.neighbourOffset[s];
@@ -733,11 +744,22 @@ BurstRunResult AndroidBurstCoordinator::runHdrPlusFrequency(const std::vector<Bu
         std::array<float, 4> alpha{merge_.noiseAlpha, merge_.noiseAlpha, merge_.noiseAlpha, merge_.noiseAlpha};
         std::array<float, 4> beta{merge_.noiseBeta, merge_.noiseBeta, merge_.noiseBeta, merge_.noiseBeta};
         if (merge_.sensorNoiseProfile) {
-            // Per site, not the mean: the merge's RGBA channels are the 2x2 cell's sites (hdrq_to_rgba) and the
-            // chroma sites are noisier than the greens. Collapsing them under-estimates chroma and keeps the
-            // reference's own chroma noise in bins the companions should otherwise win.
-            alpha = merge_.sensorNoiseProfile->slopeBySite;
-            beta = merge_.sensorNoiseProfile->offsetBySite;
+            if (merge_.mixedModeBurst) {
+                // Hybrid DCG burst only: per site, not the mean. Its RGBA channels are the 2x2 cell's sites
+                // (hdrq_to_rgba) and the chroma sites are noisier than the greens. Collapsing them under-estimates chroma
+                // and keeps the reference's own chroma noise in bins the companions should otherwise win.
+                alpha = merge_.sensorNoiseProfile->slopeBySite;
+                beta = merge_.sensorNoiseProfile->offsetBySite;
+            } else {
+                // Standard HDR+ Quality: one scalar for all four sites, exactly as before the hybrid work.
+                const auto& n = *merge_.sensorNoiseProfile;
+                const float meanSlope =
+                    .25f * (n.slopeBySite[0] + n.slopeBySite[1] + n.slopeBySite[2] + n.slopeBySite[3]);
+                const float meanOffset =
+                    .25f * (n.offsetBySite[0] + n.offsetBySite[1] + n.offsetBySite[2] + n.offsetBySite[3]);
+                alpha = {meanSlope, meanSlope, meanSlope, meanSlope};
+                beta = {meanOffset, meanOffset, meanOffset, meanOffset};
+            }
         }
         const auto& norm = frames[ref].parameters.normalization;
         const float black = .25f * (norm.blackByPhase[0] + norm.blackByPhase[1] + norm.blackByPhase[2] + norm.blackByPhase[3]);
@@ -752,22 +774,25 @@ BurstRunResult AndroidBurstCoordinator::runHdrPlusFrequency(const std::vector<Bu
     {
         std::vector<float> gains(frames.size(), 1.0f);
         for (std::uint32_t i = 0; i < frames.size(); ++i) gains[i] = exposureGain(frames, ref, i);
-        // Code-space normalization. The merge works in raw code units (hdrp_prepare has no white level), so two frames
-        // whose code ranges differ by a factor are not comparable: hdrq_mismatch then measures a uniform fractional
-        // difference that no amount of noise modelling explains. The hybrid path hits exactly that — the binned base is
-        // rebased to white 4092 / black 256 by applyReducedRawMetadata while the DCG companions report white 16383 /
-        // black 1024 — so every tile's displacement statistic saturates and effectiveFrames collapses to 1.
+        // Code-space normalization, hybrid DCG burst only. The merge works in raw code units (hdrp_prepare has no white
+        // level), so two frames whose code ranges differ by a factor are not comparable: hdrq_mismatch then measures a
+        // uniform fractional difference that no amount of noise modelling explains. The hybrid path hits exactly that —
+        // the binned base is rebased to white 4092 / black 256 by applyReducedRawMetadata while the DCG companions report
+        // white 16383 / black 1024 — so every tile's displacement statistic saturates and effectiveFrames collapses to 1.
         // Scale each companion's black-subtracted range onto the reference's, which is what hdrp_prepare's `gain` does.
-        const auto& refNorm = frames[ref].parameters.normalization;
-        const float refBlack = .25f * (refNorm.blackByPhase[0] + refNorm.blackByPhase[1] + refNorm.blackByPhase[2] +
-                                       refNorm.blackByPhase[3]);
-        const float refRange = std::max(1.0f, refNorm.whiteLevel - refBlack);
-        for (std::uint32_t i = 0; i < frames.size(); ++i) {
-            if (i == ref) continue;
-            const auto& n = frames[i].parameters.normalization;
-            const float b = .25f * (n.blackByPhase[0] + n.blackByPhase[1] + n.blackByPhase[2] + n.blackByPhase[3]);
-            const float range = std::max(1.0f, n.whiteLevel - b);
-            gains[i] *= refRange / range;
+        // A same-mode burst shares one white level, so the ratio is 1 and the standard merge is untouched.
+        if (merge_.mixedModeBurst) {
+            const auto& refNorm = frames[ref].parameters.normalization;
+            const float refBlack = .25f * (refNorm.blackByPhase[0] + refNorm.blackByPhase[1] + refNorm.blackByPhase[2] +
+                                           refNorm.blackByPhase[3]);
+            const float refRange = std::max(1.0f, refNorm.whiteLevel - refBlack);
+            for (std::uint32_t i = 0; i < frames.size(); ++i) {
+                if (i == ref) continue;
+                const auto& n = frames[i].parameters.normalization;
+                const float b = .25f * (n.blackByPhase[0] + n.blackByPhase[1] + n.blackByPhase[2] + n.blackByPhase[3]);
+                const float range = std::max(1.0f, n.whiteLevel - b);
+                gains[i] *= refRange / range;
+            }
         }
         // Report one companion's gain before the vector is moved into the recorder.
         for (std::uint32_t i = 0; i < frames.size(); ++i)
