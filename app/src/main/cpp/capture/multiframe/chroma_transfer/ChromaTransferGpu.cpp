@@ -109,7 +109,7 @@ void ChromaTransferGpu::initialize(VkPhysicalDevice physical, VkDevice device, s
     queueFamily_ = queueFamily;
     submit_ = std::move(submit);
 
-    VkDescriptorSetLayoutBinding bindings[6]{};
+    VkDescriptorSetLayoutBinding bindings[7]{};
     for (std::uint32_t i = 0; i < 7; ++i) {
         bindings[i].binding = i;
         bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
