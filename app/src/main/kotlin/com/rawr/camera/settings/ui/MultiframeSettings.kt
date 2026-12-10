@@ -16,6 +16,10 @@ internal fun MultiframeSettings(state: SettingsUiState, dispatch: SettingsDispat
     // A lens whose route forces a merge (the hybrid HDR-Q route) shows only that merge: the others cannot run it. Its
     // route also turns multiframe on by itself, so the switch shows on and cannot be turned off while that lens is live.
     val forcedMerge = state.values.activeLensForcedMergeAlgorithm(LocalLensHardware.current.deviceDefaults)
+    // The Hybrid Rexture route fixes Rexturation itself: the 50 MP merge always restores detail and the DCG chroma donor
+    // never does (MergeProcessor / MfsrCaptureJob), so the switch below has nothing to change there.
+    val hybridRexture =
+        state.values.activeLensMergeRoute(LocalLensHardware.current.deviceDefaults) == StillMergeRoute.HybridRexture
     val enabled = state.values.experimentalMultiframeEnabled || forcedMerge != null
     // The merge that actually runs. Everything below follows it, not the stored setting: with the route forcing HDR+
     // Quality the Rexture-only switches have nothing to configure and must not be shown.
@@ -97,9 +101,12 @@ internal fun MultiframeSettings(state: SettingsUiState, dispatch: SettingsDispat
                 SettingDivider()
                 SettingsSwitchRow(
                     title = "Rexturation",
-                    checked = state.values.multiframeRextureDetailRestore,
-                    supportingText = "Recovers fine detail the merge softens. Slightly more grain.",
-                    enabled = enabled,
+                    checked = if (hybridRexture) true else state.values.multiframeRextureDetailRestore,
+                    supportingText = if (hybridRexture)
+                        "Fixed by this lens's Hybrid Rexture route: detail restoration is always on for the 50 MP " +
+                            "detail merge and always off for the DCG chroma donor. This switch does not change it."
+                    else "Recovers fine detail the merge softens. Slightly more grain.",
+                    enabled = enabled && !hybridRexture,
                     testTag = SettingsTestTags.row("Multiframe", "rexturation")
                 ) { dispatch.invoke(SetMultiframeRextureDetailRestore(it)) }
             }
