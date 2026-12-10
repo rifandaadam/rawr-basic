@@ -151,18 +151,23 @@ void testProfileMatching() {
     m = matchBuiltInProfile(props({{"ro.product.model", "25010PN30G"}}));
     assert(m.profileId == "xiaomi_15_ultra" && m.rule == "model" && !m.verified);
     const auto x17 = builtInCameraProfile("xiaomi_17_ultra");
-    for (const char* id : {"1x 50MP", "0.6x 50MP", "3.2x 50MP", "3.2x 50DCG", "4.3x 50MP", "3.2x 200>50",
+    for (const char* id : {"1x 50MP", "0.6x 50MP", "1x 50DCG", "3.2x 50MP", "3.2x 50DCG", "4.3x 50DCG", "4.3x 50MP",
+                           "3.2x 200>50",
                            "4.3x 200>25"}) {
         const auto lens = routeForLens(x17, id);
         assert(lens && lens->photoStream);
     }
     {
-        // "3.2x 50DCG" selects the hybrid burst by an explicit route field — not by the DCG vendor key, which differs per
-        // vendor. The plain 50 MP lens stays on the standard route so it never takes the hybrid path. The hybrid route
-        // reads its full-res frame count from mergeFrameLimit like every other full-size lens: N frames, all injected.
-        const auto hybrid = routeForLens(x17, "3.2x 50DCG");
-        assert(hybrid->stillMergeRoute == StillMergeRoute::HybridDcg);
-        assert(hybrid->mergeFrameLimit == 3);
+        // The 50 DCG lenses select the Hybrid Rexture route by an explicit profile field; the plain 50 MP lens stays on
+        // the standard route so it never takes the hybrid path. The hybrid route reads its full-res frame count from
+        // mergeFrameLimit like every other full-size lens.
+        for (const char* id : {"1x 50DCG", "3.2x 50DCG", "4.3x 50DCG"}) {
+            const auto hybrid = routeForLens(x17, id);
+            assert(hybrid && hybrid->stillMergeRoute == StillMergeRoute::HybridRexture);
+        }
+        assert(routeForLens(x17, "1x 50DCG")->mergeFrameLimit == 7);
+        assert(routeForLens(x17, "3.2x 50DCG")->mergeFrameLimit == 2);
+        assert(routeForLens(x17, "4.3x 50DCG")->mergeFrameLimit == 2);
         const auto plain = routeForLens(x17, "3.2x 50MP");
         assert(plain->stillMergeRoute == StillMergeRoute::Standard);
         assert(plain->mergeFrameLimit == 30);

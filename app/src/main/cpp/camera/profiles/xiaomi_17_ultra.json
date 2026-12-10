@@ -2,7 +2,7 @@
   "id": "xiaomi_17_ultra",
   "schema": 3,
   "name": "Xiaomi 17 Ultra",
-  "version": 3,
+  "version": 4,
   "match": {
     "models": [
       "25128PNA1G",
@@ -44,6 +44,11 @@
           ],
           "white": 16383
         },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
+        },
         "cropEdgesHighFps": {
           "bottom": 512
         }
@@ -72,6 +77,11 @@
           },
           "mergeFrameLimit": 30
         }
+      },
+      "session": {
+        "workarounds": [
+          "ignoreLostCompanion"
+        ]
       },
       "vendorKeys": [
         {
@@ -103,12 +113,12 @@
             0
           ],
           "white": 0
+        },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
         }
-      },
-      "session": {
-        "workarounds": [
-          "ignoreLostCompanion"
-        ]
       }
     },
     {
@@ -190,6 +200,11 @@
           ],
           "white": 0
         },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
+        },
         "cropEdgesHighFps": {
           "bottom": 512
         }
@@ -262,6 +277,11 @@
           "mergeFrameLimit": 30
         }
       },
+      "session": {
+        "workarounds": [
+          "ignoreLostCompanion"
+        ]
+      },
       "vendorKeys": [
         {
           "tag": "org.codeaurora.qcamera3.sensor_meta_data.current_mode",
@@ -292,12 +312,99 @@
             0
           ],
           "white": 0
+        },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
+        }
+      }
+    },
+    {
+      "id": "1x 50DCG",
+      "parentButton": "1x Normal",
+      "camera": {
+        "id": "2",
+        "physical": ""
+      },
+      "streams": {
+        "raw": {
+          "format": "RAW16",
+          "width": 4096,
+          "height": 3072,
+          "levels": {
+            "static": true,
+            "black": [
+              1024,
+              1024,
+              1024,
+              1024
+            ],
+            "white": 16383
+          }
+        },
+        "photo": {
+          "format": "RAW16",
+          "width": 8192,
+          "height": 6144,
+          "useCase": 524547,
+          "buffers": {
+            "usage": "0x100003"
+          },
+          "mergeFrameLimit": 7,
+          "mergeRoute": "hybridRexture"
         }
       },
       "session": {
         "workarounds": [
           "ignoreLostCompanion"
         ]
+      },
+      "vendorKeys": [
+        {
+          "tag": "org.codeaurora.qcamera3.sensor_meta_data.current_mode",
+          "type": "int32",
+          "scope": "still",
+          "values": [
+            0
+          ],
+          "enabled": true
+        },
+        {
+          "tag": "xiaomi.remosaic.enabled",
+          "type": "byte",
+          "scope": "still",
+          "values": [
+            1
+          ],
+          "enabled": true
+        },
+        {
+          "tag": "org.codeaurora.qcamera3.sensor_meta_data.current_mode",
+          "type": "int32",
+          "scope": "request",
+          "values": [
+            4
+          ],
+          "enabled": true
+        }
+      ],
+      "image": {
+        "levels": {
+          "static": false,
+          "black": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "white": 0
+        },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
+        }
       }
     },
     {
@@ -336,6 +443,11 @@
           ],
           "white": 0
         },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
+        },
         "sensorLayout": {
           "block": 2,
           "liveRemosaic": "standard",
@@ -367,6 +479,11 @@
             1024
           ],
           "white": 16383
+        },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
         },
         "cropEdgesHighFps": {
           "bottom": 512
@@ -440,6 +557,11 @@
           "mergeFrameLimit": 30
         }
       },
+      "session": {
+        "workarounds": [
+          "ignoreLostCompanion"
+        ]
+      },
       "vendorKeys": [
         {
           "tag": "org.codeaurora.qcamera3.sensor_meta_data.current_mode",
@@ -461,12 +583,12 @@
             64
           ],
           "white": 1023
+        },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
         }
-      },
-      "session": {
-        "workarounds": [
-          "ignoreLostCompanion"
-        ]
       }
     },
     {
@@ -500,9 +622,14 @@
           "buffers": {
             "usage": "0x100003"
           },
-          "mergeRoute": "hybridDcg",
-          "mergeFrameLimit": 3
+          "mergeFrameLimit": 2,
+          "mergeRoute": "hybridRexture"
         }
+      },
+      "session": {
+        "workarounds": [
+          "ignoreLostCompanion"
+        ]
       },
       "vendorKeys": [
         {
@@ -534,12 +661,12 @@
             64
           ],
           "white": 1023
+        },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
         }
-      },
-      "session": {
-        "workarounds": [
-          "ignoreLostCompanion"
-        ]
       }
     },
     {
@@ -563,8 +690,8 @@
           "buffers": {
             "usage": "0x1100003"
           },
-          "mergeFrameLimit": 6,
-          "includePreview": false
+          "includePreview": false,
+          "mergeFrameLimit": 6
         },
         "companion": {
           "mode": "fixed",
@@ -572,10 +699,10 @@
           "height": 1080,
           "format": "private",
           "targeted": true,
-          "detach": false,
           "buffers": {
             "usage": "0x100"
-          }
+          },
+          "detach": false
         }
       },
       "session": {
@@ -616,11 +743,17 @@
           ],
           "white": 1023
         },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
+        },
         "sensorLayout": {
-          "photoBlock": 4,
+          "block": 1,
+          "liveRemosaic": "standard",
           "photoRemosaic": "standard",
-          "photoOutput": "reduced",
-          "photoPhaseFit": false
+          "photoBlock": 4,
+          "photoOutput": "reduced"
         }
       }
     },
@@ -645,8 +778,8 @@
           "buffers": {
             "usage": "0x1100003"
           },
-          "mergeFrameLimit": 6,
-          "includePreview": false
+          "includePreview": false,
+          "mergeFrameLimit": 6
         },
         "companion": {
           "mode": "fixed",
@@ -654,10 +787,10 @@
           "height": 1080,
           "format": "private",
           "targeted": true,
-          "detach": false,
           "buffers": {
             "usage": "0x100"
-          }
+          },
+          "detach": false
         }
       },
       "session": {
@@ -698,11 +831,17 @@
           ],
           "white": 1023
         },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
+        },
         "sensorLayout": {
-          "photoBlock": 4,
+          "block": 1,
+          "liveRemosaic": "standard",
           "photoRemosaic": "standard",
-          "photoOutput": "reduced25",
-          "photoPhaseFit": false
+          "photoBlock": 4,
+          "photoOutput": "reduced25"
         }
       }
     },
@@ -727,8 +866,8 @@
           "buffers": {
             "usage": "0x100003"
           },
-          "mergeFrameLimit": 1,
-          "includePreview": false
+          "includePreview": false,
+          "mergeFrameLimit": 1
         },
         "companion": {
           "mode": "fixed",
@@ -736,10 +875,10 @@
           "height": 1080,
           "format": "private",
           "targeted": true,
-          "detach": false,
           "buffers": {
             "usage": "0x100"
-          }
+          },
+          "detach": false
         }
       },
       "session": {
@@ -780,11 +919,16 @@
           ],
           "white": 1023
         },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
+        },
         "sensorLayout": {
-          "photoBlock": 4,
+          "block": 1,
+          "liveRemosaic": "standard",
           "photoRemosaic": "standard",
-          "photoOutput": "full",
-          "photoPhaseFit": false
+          "photoBlock": 4
         }
       }
     },
@@ -823,6 +967,11 @@
             64
           ],
           "white": 1023
+        },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
         },
         "sensorLayout": {
           "block": 2,
@@ -875,6 +1024,11 @@
             1024
           ],
           "white": 16383
+        },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
         },
         "cropEdgesHighFps": {
           "bottom": 512
@@ -934,6 +1088,11 @@
             1024
           ],
           "white": 16383
+        },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
         }
       }
     },
@@ -960,6 +1119,11 @@
           },
           "mergeFrameLimit": 30
         }
+      },
+      "session": {
+        "workarounds": [
+          "ignoreLostCompanion"
+        ]
       },
       "vendorKeys": [
         {
@@ -1000,12 +1164,126 @@
             64
           ],
           "white": 1023
+        },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
+        }
+      }
+    },
+    {
+      "id": "4.3x 50DCG",
+      "parentButton": "4.3x Normal",
+      "camera": {
+        "id": "4",
+        "physical": ""
+      },
+      "streams": {
+        "raw": {
+          "format": "RAW16",
+          "width": 4080,
+          "height": 3072,
+          "levels": {
+            "static": true,
+            "black": [
+              1024,
+              1024,
+              1024,
+              1024
+            ],
+            "white": 16383
+          }
+        },
+        "photo": {
+          "format": "RAW16",
+          "width": 8160,
+          "height": 6144,
+          "useCase": 524547,
+          "buffers": {
+            "usage": "0x100003"
+          },
+          "mergeFrameLimit": 2,
+          "mergeRoute": "hybridRexture"
         }
       },
       "session": {
         "workarounds": [
           "ignoreLostCompanion"
         ]
+      },
+      "vendorKeys": [
+        {
+          "tag": "org.codeaurora.qcamera3.sensor_meta_data.current_mode",
+          "type": "int32",
+          "scope": "request",
+          "values": [
+            6
+          ],
+          "enabled": true
+        },
+        {
+          "tag": "org.codeaurora.qcamera3.sensor_meta_data.current_mode",
+          "type": "int32",
+          "scope": "still",
+          "values": [
+            1
+          ],
+          "enabled": true
+        },
+        {
+          "tag": "xiaomi.zoomRatio.debug.zoomRatioDebugEnable",
+          "type": "int32",
+          "scope": "request",
+          "values": [
+            1
+          ],
+          "enabled": true
+        },
+        {
+          "tag": "xiaomi.zoomRatio.debug.zoomRatioDebugEnable",
+          "type": "int32",
+          "scope": "still",
+          "values": [
+            1
+          ],
+          "enabled": true
+        },
+        {
+          "tag": "xiaomi.zoomRatio.debug.setZoomRatioCode",
+          "type": "float",
+          "scope": "still",
+          "values": [
+            4.3
+          ],
+          "enabled": true
+        },
+        {
+          "tag": "xiaomi.zoomRatio.debug.setZoomRatioCode",
+          "type": "float",
+          "scope": "request",
+          "values": [
+            4.3
+          ],
+          "enabled": true
+        }
+      ],
+      "image": {
+        "levels": {
+          "static": false,
+          "black": [
+            64,
+            64,
+            64,
+            64
+          ],
+          "white": 1023
+        },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
+        }
       }
     },
     {
@@ -1029,8 +1307,8 @@
           "buffers": {
             "usage": "0x1100003"
           },
-          "mergeFrameLimit": 6,
-          "includePreview": false
+          "includePreview": false,
+          "mergeFrameLimit": 6
         },
         "companion": {
           "mode": "fixed",
@@ -1038,10 +1316,10 @@
           "height": 1080,
           "format": "private",
           "targeted": true,
-          "detach": false,
           "buffers": {
             "usage": "0x100"
-          }
+          },
+          "detach": false
         }
       },
       "session": {
@@ -1100,11 +1378,17 @@
           ],
           "white": 1023
         },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
+        },
         "sensorLayout": {
-          "photoBlock": 4,
+          "block": 1,
+          "liveRemosaic": "standard",
           "photoRemosaic": "standard",
-          "photoOutput": "reduced",
-          "photoPhaseFit": false
+          "photoBlock": 4,
+          "photoOutput": "reduced"
         }
       }
     },
@@ -1129,8 +1413,8 @@
           "buffers": {
             "usage": "0x1100003"
           },
-          "mergeFrameLimit": 6,
-          "includePreview": false
+          "includePreview": false,
+          "mergeFrameLimit": 6
         },
         "companion": {
           "mode": "fixed",
@@ -1138,10 +1422,10 @@
           "height": 1080,
           "format": "private",
           "targeted": true,
-          "detach": false,
           "buffers": {
             "usage": "0x100"
-          }
+          },
+          "detach": false
         }
       },
       "session": {
@@ -1200,11 +1484,17 @@
           ],
           "white": 1023
         },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
+        },
         "sensorLayout": {
-          "photoBlock": 4,
+          "block": 1,
+          "liveRemosaic": "standard",
           "photoRemosaic": "standard",
-          "photoOutput": "reduced25",
-          "photoPhaseFit": false
+          "photoBlock": 4,
+          "photoOutput": "reduced25"
         }
       }
     },
@@ -1229,8 +1519,8 @@
           "buffers": {
             "usage": "0x100003"
           },
-          "mergeFrameLimit": 1,
-          "includePreview": false
+          "includePreview": false,
+          "mergeFrameLimit": 1
         },
         "companion": {
           "mode": "fixed",
@@ -1238,10 +1528,10 @@
           "height": 1080,
           "format": "private",
           "targeted": true,
-          "detach": false,
           "buffers": {
             "usage": "0x100"
-          }
+          },
+          "detach": false
         }
       },
       "session": {
@@ -1300,11 +1590,16 @@
           ],
           "white": 1023
         },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
+        },
         "sensorLayout": {
-          "photoBlock": 4,
+          "block": 1,
+          "liveRemosaic": "standard",
           "photoRemosaic": "standard",
-          "photoOutput": "full",
-          "photoPhaseFit": false
+          "photoBlock": 4
         }
       }
     },
@@ -1362,6 +1657,11 @@
           ],
           "white": 1023
         },
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
+        },
         "sensorLayout": {
           "block": 2,
           "liveRemosaic": "standard",
@@ -1394,10 +1694,15 @@
           ],
           "white": 0
         },
-        "mirror": "vertical",
+        "exposure": {
+          "extended": false,
+          "isoMax": 0,
+          "shutterMaxNs": 0
+        },
         "cropEdgesHighFps": {
           "bottom": 768
-        }
+        },
+        "mirror": "vertical"
       }
     },
     {
@@ -1436,12 +1741,12 @@
           ],
           "white": 16383
         },
-        "mirror": "vertical",
         "exposure": {
           "extended": false,
           "isoMax": 797,
           "shutterMaxNs": 0
-        }
+        },
+        "mirror": "vertical"
       }
     }
   ]
