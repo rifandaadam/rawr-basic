@@ -62,8 +62,12 @@ void main() {
     if (p.gate != 0u) {
         // No companion covered this donor cell (e.g. the anchored donor's border): keep the full-size merge's own chroma
         // there instead of the single-frame donor noise/hot pixels the transfer would otherwise spread 4x4.
-        const ivec2 c = clamp(q / 4, ivec2(0), imageSize(supportImg) - 1);
-        if (imageLoad(supportImg, c).x < 1.0) {
+        const ivec2 sz = imageSize(supportImg);
+        const ivec2 c = clamp(q / 4, ivec2(0), sz - 1);
+        // Gate the outer few cells too: at the very edge the donor support is clamp-ambiguous (the corner can read an
+        // interior cell whose support is fine) and those are exactly the border cells no companion covers.
+        const bool edge = c.x < 4 || c.y < 4 || c.x >= sz.x - 4 || c.y >= sz.y - 4;
+        if (imageLoad(supportImg, c).x < 1.0 || edge) {
             rOut = rgb.r / Y;
             bOut = rgb.b / Y;
             gated = true;
