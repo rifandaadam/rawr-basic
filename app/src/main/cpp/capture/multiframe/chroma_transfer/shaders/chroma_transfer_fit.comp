@@ -26,6 +26,7 @@ void main() {
     if (c0.x >= int(p.cellW) || c0.y >= int(p.cellH)) return;
 
     float sumI = 0.0, sumII = 0.0, sumR = 0.0, sumB = 0.0, sumIR = 0.0, sumIB = 0.0, n = 0.0;
+    float minR = 1e9, maxR = -1e9, minB = 1e9, maxB = -1e9;
     for (int dy = -1; dy <= 1; ++dy)
         for (int dx = -1; dx <= 1; ++dx) {
             const vec4 cellRgb = imageLoad(donorCell, cell(c0 + ivec2(dx, dy)));
@@ -39,12 +40,21 @@ void main() {
             sumB += b;
             sumIR += I * r;
             sumIB += I * b;
+            minR = min(minR, r); maxR = max(maxR, r);
+            minB = min(minB, b); maxB = max(maxB, b);
             n += 1.0;
         }
-    const float mI = sumI / n, mII = sumII / n, mR = sumR / n, mB = sumB / n, mIR = sumIR / n, mIB = sumIB / n;
-    const float var = mII - mI * mI;
-    const float aR = (mIR - mI * mR) / (var + p.eps);
-    const float aB = (mIB - mI * mB) / (var + p.eps);
+    const float mI = sumI / n, mII = sumII / n, mIR = sumIR / n, mIB = sumIB / n;
+    // Trimmed mean of the chroma over the 3x3 (drop the min and max): a single donor hot pixel or a near-black cell whose
+    // ratio exploded cannot drag the local chroma, which is what the applied b follows. The guide terms keep the plain mean.
+    const float mR = (sumR - minR - maxR) / max(n - 2.0, 1.0);
+    const float mB = (sumB - minB - maxB) / max(n - 2.0, 1.0);
+    const float var = max(mII - mI * mI, 0.0);
+    float aR = (mIR - mI * mR) / (var + p.eps);
+    float aB = (mIB - mI * mB) / (var + p.eps);
+    // The linear term must not paint a defect either; a plausible chroma-vs-luma slope is small.
+    aR = clamp(aR, -0.5, 0.5);
+    aB = clamp(aB, -0.5, 0.5);
 
     const vec4 me = imageLoad(donorCell, c0);
     const float Yd = me.a;
