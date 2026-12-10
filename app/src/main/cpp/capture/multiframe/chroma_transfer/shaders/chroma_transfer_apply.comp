@@ -58,6 +58,7 @@ void main() {
     const float beta = acc.z * Y + acc.w;  // a_b_up * Y + b_b_up
     float rOut = r;
     float bOut = beta;
+    bool gated = false;
     if (p.gate != 0u) {
         // No companion covered this donor cell (e.g. the anchored donor's border): keep the full-size merge's own chroma
         // there instead of the single-frame donor noise/hot pixels the transfer would otherwise spread 4x4.
@@ -65,14 +66,17 @@ void main() {
         if (imageLoad(supportImg, c).x < 1.0) {
             rOut = rgb.r / Y;
             bOut = rgb.b / Y;
+            gated = true;
         }
     }
-    // Outlier clamp, against the donor's own local chroma (b_up, acc.y/acc.w) — not against Merge A, whose ratio is noisy
-    // in the dark. A donor hot pixel or a near-black cell makes a_up*Y + b_up jump far from the local chroma; clamp the
-    // result to +-0.6 around it so the blob goes but the donor's clean chroma stays.
-    const float lim = 0.6;
-    rOut = clamp(rOut, acc.y - lim, acc.y + lim);
-    bOut = clamp(bOut, acc.w - lim, acc.w + lim);
+    if (!gated) {
+        // Outlier clamp, against the donor's own local chroma (b_up, acc.y/acc.w) — not against Merge A, whose ratio is
+        // noisy in the dark. A donor hot pixel jumps far past +-0.6 and is clamped to the neighbourhood value; the
+        // gated border must not be pulled back here.
+        const float lim = 0.6;
+        rOut = clamp(rOut, acc.y - lim, acc.y + lim);
+        bOut = clamp(bOut, acc.w - lim, acc.w + lim);
+    }
     const float gcoef = max(1.0 - 0.299 * rOut - 0.114 * bOut, 1e-3) / 0.587;
     imageStore(outRgb, q, vec4(Y * rOut, Y * gcoef, Y * bOut, 1.0));
 }
