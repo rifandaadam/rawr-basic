@@ -62,7 +62,7 @@ void main() {
         // No companion covered this donor cell (e.g. the anchored donor's border): keep the full-size merge's own chroma
         // there instead of the single-frame donor noise/hot pixels the transfer would otherwise spread 4x4.
         const ivec2 c = clamp(q / 4, ivec2(0), imageSize(supportImg) - 1);
-        if (imageLoad(supportImg, c).x < 0.5) {
+        if (imageLoad(supportImg, c).x < 1.0) {
             rOut = rgb.r / Y;
             bOut = rgb.b / Y;
         }
