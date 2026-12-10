@@ -1116,3 +1116,37 @@ metadata gain is needed — `a*Yd` and `(a*Yd/Yf)*Yf` are equal by construction.
 Status: shaders compile with `glslc --target-env=vulkan1.1`; the C++ module mirrors `HybridDetailGpu`'s Vulkan
 conventions but has **not** been through an Android build yet, and nothing is wired into the capture job (that is
 Stage C).
+
+### Implemented and measured on device (Hybrid Rexture Route)
+
+The route is built and working end to end. What was added, as it now stands:
+
+- **Route**: `StillMergeRoute::HybridRexture` ("Hybrid Rexture Route"), pinned to Rexture. A route that forces a merge
+  now runs the burst even when the Multiframe switch is off (`StillCaptureCoordinator`).
+- **Merge A**: Rexture over the uploaded full-size frames at 50 MP, `detailRestore` and `movingRestore` on.
+- **Merge B (donor)**: Rexture over the DCG ring frames only, both restore stages off.
+- **Chroma transfer**: guided filter at the donor cell grid, coefficients upsampled with a cubic B-spline, applied at
+  50 MP; output is RGB RGBA16F projected to the 16-bit CFA. `debug.rawr.chroma_transfer=0` projects Merge A alone.
+
+Two problems the device testing exposed and the fixes that stuck:
+
+1. **Doubled image (two layers) under motion.** The donor merge aligned to one of its own (pre-shutter) frames while the
+   full-size merge was built around a post-shutter frame. Fixed with an **alignment-only reference**: the coordinator
+   aligns the donor burst to the binned full-size base but never accumulates it (`setRextureAlignmentReference`), and
+   `prepareHybridBurst` bins the base for that purpose. Measured chroma was already sub-pixel aligned against the base,
+   so the residual was the pose difference, not a translation.
+2. **Coloured dots at the border and in dark shadows.** The anchored donor leaves a border no companion covers
+   (single-frame hot pixels), and donor hot pixels in dark explode the `R/Y`, `B/Y` ratio. Fixed by: gating to Merge A's
+   chroma where the donor support is below a full frame or in the outer cells (`rx_support`), a trimmed-mean (drop min
+   and max) local chroma in the fit so one hot cell cannot drag the value, a `+-0.6` clamp of the applied ratio around it,
+   and a `+-0.5` clamp on the linear coefficient.
+
+Measured on device, same scene, both 50 MP:
+
+| | chroma R·B (rel. green) | chroma absolute |
+|---|---|---|
+| plain 50 MP Rexture | 1.15 · 1.05 | 111.7 |
+| **Hybrid Rexture** | **0.67 · 0.36** | **48.5** |
+
+Isolated dark chroma spikes (hot-pixel-like): **16** hybrid vs **18** plain, i.e. the transfer no longer adds dark
+defects beyond the plain-merge floor. A normal capture takes ~10 s (donor merge + 50 MP merge + transfer + projection).
