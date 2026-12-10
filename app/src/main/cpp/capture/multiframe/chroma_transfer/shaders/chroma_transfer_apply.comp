@@ -67,15 +67,12 @@ void main() {
             bOut = rgb.b / Y;
         }
     }
-    // Outlier rejection. Donor and Merge A are the same scene, so their chroma ratios agree except at defects: a donor hot
-    // pixel, or a near-black cell whose ratio exploded. Where they disagree far beyond noise, keep Merge A's own chroma.
-    // Real colour edges keep the donor because both merges carry the same edge.
-    const float rA = rgb.r / Y;
-    const float bA = rgb.b / Y;
-    if (abs(rOut - rA) > 0.30 || abs(bOut - bA) > 0.30) {
-        rOut = rA;
-        bOut = bA;
-    }
+    // Outlier clamp, against the donor's own local chroma (b_up, acc.y/acc.w) — not against Merge A, whose ratio is noisy
+    // in the dark. A donor hot pixel or a near-black cell makes a_up*Y + b_up jump far from the local chroma; clamp the
+    // result to +-0.6 around it so the blob goes but the donor's clean chroma stays.
+    const float lim = 0.6;
+    rOut = clamp(rOut, acc.y - lim, acc.y + lim);
+    bOut = clamp(bOut, acc.w - lim, acc.w + lim);
     const float gcoef = max(1.0 - 0.299 * rOut - 0.114 * bOut, 1e-3) / 0.587;
     imageStore(outRgb, q, vec4(Y * rOut, Y * gcoef, Y * bOut, 1.0));
 }
