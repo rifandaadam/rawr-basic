@@ -237,7 +237,7 @@ inline constexpr float kAgxPresetControls[kAgxPresetCount][kAgxControlCount] = {
      0.0f, 1.0f, 0.1f, 0.034906585f, 0.1f, -0.017453292f, 0.15f, -0.05235988f},
     // Rawr
     {6.5f, -10.0f,
-     3.1f, 1.41f, 1.15f, 0.0f, 0.182f, 0.0f, 0.0f, 1.0f, 0.0f, 2.2f,
+     3.1f, 4.5f, 1.15f, 0.0f, 0.182f, 0.2f, 0.0f, 1.0f, 0.0f, 2.2f,
      1.0f, 0.0f, 0.9f, 1.25f, 1.0f,
      0.1f, 0.0f, 0.1f, 0.0f, 0.15f, 0.0f,
      0.5f, 1.0f, 0.1f, 0.0f, 0.1f, 0.0f, 0.15f, 0.0f},
