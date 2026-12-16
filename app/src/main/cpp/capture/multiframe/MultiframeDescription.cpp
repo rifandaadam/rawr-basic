@@ -29,10 +29,16 @@ std::string buildExifHeader() { return std::string(rawrcam::encoding::kCapturedW
 
 std::string buildParametersBlock(const MultiframeTuningView& tuning, const MultiframeOutputInfo& output,
                                  const TonemapUiValues& tonemap, const std::string& filmDescription, bool filmRendered,
-                                 std::uint32_t frameCount, std::uint32_t outWidth, std::uint32_t outHeight) {
+                                 std::uint32_t frameCount, std::uint32_t outWidth, std::uint32_t outHeight,
+                                 std::uint32_t fullResFrames) {
     std::ostringstream out;
-    out << "\nPARAMETERS\nMultiframe parameters:\n"
-        << "- Frames: " << frameCount << '\n';
+    // The Hybrid Rexture route merges two bursts: a few full-resolution frames for detail and the DCG ring frames for
+    // chroma. frameCount is the DCG merge's count, fullResFrames the full-size one (0 on every other route).
+    out << "\nPARAMETERS\nMultiframe parameters:\n- Frames: ";
+    if (fullResFrames > 0)
+        out << fullResFrames << " + " << frameCount << " (" << fullResFrames << " full-res + " << frameCount << " DCG)\n";
+    else
+        out << frameCount << '\n';
     {
         std::ostringstream scale;
         scale << std::fixed << std::setprecision(2) << tuning.outputScale;

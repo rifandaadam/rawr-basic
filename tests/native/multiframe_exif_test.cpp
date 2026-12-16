@@ -74,6 +74,10 @@ int main() {
     assert(contains(qualityParams, "HDR+ frequency"));
     assert(contains(defaultParams, "Rexture"));
     assert(!contains(defaultParams, "Low support rescue"));
+    assert(contains(defaultParams, "- Frames: 30\n"));
+    // Hybrid Rexture spells out the two bursts: full-size frames for detail + DCG ring frames for chroma.
+    const std::string split = buildParametersBlock(defaults, output, tone, "", false, 17, 8160, 6144, 4);
+    assert(contains(split, "- Frames: 4 + 17 (4 full-res + 17 DCG)\n"));
 
     const std::string middle = buildSharpnessSection(MultiframeBaseFrameMode::Middle, {}, 1, 4);
     assert(contains(middle, "Mode: middle"));

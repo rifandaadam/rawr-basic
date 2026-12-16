@@ -76,7 +76,8 @@ std::string buildExifHeader();
 // merged DNG and JPEG; timings are appended separately per file horizon.
 std::string buildParametersBlock(const MultiframeTuningView& tuning, const MultiframeOutputInfo& output,
                                  const TonemapUiValues& tonemap, const std::string& filmDescription, bool filmRendered,
-                                 std::uint32_t frameCount, std::uint32_t outWidth, std::uint32_t outHeight);
+                                 std::uint32_t frameCount, std::uint32_t outWidth, std::uint32_t outHeight,
+                                 std::uint32_t fullResFrames = 0);
 
 // Base Frame Selection section: the base frame and the mean sharpness
 // relative to it (per-frame raw scores stay in RZSL). Empty scores (Middle

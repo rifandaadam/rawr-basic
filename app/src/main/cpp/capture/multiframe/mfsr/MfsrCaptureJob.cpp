@@ -396,6 +396,10 @@ void MfsrCaptureJob::runStages(Published& published) {
     MultiframeOutputAdapter outputAdapter;
     bool outputAdapterReady = false;
     const HybridDetailPlan hybridPlan = hybridDetailPlanFor(*job, stripMode);
+    // Hybrid Rexture merges the DCG ring frames (mergeResult->frameCount) plus a few full-size frames (hybridFullCount);
+    // the DNG/JPEG metadata says so explicitly ("4 + 17").
+    const std::uint32_t hybridFullRes =
+        job->hybridRoute == rawrcam::capture::multiframe::HybridRoute::Rexture ? job->hybridFullCount : 0u;
     // A hybrid burst's full-size base: its geometry comes from the base frame's own
     // metadata (the merge runs on the 2x binned support grid), and its pixels are
     // copied into the base DNG while the originals stay for the detail injection.
@@ -1142,7 +1146,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                     mergedDng.imageDescription =
                         buildExifHeader() +
                         buildParametersBlock(tuningView, outputInfo, toneUi, filmBlock, work->filmEnabled,
-                                             mergeResult->frameCount, outWidth, outHeight) +
+                                             mergeResult->frameCount, outWidth, outHeight, hybridFullRes) +
                         buildSharpnessSection(baseFrameMode, job->pressWindowBase ? job->pressWindowScores : sharpnessScores, job->referenceIndex,
                                               static_cast<std::uint32_t>(job->frames.size()),
                                               tuning.mergeAlgorithm == kMergeAlgorithmRexture, job->pressWindowBase) +
@@ -1610,7 +1614,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                             buildExifHeader() +
                             buildParametersBlock(tuningView, outputInfo, toneUi, filmBlock, filmActual,
                                                  mergeResult->frameCount, mergeResult->outputExtent.width,
-                                                 mergeResult->outputExtent.height) +
+                                                 mergeResult->outputExtent.height, hybridFullRes) +
                             buildSharpnessSection(baseFrameMode, job->pressWindowBase ? job->pressWindowScores : sharpnessScores, job->referenceIndex,
                                                   static_cast<std::uint32_t>(job->frames.size()),
                                                   tuning.mergeAlgorithm == kMergeAlgorithmRexture, job->pressWindowBase);
