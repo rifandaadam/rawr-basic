@@ -1,0 +1,30 @@
+#version 450
+// Mixes one merged strip (RGBA16F, width x stripHeight) into the full-size RGBA16F merge image, crossfading the
+// [writeBegin, blendEnd) band the same way StripMerge.h writeStrip does for the packed CFA strips.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rgba16f) readonly uniform image2D stripRgb;
+layout(set = 0, binding = 1, rgba16f) uniform image2D fullRgb;
+
+layout(push_constant) uniform Parameters {
+    uint width;
+    uint stripHeight;
+    uint y0;
+    uint writeBegin;
+    uint blendEnd;
+    uint writeEnd;
+} p;
+
+void main() {
+    const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= int(p.width)) return;
+    const uint y = p.writeBegin + uint(q.y);
+    if (y >= p.writeEnd) return;
+    const uint srcY = y - p.y0;
+    if (srcY >= p.stripHeight) return;
+    const vec4 s = imageLoad(stripRgb, ivec2(q.x, int(srcY)));
+    const vec4 d = imageLoad(fullRgb, ivec2(q.x, int(y)));
+    float t = 1.0;
+    if (y < p.blendEnd) t = (float(y - p.writeBegin) + 0.5) / float(p.blendEnd - p.writeBegin);
+    imageStore(fullRgb, ivec2(q.x, int(y)), d + (s - d) * t);
+}

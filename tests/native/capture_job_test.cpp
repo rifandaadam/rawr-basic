@@ -325,6 +325,17 @@ int main(int argc, char** argv) {
             auto pixels = std::vector<uint8_t>(384, static_cast<uint8_t>(i));
             acquired.append(pixels);
         }
+        // Strip merge reads only the rows its window needs (the acquired journal is read before it commits).
+        std::vector<uint8_t> range(96, 0);
+        acquired.readRangeInto(1, 100, range.size(), range.data());
+        assert(range.front() == 1 && range.back() == 1);
+        bool outOfRange = false;
+        try {
+            acquired.readRangeInto(1, 300, range.size(), range.data());
+        } catch (const std::exception&) {
+            outOfRange = true;
+        }
+        assert(outOfRange);
         acquired.commit(largePath, large);
         size_t received = 0;
         load(largePath, [&](CaptureJob&, size_t i, const std::vector<uint8_t>& raw) {

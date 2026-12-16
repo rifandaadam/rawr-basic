@@ -21,6 +21,9 @@ class AcquiredRawJournal {
     // Read frame `index` (0-based) back out of the journal, without the GPU. Used by a route that keeps its full-size
     // frames here instead of in RAM: the detail injection streams them one at a time.
     void readFrameInto(std::size_t index, std::uint8_t* destination) const;
+    // Read `bytes` starting at `offsetInFrame` inside frame `index` (a strip merge reads only the rows its window needs).
+    void readRangeInto(std::size_t index, std::uint64_t offsetInFrame, std::uint64_t bytes,
+                       std::uint8_t* destination) const;
     std::uint64_t frameBytes() const noexcept { return bytes_; }
     // One frame fewer will be appended (the camera returned an unusable one).
     // Safe beside an append running on another thread (the writes overlap the next frame's work).

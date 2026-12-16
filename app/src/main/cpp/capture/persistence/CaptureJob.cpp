@@ -576,6 +576,21 @@ void AcquiredRawJournal::readFrameInto(std::size_t index, std::uint8_t* destinat
         done += size_t(n);
     }
 }
+void AcquiredRawJournal::readRangeInto(std::size_t index, std::uint64_t offsetInFrame, std::uint64_t bytes,
+                                       std::uint8_t* destination) const {
+    if (path_.empty() || !fd_.valid() || index >= size_t(expected_) || !destination || offsetInFrame > bytes_ ||
+        bytes > bytes_ - offsetInFrame)
+        throw std::runtime_error("capture_job_acquisition_read_invalid");
+    size_t done = 0;
+    while (done < bytes) {
+        const auto n = pread(fd_.get(), destination + done, bytes - done,
+                             acquisitionPrefixBytes + off_t(index) * off_t(bytes_) + off_t(offsetInFrame) +
+                                 off_t(done));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) throw std::runtime_error("capture_job_acquisition_read_failed");
+        done += size_t(n);
+    }
+}
 void AcquiredRawJournal::commit(const std::string& path, CaptureJob& job) {
     if (path_.empty() || !job.multiframe || payloadSize(job) != bytes_ || count_ != expected_ ||
         job.metadata.size() != count_)

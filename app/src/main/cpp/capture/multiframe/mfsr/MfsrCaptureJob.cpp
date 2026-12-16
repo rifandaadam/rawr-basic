@@ -31,6 +31,7 @@
 #include "capture/multiframe/MultiframeQueueHelpers.h"
 #include "capture/multiframe/RzslCaptureWriter.h"
 #include "capture/multiframe/StripMerge.h"
+#include "capture/multiframe/StripBlendGpu.h"
 #include "capture/multiframe/mfsr/MergeProcessor.h"
 #include "capture/persistence/AcquiredRawJournal.h"
 #include "capture/persistence/CaptureJob.h"
@@ -913,16 +914,14 @@ void MfsrCaptureJob::runStages(Published& published) {
                 }
                 }
 
-                // Merge A: the full-size frames streamed from the journal, Rexture with both restore stages on.
+                // Merge A: the full-size frames streamed from the journal, Rexture with both restore stages on. When the
+                // 50 MP arena does not fit, the same row windows the plain Rexture strip merge uses are merged one at a
+                // time and blended into a full-size RGBA16F image; the chroma transfer then runs once on that image.
                 rawr::raw_merge_common::Config cfg{};
                 cfg.cfa = static_cast<rawr::raw_merge_common::CfaPattern>(ctx.cfa);
                 cfg.estimateNoiseFromBurst = true;
                 cfg.mixedModeBurst = false;
-                cfg.hotPixels = baseMeta.hotPixelMap;
                 rawr::raw_merge_hdrplus_gpu::Config hp{};
-                // The 50 MP arena is ~3.45 GiB and the Device log showed the process killed by LMK (reason=LOW_MEMORY)
-                // when the whole burst was uploaded on top of it. Refuse a Merge A the device cannot hold and keep the
-                // 12.5 MP merge, instead of starting a merge that ends in a process kill.
                 const std::uint64_t arenaBytes =
                     estimateMergeArenaBytes(fullW, fullH, rawrcam::capture::multiframe::kMergeAlgorithmRexture);
                 const std::uint64_t fullFrameBytes = std::uint64_t(fullW) * fullH * sizeof(std::uint16_t);
@@ -932,60 +931,134 @@ void MfsrCaptureJob::runStages(Published& published) {
                 // arena plus one frame is out of reach, so the 17-frame streamed merge is attempted like a 4-frame one.
                 const std::uint64_t kReclaimHeadroomBytes = 1024ull * 1024u * 1024u;
                 const std::uint64_t availBytes = readMemAvailableBytes();
-                LOGI("MULTIFRAME_HYBRID_PLAN arenaMB=%.0f poolMB=%.0f availMB=%.0f frames=%u",
+                const std::uint64_t fullPixels = std::uint64_t(fullW) * fullH;
+                const std::uint64_t rowBytes = std::uint64_t(fullW) * sizeof(std::uint16_t);
+                constexpr std::uint64_t kDevelopReserveBytes = 768ull * 1024u * 1024u;
+                const std::uint64_t budget =
+                    availBytes > kDevelopReserveBytes ? availBytes - kDevelopReserveBytes : 0u;
+                const auto stripNeed = [&](std::uint32_t rows) {
+                    return estimateMergeArenaBytes(fullW, rows, rawrcam::capture::multiframe::kMergeAlgorithmRexture) +
+                           4u * std::uint64_t(rows) * rowBytes;
+                };
+                const std::uint64_t fitPixels =
+                    availBytes != 0
+                        ? memoryFitStripPixels(fullW, fullH, fullPixels, kMinStripPixels, budget, stripNeed)
+                        : fullPixels;
+                const bool hybridStrip = fitPixels < fullPixels;
+                const auto strips = hybridStrip ? stripWindows(fullW, fullH, fitPixels, 256, 128, /*balanced=*/true)
+                                                : std::vector<StripWindow>{StripWindow{0, fullH, 0, 0, fullH}};
+                LOGI("MULTIFRAME_HYBRID_PLAN arenaMB=%.0f poolMB=%.0f availMB=%.0f frames=%u strips=%zu stripMP=%.1f",
                      double(arenaBytes) / (1024.0 * 1024.0), double(poolBytes) / (1024.0 * 1024.0),
-                     double(availBytes) / (1024.0 * 1024.0), hybridFullCount);
-                if (availBytes != 0 && availBytes + kReclaimHeadroomBytes < arenaBytes + fullFrameBytes) {
+                     double(availBytes) / (1024.0 * 1024.0), hybridFullCount, strips.size(),
+                     double(fitPixels) / 1e6);
+                if (availBytes != 0 && availBytes + kReclaimHeadroomBytes < stripNeed(strips.front().rows)) {
                     LOGI("MULTIFRAME_HYBRID_SKIP reason=memory");
                     throw std::runtime_error("hybrid_memory_insufficient");
                 }
                 auto& mutableCoordinator = ctx.burstCoordinator;
-                mutableCoordinator.releaseScratch();
-                mutableCoordinator.setRextureDetailRestore(true);
-                mutableCoordinator.setRextureMovingRestore(true);
-                mutableCoordinator.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(),
-                                              ctx.vulkan.queueFamily(), mergeSubmit, fullW, fullH, {}, cfg,
-                                              rawr::raw_gpu_pipeline::MergeAlgorithm::Rexture, hp);
-                std::vector<rawr::raw_gpu_pipeline::BurstFrame> framesA;
                 const std::uint32_t uploadCount = hybridFullCount;
-                framesA.reserve(uploadCount);
-                for (std::uint32_t i = 0; i < uploadCount; ++i) {
-                    rawr::raw_gpu_pipeline::BurstFrame f{};
-                    f.raw.ref = {i + 1u, baseMeta.timestampNs, fullW, fullH};
-                    f.parameters.normalization.blackByPhase =
-                        rawrcam::geometry::reorderRggbByCode(baseMeta.blackLevelPhysicalRggb, ctx.cfa);
-                    f.parameters.normalization.whiteLevel = baseMeta.effectiveWhiteLevel;
-                    f.parameters.whiteBalance = rawrcam::color::collapseRggbToRgb(job->referenceColor.baselineWbRggb);
-                    framesA.push_back(f);
-                }
-                if (framesA.size() < 1u) throw std::runtime_error("chroma_route_no_frames");
+                if (uploadCount == 0) throw std::runtime_error("chroma_route_no_frames");
                 const std::uint32_t baseRefIndex =
-                    std::min<std::uint32_t>(job->hybridBaseIndex, static_cast<std::uint32_t>(framesA.size() - 1u));
+                    std::min<std::uint32_t>(job->hybridBaseIndex, uploadCount - 1u);
+                const auto readHybridRows = [&](std::uint32_t index, std::uint32_t y0, std::uint32_t rows,
+                                                std::uint8_t* destination) {
+                    if (!destination) throw std::runtime_error("hybrid_frame_null");
+                    const std::uint64_t offset = std::uint64_t(y0) * rowBytes;
+                    const std::uint64_t bytes = std::uint64_t(rows) * rowBytes;
+                    if (job->hybridFullJournal) {
+                        job->hybridFullJournal->readRangeInto(index, offset, bytes, destination);
+                        return;
+                    }
+                    if (index >= job->hybridFullFrames.size() || !job->hybridFullFrames[index] ||
+                        job->hybridFullFrames[index]->size() < offset + bytes)
+                        throw std::runtime_error("hybrid_frame_index_invalid");
+                    std::memcpy(destination, job->hybridFullFrames[index]->data() + offset, bytes);
+                };
+                struct OwnedRgb {
+                    rawr::vk::OwnedImage image{};
+                    VkDevice device = VK_NULL_HANDLE;
+                    ~OwnedRgb() {
+                        if (image.image != VK_NULL_HANDLE) rawr::vk::destroyOwnedImage(device, image);
+                    }
+                } mergedRgb{rawr::vk::OwnedImage{}, ctx.vulkan.device()};
+                if (hybridStrip) {
+                    mergedRgb.image = rawr::vk::createOwnedImage(
+                        ctx.vulkan.physicalDevice(), ctx.vulkan.device(), fullW, fullH,
+                        VK_FORMAT_R16G16B16A16_SFLOAT,
+                        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                            VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+                }
                 // Stream one frame at a time: the merge asks for a frame right before its first use and releases it once
                 // consumed, so only the reference plus the frame in flight are resident (the plain Rexture path's
                 // pattern). The uploaded copies are gone when run() returns, long before the transfer and the DNG/JPEG.
                 rawr::raw_gpu_pipeline::BurstRunResult resA;
                 {
+                    const std::uint32_t stripRows = strips.front().rows;
+                    const std::uint64_t stripFrameBytes = std::uint64_t(fullW) * stripRows * sizeof(std::uint16_t);
                     rawrcam::capture::multiframe::RawBurstUpload pool;
-                    pool.initialize(ctx.vulkan, fullFrameBytes);
-                    hybridFrameBuffer.resize(hybridFrameBytes);
-                    const auto frameLoad = [&](std::uint32_t i) {
-                        if (i >= framesA.size()) throw std::runtime_error("hybrid_frame_index_invalid");
-                        auto& frame = framesA[i];
-                        if (frame.raw.image != VK_NULL_HANDLE) return;
-                        readHybridFrame(i, hybridFrameBuffer.data());
-                        frame.raw = pool.add(ctx.vulkan, ctx.vulkan.mfSubmitMutex(), fullW, fullH,
-                                             baseMeta.timestampNs, hybridFrameBuffer.data(), hybridFrameBytes);
-                    };
-                    const auto frameConsumed = [&](std::uint32_t i) {
-                        if (i >= framesA.size() || framesA[i].raw.image == VK_NULL_HANDLE) return;
-                        pool.release(framesA[i].raw);
-                        framesA[i].raw.image = VK_NULL_HANDLE;
-                        framesA[i].raw.view = VK_NULL_HANDLE;
-                    };
-                    resA = mutableCoordinator.run(framesA, baseRefIndex, frameConsumed, frameLoad);
+                    pool.initialize(ctx.vulkan, stripFrameBytes);
+                    hybridFrameBuffer.resize(stripFrameBytes);
+                    rawrcam::capture::multiframe::StripBlendGpu blender;
+                    if (hybridStrip)
+                        blender.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(),
+                                           ctx.vulkan.queueFamily(), mergeSubmit);
+                    for (const auto& window : strips) {
+                        mutableCoordinator.releaseScratch();
+                        mutableCoordinator.setRextureDetailRestore(true);
+                        mutableCoordinator.setRextureMovingRestore(true);
+                        // Hot pixel rows are relative to the window's top.
+                        cfg.hotPixels.clear();
+                        for (std::size_t k = 0; k + 1 < baseMeta.hotPixelMap.size(); k += 2)
+                            if (baseMeta.hotPixelMap[k + 1] >= int32_t(window.y0) &&
+                                baseMeta.hotPixelMap[k + 1] < int32_t(window.y0 + window.rows)) {
+                                cfg.hotPixels.push_back(baseMeta.hotPixelMap[k]);
+                                cfg.hotPixels.push_back(baseMeta.hotPixelMap[k + 1] - int32_t(window.y0));
+                            }
+                        mutableCoordinator.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(),
+                                                      ctx.vulkan.queueFamily(), mergeSubmit, fullW, window.rows, {},
+                                                      cfg, rawr::raw_gpu_pipeline::MergeAlgorithm::Rexture, hp);
+                        std::vector<rawr::raw_gpu_pipeline::BurstFrame> framesA;
+                        framesA.reserve(uploadCount);
+                        for (std::uint32_t i = 0; i < uploadCount; ++i) {
+                            rawr::raw_gpu_pipeline::BurstFrame f{};
+                            f.raw.ref = {i + 1u, baseMeta.timestampNs, fullW, window.rows};
+                            f.parameters.normalization.blackByPhase =
+                                rawrcam::geometry::reorderRggbByCode(baseMeta.blackLevelPhysicalRggb, ctx.cfa);
+                            f.parameters.normalization.whiteLevel = baseMeta.effectiveWhiteLevel;
+                            f.parameters.whiteBalance =
+                                rawrcam::color::collapseRggbToRgb(job->referenceColor.baselineWbRggb);
+                            framesA.push_back(f);
+                        }
+                        const auto frameLoad = [&](std::uint32_t i) {
+                            if (i >= framesA.size()) throw std::runtime_error("hybrid_frame_index_invalid");
+                            auto& frame = framesA[i];
+                            if (frame.raw.image != VK_NULL_HANDLE) return;
+                            readHybridRows(i, window.y0, window.rows, hybridFrameBuffer.data());
+                            frame.raw = pool.add(ctx.vulkan, ctx.vulkan.mfSubmitMutex(), fullW, window.rows,
+                                                 baseMeta.timestampNs, hybridFrameBuffer.data(), stripFrameBytes);
+                        };
+                        const auto frameConsumed = [&](std::uint32_t i) {
+                            if (i >= framesA.size() || framesA[i].raw.image == VK_NULL_HANDLE) return;
+                            pool.release(framesA[i].raw);
+                            framesA[i].raw.image = VK_NULL_HANDLE;
+                            framesA[i].raw.view = VK_NULL_HANDLE;
+                        };
+                        auto stripResult = mutableCoordinator.run(framesA, baseRefIndex, frameConsumed, frameLoad);
+                        if (hybridStrip) {
+                            if (!blender.run(stripResult.outputView, fullW, window.rows, mergedRgb.image.image,
+                                             mergedRgb.image.view, window.y0, window.writeBegin, window.blendEnd,
+                                             window.writeEnd))
+                                throw std::runtime_error("hybrid_strip_blend_failed");
+                            LOGI("MULTIFRAME_HYBRID_STRIP y0=%u rows=%u write=%u..%u blend=%u", window.y0, window.rows,
+                                 window.writeBegin, window.writeEnd, window.blendEnd - window.writeBegin);
+                            mutableCoordinator.releaseScratch();
+                        }
+                        resA = std::move(stripResult);
+                    }
                     hybridFrameBuffer = {};
                 }
+                const VkImage mergeAImage = hybridStrip ? mergedRgb.image.image : resA.output;
+                const VkImageView mergeAView = hybridStrip ? mergedRgb.image.view : resA.outputView;
 
                 // Chroma transfer: donor = the copied 12.5 MP merge, full = Merge A output.
                 rawrcam::capture::multiframe::chroma_transfer::ChromaTransferGpu transfer;
@@ -1001,8 +1074,8 @@ void MfsrCaptureJob::runStages(Published& published) {
                     tp.eps = 1e-4f;
                     tp.supportView = supportView;
                     // Write the transferred chroma back into Merge A's own output: no second 50 MP image.
-                    tp.outView = resA.outputView;
-                    const bool ok = transfer.run(donor.image, donor.view, resA.output, resA.outputView, tp, &tr);
+                    tp.outView = mergeAView;
+                    const bool ok = transfer.run(donor.image, donor.view, mergeAImage, mergeAView, tp, &tr);
                     if (!ok) throw std::runtime_error("chroma_transfer_failed");
                 }
 
@@ -1017,7 +1090,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                 proj.codeScale = rawr::raw_multiframe_output::sixteenBitCodeScale(proj.whiteLevel);
                 proj.sourceIsCfaR32f = false;
                 auto packed = transferOn ? outputAdapter.projectMerged(tr.image, tr.view, proj)
-                                         : outputAdapter.projectMerged(resA.output, resA.outputView, proj);
+                                         : outputAdapter.projectMerged(mergeAImage, mergeAView, proj);
                 // The 50 MP arena (~3.45 GiB) is only needed until the CFA projection has read it; free it before the
                 // DNG/JPEG path so it does not overlap the encode's own buffers.
                 mutableCoordinator.releaseScratch();
@@ -1041,8 +1114,8 @@ void MfsrCaptureJob::runStages(Published& published) {
                 rawrcam::capture::keepCroppedEdges(*detailFrame);
                 for (auto& black : detailFrame->metadata.blackLevelPhysicalRggb) black *= proj.codeScale;
                 detailFrame->metadata.effectiveWhiteLevel *= proj.codeScale;
-                LOGI("MULTIFRAME_HYBRID_REXTURE donor=%ux%u full=%ux%u frames=%zu ms=%.1f", donorW, donorH, fullW, fullH,
-                     framesA.size(), wallMs(begin));
+                LOGI("MULTIFRAME_HYBRID_REXTURE donor=%ux%u full=%ux%u frames=%u strips=%zu ms=%.1f", donorW, donorH,
+                     fullW, fullH, uploadCount, strips.size(), wallMs(begin));
             } catch (const std::exception& e) {
                 LOGE("MULTIFRAME_HYBRID_REXTURE_FAIL %s", e.what());
                 detailFrame.reset();
