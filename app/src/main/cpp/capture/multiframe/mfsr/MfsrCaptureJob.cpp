@@ -191,8 +191,12 @@ void MfsrCaptureJob::runStages(Published& published) {
             stripReason = "property";
         } else if (job && job->setRowWindow && memAvailable != 0) {
             // Merging next to the system's own working set: leave the rest of what is available to it, and to the
-            // stitched frame and the JPEG develop that follow.
-            const std::uint64_t budget = memAvailable / 4u * 3u;
+            // stitched frame and the develop/JPEG that follow the merge. The old 3/4-of-MemAvailable budget did not
+            // reserve the develop, so a 50 MP whole merge (2930 MB arena + resident frames) was chosen while later
+            // stages pushed a 12 GB phone into LMK.
+            constexpr std::uint64_t kDevelopReserveBytes = 768ull * 1024u * 1024u;
+            const std::uint64_t budget =
+                memAvailable > kDevelopReserveBytes ? memAvailable - kDevelopReserveBytes : 0u;
             const std::uint64_t fit = memoryFitStripPixels(
                 ctx.rawWidth, ctx.rawHeight, kStripMergePixels, kMinStripPixels, budget, [&](std::uint32_t rows) {
                     return estimateMergeArenaBytes(ctx.rawWidth, rows, work->tuning.mergeAlgorithm) +
