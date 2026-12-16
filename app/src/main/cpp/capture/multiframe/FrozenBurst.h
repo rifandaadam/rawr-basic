@@ -12,9 +12,6 @@
 namespace rawrcam::capture::persistence {
 class AcquiredRawJournal;
 }
-namespace rawrcam::capture {
-class RawUpload;
-}
 namespace rawrcam::capture::multiframe {
 class BracketCollector;
 // Which hybrid pipeline a hybrid burst runs. The DCG route merges the ring frames plus a binned full-size base as HDR+
@@ -60,10 +57,9 @@ struct FrozenBurst {
     // A hybrid burst: DCG support frames from the ring plus a full-size base. Their exposures differ, so the merge
     // must be exposure-weighted (HDR+ Quality), never the equal-exposure Rexture.
     bool hybridSupport = false;
-    // Hybrid Rexture only: the full-size frames uploaded to the GPU so they can be merged (the DCG route keeps them in
-    // the journal and only reads them host-side for the injection). Unset on the DCG route.
+    // Hybrid Rexture only: the full-size frames are streamed from hybridFullJournal straight into the merge
+    // (FrameLoad/FrameConsumed), so no uploaded copies are held here.
     HybridRoute hybridRoute = HybridRoute::Dcg;
-    std::shared_ptr<capture::RawUpload> hybridUpload;
     // Hybrid Rexture: the binned full-size base, used by the donor merge as an alignment anchor only (its pixels never
     // merge). Cleared from the coordinator after the donor run.
     struct AlignmentReference {

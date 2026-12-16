@@ -25,7 +25,7 @@
 #include "capture/multiframe/hybrid_detail/HybridDetailGpu.h"
 #include "capture/multiframe/hybrid_detail/HybridDetailPlan.h"
 #include "capture/multiframe/chroma_transfer/ChromaTransferGpu.h"
-#include "capture/RawUpload.h"
+#include "capture/multiframe/RawBurstUpload.h"
 #include "rawr/vk/OwnedImage.h"
 #include "capture/multiframe/MultiframeDescription.h"
 #include "capture/multiframe/MultiframeQueueHelpers.h"
@@ -771,11 +771,11 @@ void MfsrCaptureJob::runStages(Published& published) {
         // the 12.5 MP merge outputs in place.
         std::shared_ptr<rawrcam::imaging::RawSnapshot> detailFrame;
         // Hybrid Rexture route: Merge B (the 12.5 MP DCG merge just run) supplies clean chroma, a fresh 50 MP Rexture
-        // merge of the uploaded full-size frames supplies detail, and the chroma is transferred onto it. The result is a
+        // merge of the full-size frames (streamed from the journal) supplies detail, and the chroma is transferred onto it. The result is a
         // 50 MP CFA in the same shape the detail injection produced, so the DNG/JPEG path below is unchanged. A failure
         // leaves the 12.5 MP merge outputs in place.
-        if (job->hybridRoute == rawrcam::capture::multiframe::HybridRoute::Rexture && job->hybridUpload &&
-            hybridBaseWidth && hybridBaseHeight) {
+        if (job->hybridRoute == rawrcam::capture::multiframe::HybridRoute::Rexture && hybridBaseWidth &&
+            hybridBaseHeight) {
             try {
                 const auto begin = std::chrono::steady_clock::now();
                 const auto& baseMeta = job->hybridBaseMetadata;
@@ -888,13 +888,32 @@ void MfsrCaptureJob::runStages(Published& published) {
                 }
                 }
 
-                // Merge A: the uploaded full-size frames, Rexture with both restore stages on.
+                // Merge A: the full-size frames streamed from the journal, Rexture with both restore stages on.
                 rawr::raw_merge_common::Config cfg{};
                 cfg.cfa = static_cast<rawr::raw_merge_common::CfaPattern>(ctx.cfa);
                 cfg.estimateNoiseFromBurst = true;
                 cfg.mixedModeBurst = false;
                 cfg.hotPixels = baseMeta.hotPixelMap;
                 rawr::raw_merge_hdrplus_gpu::Config hp{};
+                // The 50 MP arena is ~3.45 GiB and the Device log showed the process killed by LMK (reason=LOW_MEMORY)
+                // when the whole burst was uploaded on top of it. Refuse a Merge A the device cannot hold and keep the
+                // 12.5 MP merge, instead of starting a merge that ends in a process kill.
+                const std::uint64_t arenaBytes =
+                    estimateMergeArenaBytes(fullW, fullH, rawrcam::capture::multiframe::kMergeAlgorithmRexture);
+                const std::uint64_t fullFrameBytes = std::uint64_t(fullW) * fullH * sizeof(std::uint16_t);
+                const std::uint64_t poolBytes = 4u * fullFrameBytes;  // a few frames in flight, not the whole burst
+                // MemAvailable already counts reclaimable page cache, but the kernel can reclaim more while the driver
+                // allocates; the old whole-burst upload proved a peak above it still runs. Refuse only when even the
+                // arena plus one frame is out of reach, so the 17-frame streamed merge is attempted like a 4-frame one.
+                const std::uint64_t kReclaimHeadroomBytes = 1024ull * 1024u * 1024u;
+                const std::uint64_t availBytes = readMemAvailableBytes();
+                LOGI("MULTIFRAME_HYBRID_PLAN arenaMB=%.0f poolMB=%.0f availMB=%.0f frames=%u",
+                     double(arenaBytes) / (1024.0 * 1024.0), double(poolBytes) / (1024.0 * 1024.0),
+                     double(availBytes) / (1024.0 * 1024.0), hybridFullCount);
+                if (availBytes != 0 && availBytes + kReclaimHeadroomBytes < arenaBytes + fullFrameBytes) {
+                    LOGI("MULTIFRAME_HYBRID_SKIP reason=memory");
+                    throw std::runtime_error("hybrid_memory_insufficient");
+                }
                 auto& mutableCoordinator = ctx.burstCoordinator;
                 mutableCoordinator.releaseScratch();
                 mutableCoordinator.setRextureDetailRestore(true);
@@ -903,14 +922,11 @@ void MfsrCaptureJob::runStages(Published& published) {
                                               ctx.vulkan.queueFamily(), mergeSubmit, fullW, fullH, {}, cfg,
                                               rawr::raw_gpu_pipeline::MergeAlgorithm::Rexture, hp);
                 std::vector<rawr::raw_gpu_pipeline::BurstFrame> framesA;
-                const std::uint32_t uploadCount = std::min<std::uint32_t>(job->hybridUpload->count(), job->hybridFullCount);
+                const std::uint32_t uploadCount = hybridFullCount;
                 framesA.reserve(uploadCount);
                 for (std::uint32_t i = 0; i < uploadCount; ++i) {
                     rawr::raw_gpu_pipeline::BurstFrame f{};
                     f.raw.ref = {i + 1u, baseMeta.timestampNs, fullW, fullH};
-                    f.raw.image = job->hybridUpload->image(i);
-                    f.raw.view = job->hybridUpload->view(i);
-                    f.raw.format = job->hybridUpload->format();
                     f.parameters.normalization.blackByPhase =
                         rawrcam::geometry::reorderRggbByCode(baseMeta.blackLevelPhysicalRggb, ctx.cfa);
                     f.parameters.normalization.whiteLevel = baseMeta.effectiveWhiteLevel;
@@ -920,7 +936,31 @@ void MfsrCaptureJob::runStages(Published& published) {
                 if (framesA.size() < 1u) throw std::runtime_error("chroma_route_no_frames");
                 const std::uint32_t baseRefIndex =
                     std::min<std::uint32_t>(job->hybridBaseIndex, static_cast<std::uint32_t>(framesA.size() - 1u));
-                auto resA = mutableCoordinator.run(framesA, baseRefIndex);
+                // Stream one frame at a time: the merge asks for a frame right before its first use and releases it once
+                // consumed, so only the reference plus the frame in flight are resident (the plain Rexture path's
+                // pattern). The uploaded copies are gone when run() returns, long before the transfer and the DNG/JPEG.
+                rawr::raw_gpu_pipeline::BurstRunResult resA;
+                {
+                    rawrcam::capture::multiframe::RawBurstUpload pool;
+                    pool.initialize(ctx.vulkan, fullFrameBytes);
+                    hybridFrameBuffer.resize(hybridFrameBytes);
+                    const auto frameLoad = [&](std::uint32_t i) {
+                        if (i >= framesA.size()) throw std::runtime_error("hybrid_frame_index_invalid");
+                        auto& frame = framesA[i];
+                        if (frame.raw.image != VK_NULL_HANDLE) return;
+                        readHybridFrame(i, hybridFrameBuffer.data());
+                        frame.raw = pool.add(ctx.vulkan, ctx.vulkan.mfSubmitMutex(), fullW, fullH,
+                                             baseMeta.timestampNs, hybridFrameBuffer.data(), hybridFrameBytes);
+                    };
+                    const auto frameConsumed = [&](std::uint32_t i) {
+                        if (i >= framesA.size() || framesA[i].raw.image == VK_NULL_HANDLE) return;
+                        pool.release(framesA[i].raw);
+                        framesA[i].raw.image = VK_NULL_HANDLE;
+                        framesA[i].raw.view = VK_NULL_HANDLE;
+                    };
+                    resA = mutableCoordinator.run(framesA, baseRefIndex, frameConsumed, frameLoad);
+                    hybridFrameBuffer = {};
+                }
 
                 // Chroma transfer: donor = the copied 12.5 MP merge, full = Merge A output.
                 rawrcam::capture::multiframe::chroma_transfer::ChromaTransferGpu transfer;
@@ -935,6 +975,8 @@ void MfsrCaptureJob::runStages(Published& published) {
                     tp.fullHeight = fullH;
                     tp.eps = 1e-4f;
                     tp.supportView = supportView;
+                    // Write the transferred chroma back into Merge A's own output: no second 50 MP image.
+                    tp.outView = resA.outputView;
                     const bool ok = transfer.run(donor.image, donor.view, resA.output, resA.outputView, tp, &tr);
                     if (!ok) throw std::runtime_error("chroma_transfer_failed");
                 }
@@ -951,6 +993,9 @@ void MfsrCaptureJob::runStages(Published& published) {
                 proj.sourceIsCfaR32f = false;
                 auto packed = transferOn ? outputAdapter.projectMerged(tr.image, tr.view, proj)
                                          : outputAdapter.projectMerged(resA.output, resA.outputView, proj);
+                // The 50 MP arena (~3.45 GiB) is only needed until the CFA projection has read it; free it before the
+                // DNG/JPEG path so it does not overlap the encode's own buffers.
+                mutableCoordinator.releaseScratch();
                 if (transferOn) transfer.releaseOutput();
                 transfer.reset();
                 // The donor copies are only needed by the transfer.

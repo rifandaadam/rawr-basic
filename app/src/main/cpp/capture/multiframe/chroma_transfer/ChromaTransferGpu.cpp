@@ -199,7 +199,9 @@ bool ChromaTransferGpu::ensureResources(const Params& params) {
         return false;
     }
     const std::uint32_t cellW = params.donorWidth / 2u, cellH = params.donorHeight / 2u;
-    if (cellW == cellW_ && cellH == cellH_ && params.fullWidth == fullW_ && params.fullHeight == fullH_ && out_)
+    const bool external = params.outView != VK_NULL_HANDLE;
+    if (cellW == cellW_ && cellH == cellH_ && params.fullWidth == fullW_ && params.fullHeight == fullH_ &&
+        external == externalOut_ && (external ? outView_ == params.outView : out_ != VK_NULL_HANDLE))
         return true;
     releaseOutput();
     destroyImage(donorCell_, donorCellMemory_, donorCellView_);
@@ -208,13 +210,16 @@ bool ChromaTransferGpu::ensureResources(const Params& params) {
     cellH_ = cellH;
     fullW_ = params.fullWidth;
     fullH_ = params.fullHeight;
+    externalOut_ = external;
     try {
         const VkImageUsageFlags kStorage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         createImage(VK_FORMAT_R32G32B32A32_SFLOAT, cellW_, cellH_, kStorage, donorCell_, donorCellMemory_,
                     donorCellView_);
         createImage(VK_FORMAT_R32_SFLOAT, cellW_, cellH_, kStorage, fullCell_, fullCellMemory_, fullCellView_);
         createImage(VK_FORMAT_R32G32B32A32_SFLOAT, cellW_, cellH_, kStorage, coeff_, coeffMemory_, coeffView_);
-        createImage(VK_FORMAT_R16G16B16A16_SFLOAT, fullW_, fullH_, kStorage, out_, outMemory_, outView_);
+        // In-place: the caller's merge output is the destination, no second 50 MP image.
+        if (external) outView_ = params.outView;
+        else createImage(VK_FORMAT_R16G16B16A16_SFLOAT, fullW_, fullH_, kStorage, out_, outMemory_, outView_);
     } catch (...) {
         releaseOutput();
         destroyImage(donorCell_, donorCellMemory_, donorCellView_);
@@ -274,8 +279,9 @@ void ChromaTransferGpu::record(VkImageView donorView, VkImageView fullView, cons
                 fullCell_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
         barrier(0, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 coeff_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-        barrier(0, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                out_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+        if (out_)
+            barrier(0, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, out_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
         layoutsReady_ = true;
     }
     // The merge wrote donor/full before this run; make those writes visible to the compute reads.
@@ -354,7 +360,7 @@ bool ChromaTransferGpu::run(VkImage donorRgb, VkImageView donorView, VkImage ful
         const double ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         if (result) {
-            result->image = out_;
+            result->image = out_ ? out_ : fullRgb;
             result->view = outView_;
             result->format = VK_FORMAT_R16G16B16A16_SFLOAT;
             result->width = fullW_;
@@ -369,7 +375,12 @@ bool ChromaTransferGpu::run(VkImage donorRgb, VkImageView donorView, VkImage ful
     }
 }
 
-void ChromaTransferGpu::releaseOutput() noexcept { destroyImage(out_, outMemory_, outView_); }
+void ChromaTransferGpu::releaseOutput() noexcept {
+    if (!device_) return;
+    if (out_ != VK_NULL_HANDLE) destroyImage(out_, outMemory_, outView_);
+    else outView_ = VK_NULL_HANDLE;  // external: the merge output is the caller's to keep
+    externalOut_ = false;
+}
 
 void ChromaTransferGpu::reset() noexcept {
     if (!device_) return;

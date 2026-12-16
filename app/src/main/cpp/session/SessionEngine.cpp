@@ -949,8 +949,9 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
     support->referenceMetadata = baseMetadata;
     support->referenceColor = baseColor;
     } else {
-        // Rexture route: the ring frames merge on their own (Merge B, chroma); the full-size frames have to reach the GPU
-        // for Merge A (detail). Upload them one at a time; the journal stays for the base DNG readback.
+        // Rexture route: the ring frames merge on their own (Merge B, chroma); the full-size frames stay in the journal
+        // and Merge A streams them into the GPU one at a time (FrameLoad/FrameConsumed). Uploading the whole burst up
+        // front held N x ~100 MB and pushed a 17-frame burst into LMK.
         try {
             // The binned base is the donor merge's alignment anchor (never merged): it puts the DCG chroma in the same
             // pose as the full-size merge, which is what the transfer needs.
@@ -990,20 +991,9 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
             support->hybridAlignmentReference.exposure =
                 float(rawrcam::capture::multiframe::linearExposure(binMetadata) * 1.0e-6);
 
-            auto upload = std::make_shared<capture::RawUpload>(vulkanContext_, width, height, frameCount);
-            std::vector<std::uint8_t> buffer(frameBytes);
-            for (std::uint32_t i = 0; i < frameCount; ++i) {
-                if (journal) {
-                    journal->readFrameInto(i, buffer.data());
-                } else {
-                    std::memcpy(buffer.data(), packedFallback[i]->data(), frameBytes);
-                }
-                upload->upload(i, buffer.data());
-            }
             support->hybridRoute = rawrcam::capture::multiframe::HybridRoute::Rexture;
-            support->hybridUpload = std::move(upload);
         } catch (const std::exception& e) {
-            appendDiagnostic(std::string("HYBRID_REXTURE_UPLOAD_FAILED ") + e.what());
+            appendDiagnostic(std::string("HYBRID_REXTURE_ANCHOR_FAILED ") + e.what());
             return UINT32_MAX;
         }
     }

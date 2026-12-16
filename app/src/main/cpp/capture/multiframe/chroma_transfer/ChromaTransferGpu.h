@@ -22,6 +22,10 @@ struct Params {
     // Donor support map (r16f, the cell grid): where it is ~0 no companion covered the donor, so the transfer keeps the
     // full-size merge's own chroma there instead of the donor's (the anchored donor's border). Null: no gating.
     VkImageView supportView = VK_NULL_HANDLE;
+    // When set, pass 3 writes into this image instead of allocating a second full-size one. It must be the caller's
+    // fullWidth x fullHeight RGBA16F merge output in GENERAL layout: the apply reads each pixel before overwriting it,
+    // so using the guide image itself as the destination is safe. Saves ~400 MB at 50 MP.
+    VkImageView outView = VK_NULL_HANDLE;
 };
 
 struct Result {
@@ -89,6 +93,7 @@ class ChromaTransferGpu final {
 
     std::uint32_t cellW_ = 0, cellH_ = 0, fullW_ = 0, fullH_ = 0;
     VkImageView supportView_ = VK_NULL_HANDLE;
+    bool externalOut_ = false;  // outView_ belongs to the caller (the merge output), not to this object
     bool layoutsReady_ = false;  // owned images are past UNDEFINED
 };
 
