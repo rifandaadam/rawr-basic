@@ -14,7 +14,7 @@
 namespace rawrcam::capture::multiframe::chroma_transfer {
 namespace {
 constexpr std::uint32_t kLocal = 8;
-constexpr std::uint32_t kPushBytes = 20;  // longest push block (cell_full / apply); the range covers all passes
+constexpr std::uint32_t kPushBytes = 24;  // longest push block (cell_full / apply); the range covers all passes
 
 void check(VkResult result, const char* operation) {
     if (result != VK_SUCCESS) throw std::runtime_error(std::string(operation) + " VkResult=" + std::to_string(result));
@@ -35,7 +35,8 @@ struct ApplyPush {
     std::uint32_t cellH;
     std::uint32_t fullW;
     std::uint32_t fullH;
-    std::uint32_t gate;  // 1: use Merge A's chroma where the donor support is ~0
+    std::uint32_t gate;  // 1: keep Merge A's own RGB where the donor support is ~0
+    float gain;          // full-merge / donor exposure scale for the additive chroma
 };
 struct FitPush {
     std::uint32_t cellW;
@@ -325,7 +326,7 @@ void ChromaTransferGpu::record(VkImageView donorView, VkImageView fullView, cons
 
     // Pass 3: apply at full resolution.
     vkCmdBindPipeline(command_, VK_PIPELINE_BIND_POINT_COMPUTE, applyPipeline_);
-    ApplyPush ap{cellW, cellH, fullW_, fullH_, supportView_ ? 1u : 0u};
+    ApplyPush ap{cellW, cellH, fullW_, fullH_, supportView_ ? 1u : 0u, params.exposureGain};
     vkCmdPushConstants(command_, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ap), &ap);
     vkCmdDispatch(command_, groups(fullW_), groups(fullH_), 1);
     // Make the result visible to the caller's projection pass.

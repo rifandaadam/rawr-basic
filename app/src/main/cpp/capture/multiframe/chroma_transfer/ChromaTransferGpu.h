@@ -26,6 +26,9 @@ struct Params {
     // fullWidth x fullHeight RGBA16F merge output in GENERAL layout: the apply reads each pixel before overwriting it,
     // so using the guide image itself as the destination is safe. Saves ~400 MB at 50 MP.
     VkImageView outView = VK_NULL_HANDLE;
+    // Exposure scale from the donor merge to the full-size merge (full luma / donor luma), so the donor's chroma
+    // difference lands at the full merge's level. 1 when the two merges share an exposure scale.
+    float exposureGain = 1.0f;
 };
 
 struct Result {

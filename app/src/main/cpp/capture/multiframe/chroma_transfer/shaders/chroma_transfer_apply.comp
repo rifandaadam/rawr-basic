@@ -1,26 +1,28 @@
 #version 450
-// Chroma transfer, pass 3: apply the guided filter at full resolution, with the coefficients carried by a separable
-// cubic B-spline (C2, no overshoot at the cell kinks — a bilinear upsample leaves 4x4 steps here).
+// Chroma transfer, pass 3: additive chroma from the clean donor at full resolution.
 //
-//   r_h = a_r_up * Y + b_r_up ,  b_h = a_b_up * Y + b_b_up
-//   R = Y*r_h , B = Y*b_h , G = (Y - 0.299R - 0.114B)/0.587
+// The 50 MP merge keeps its own luma Y (detail); the donor's chroma difference (R-Y, G-Y, B-Y) is carried on a
+// separable cubic B-spline (C2, no overshoot at the cell kinks) and added to it:
+//   R = Y + gain * Cr_up ,  G = Y + gain * Cg_up ,  B = Y + gain * Cb_up
+// The old ratio form (R = Y * r_up) multiplied the full-resolution luma into chroma, so a luma noise spike in near-black
+// became a saturated red/green dot. Additive chroma keeps such a spike neutral (bright, not coloured).
 //
 // Output is the same RGB RGBA16F the merge produced, so the existing CFA projection picks the site's channel unchanged.
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 0, binding = 1, rgba16f) readonly uniform image2D fullRgb;
-layout(set = 0, binding = 4, rgba32f) readonly uniform image2D coeff;   // (a_r, b_r, a_b, b_b) at the cell grid
+layout(set = 0, binding = 2, rgba32f) readonly uniform image2D donorCell;  // (R, G, B, Y) at the cell grid
 layout(set = 0, binding = 5, rgba16f) writeonly uniform image2D outRgb;
-layout(set = 0, binding = 6, r16f) readonly uniform image2D supportImg;  // donor per-cell support
+layout(set = 0, binding = 6, r16f) readonly uniform image2D supportImg;   // donor per-cell support
 
 layout(push_constant) uniform Parameters {
     uint cellW;
     uint cellH;
     uint fullW;
     uint fullH;
-    uint gate;  // 1: keep Merge A's own chroma where the donor has no companion support
-}
-p;
+    uint gate;    // 1: keep Merge A's own RGB where the donor has no companion support
+    float gain;   // exposure scale: full merge luma / donor luma
+} p;
 
 void bspline(float t, out float w[4]) {
     const float t2 = t * t;
@@ -35,8 +37,23 @@ void main() {
     ivec2 q = ivec2(gl_GlobalInvocationID.xy);
     if (q.x >= int(p.fullW) || q.y >= int(p.fullH)) return;
 
-    const vec3 rgb = imageLoad(fullRgb, q).rgb;
-    const float Y = max(0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b, 1e-6);
+    const vec3 full = imageLoad(fullRgb, q).rgb;
+
+    if (p.gate != 0u) {
+        // No companion covered this donor cell (the anchored donor's border): keep the full-size merge's own RGB
+        // exactly. Gate the outer few cells too: at the very edge the donor support is clamp-ambiguous and those are
+        // the border cells no companion covers. Interior cells with a little support are NOT gated: in dark, textureless
+        // areas the robustness sum drops even though the donor covers them.
+        const ivec2 sz = imageSize(supportImg);
+        const ivec2 c = clamp(q / 4, ivec2(0), sz - 1);
+        const bool edge = c.x < 4 || c.y < 4 || c.x >= sz.x - 4 || c.y >= sz.y - 4;
+        if (imageLoad(supportImg, c).x < 0.01 || edge) {
+            imageStore(outRgb, q, vec4(full, 1.0));
+            return;
+        }
+    }
+
+    const float Y = 0.299 * full.r + 0.587 * full.g + 0.114 * full.b;
 
     // Full pixel (q) -> cell coordinate: one cell is four full pixels per axis.
     const vec2 pos = (vec2(q) + 0.5) / 4.0 - 0.5;
@@ -46,41 +63,15 @@ void main() {
     bspline(frac.y, wy);
     bspline(frac.x, wx);
 
-    vec4 acc = vec4(0.0);
+    vec4 dc = vec4(0.0);
     for (int ky = 0; ky < 4; ++ky)
         for (int kx = 0; kx < 4; ++kx) {
             const ivec2 c = clamp(ivec2(base) + ivec2(kx - 1, ky - 1), ivec2(0),
                                   ivec2(int(p.cellW) - 1, int(p.cellH) - 1));
-            acc += (wy[ky] * wx[kx]) * imageLoad(coeff, c);
+            dc += (wy[ky] * wx[kx]) * imageLoad(donorCell, c);
         }
-
-    const float r = acc.x * Y + acc.y;   // a_r_up * Y + b_r_up
-    const float beta = acc.z * Y + acc.w;  // a_b_up * Y + b_b_up
-    float rOut = r;
-    float bOut = beta;
-    bool gated = false;
-    if (p.gate != 0u) {
-        // No companion covered this donor cell (e.g. the anchored donor's border): keep the full-size merge's own chroma
-        // there instead of the single-frame donor noise/hot pixels the transfer would otherwise spread 4x4.
-        const ivec2 sz = imageSize(supportImg);
-        const ivec2 c = clamp(q / 4, ivec2(0), sz - 1);
-        // Gate the outer few cells too: at the very edge the donor support is clamp-ambiguous (the corner can read an
-        // interior cell whose support is fine) and those are exactly the border cells no companion covers.
-        const bool edge = c.x < 4 || c.y < 4 || c.x >= sz.x - 4 || c.y >= sz.y - 4;
-        if (imageLoad(supportImg, c).x < 1.0 || edge) {
-            rOut = rgb.r / Y;
-            bOut = rgb.b / Y;
-            gated = true;
-        }
-    }
-    if (!gated) {
-        // Outlier clamp, against the donor's own local chroma (b_up, acc.y/acc.w) — not against Merge A, whose ratio is
-        // noisy in the dark. A donor hot pixel jumps far past +-0.6 and is clamped to the neighbourhood value; the
-        // gated border must not be pulled back here.
-        const float lim = 0.6;
-        rOut = clamp(rOut, acc.y - lim, acc.y + lim);
-        bOut = clamp(bOut, acc.w - lim, acc.w + lim);
-    }
-    const float gcoef = max(1.0 - 0.299 * rOut - 0.114 * bOut, 1e-3) / 0.587;
-    imageStore(outRgb, q, vec4(Y * rOut, Y * gcoef, Y * bOut, 1.0));
+    const float donorY = max(dc.a, 1e-6);
+    const vec3 chroma = (dc.rgb - vec3(donorY)) * p.gain;
+    const vec3 transferred = max(vec3(Y) + chroma, vec3(0.0));
+    imageStore(outRgb, q, vec4(transferred, 1.0));
 }
