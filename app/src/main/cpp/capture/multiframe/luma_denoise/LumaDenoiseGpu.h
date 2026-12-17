@@ -20,11 +20,9 @@ class LumaDenoiseGpu final {
         std::uint32_t donorWidth = 0, donorHeight = 0;
         float slope50 = 0.0f, offset50 = 0.0f;          // noise model of the full-size merge: var = a*x + b
         float slopeD = 0.0f, offsetD = 0.0f;            // noise model of the donor merge
-        std::array<float, 3> varN{};                    // per-band noise variance after VST (full-size)
-        std::array<float, 3> varND{};                   // per-band noise variance after VST (donor)
-        std::array<float, 3> k{};                       // DCG prior strength per band
-        float lambda = 1.0f;                            // noise subtraction factor for var_self
-        std::array<float, 3> alphaMin{};                // Wiener gain floor per band
+        // Coring transition: gain = smoothstep(tLow*T, tHigh*T, |c|); |c| >= tHigh*T keeps 100% of its amplitude.
+        float tLow = 0.8f;
+        float tHigh = 1.6f;
     };
 
     LumaDenoiseGpu() = default;
@@ -48,7 +46,6 @@ class LumaDenoiseGpu final {
     std::uint32_t memoryType(std::uint32_t bits, VkMemoryPropertyFlags flags) const;
     void createImage(Img& img, std::uint32_t w, std::uint32_t h);
     void destroyImage(Img& img) noexcept;
-
     VkPhysicalDevice physical_ = VK_NULL_HANDLE;
     VkDevice device_ = VK_NULL_HANDLE;
     std::uint32_t queueFamily_ = 0;

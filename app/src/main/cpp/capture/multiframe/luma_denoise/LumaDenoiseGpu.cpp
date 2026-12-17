@@ -1,6 +1,7 @@
 #include "capture/multiframe/luma_denoise/LumaDenoiseGpu.h"
 
 #include <algorithm>
+#include <cmath>
 #include <deque>
 #include <stdexcept>
 #include <string>
@@ -44,12 +45,111 @@ struct AlphaPush {
     std::uint32_t upsample;
     float varN;
     float varND;
-    float k;
-    float lambda;
-    float alphaMin;
+    float tLow;
+    float tHigh;
 };
 
 std::uint32_t groups(std::uint32_t extent) { return (extent + kLocal - 1) / kLocal; }
+
+// Band noise gain for unit white noise through the GPU pyramid (5-tap Gaussian down at even samples, 2x bilinear up).
+// Calculated once from the same kernels the shaders use, so no per-band constant is hardcoded.
+std::array<float, 3> computeBandGains() {
+    constexpr int N = 128;
+    static const float k[5] = {1.0f / 16.0f, 4.0f / 16.0f, 6.0f / 16.0f, 4.0f / 16.0f, 1.0f / 16.0f};
+    auto down = [&](const std::vector<float>& in, int w, int h, std::vector<float>& out, int& ow, int& oh) {
+        std::vector<float> tmp(std::size_t(w) * h);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                float a = 0.0f;
+                for (int i = -2; i <= 2; ++i) a += k[i + 2] * in[std::size_t(y) * w + std::clamp(x + i, 0, w - 1)];
+                tmp[std::size_t(y) * w + x] = a;
+            }
+        ow = w / 2;
+        oh = h / 2;
+        out.assign(std::size_t(ow) * oh, 0.0f);
+        for (int y = 0; y < oh; ++y)
+            for (int x = 0; x < ow; ++x) {
+                float a = 0.0f;
+                for (int j = -2; j <= 2; ++j)
+                    a += k[j + 2] * tmp[std::size_t(std::clamp(2 * y + j, 0, h - 1)) * w + 2 * x];
+                out[std::size_t(y) * ow + x] = a;
+            }
+    };
+    auto up = [&](const std::vector<float>& in, int w, int h, int ow, int oh) {
+        std::vector<float> out(std::size_t(ow) * oh, 0.0f);
+        auto g = [&](int yy, int xx) {
+            return in[std::size_t(std::clamp(yy, 0, h - 1)) * w + std::clamp(xx, 0, w - 1)];
+        };
+        for (int y = 0; y < oh; ++y) {
+            const float fy = (y + 0.5f) * 0.5f - 0.5f;
+            const int y0 = int(std::floor(fy));
+            const float ty = fy - y0;
+            for (int x = 0; x < ow; ++x) {
+                const float fx = (x + 0.5f) * 0.5f - 0.5f;
+                const int x0 = int(std::floor(fx));
+                const float tx = fx - x0;
+                out[std::size_t(y) * ow + x] =
+                    (1 - ty) * ((1 - tx) * g(y0, x0) + tx * g(y0, x0 + 1)) +
+                    ty * ((1 - tx) * g(y0 + 1, x0) + tx * g(y0 + 1, x0 + 1));
+            }
+        }
+        return out;
+    };
+    std::vector<float> l0(std::size_t(N) * N);
+    uint32_t s = 123456789u;
+    for (float& v : l0) {
+        s = s * 1664525u + 1013904223u;
+        v = (float(s >> 8) / float(1u << 24) - 0.5f) * 3.4641016f;  // uniform -> unit variance
+    }
+    std::vector<float> l1, l2, l3;
+    int w0 = N, h0 = N, w1 = 0, h1 = 0, w2 = 0, h2 = 0, w3 = 0, h3 = 0;
+    down(l0, w0, h0, l1, w1, h1);
+    down(l1, w1, h1, l2, w2, h2);
+    down(l2, w2, h2, l3, w3, h3);
+    std::array<float, 3> out{};
+    const std::vector<float>* lvls[3] = {&l0, &l1, &l2};
+    const std::vector<float>* nxts[3] = {&l1, &l2, &l3};
+    const int lws[3] = {w0, w1, w2}, lhs[3] = {h0, h1, h2};
+    const int nws[3] = {w1, w2, w3}, nhs[3] = {h1, h2, h3};
+    for (int b = 0; b < 3; ++b) {
+        const auto u = up(*nxts[b], nws[b], nhs[b], lws[b], lhs[b]);
+        double v = 0.0;
+        for (std::size_t i = 0; i < lvls[b]->size(); ++i) {
+            const double d = double((*lvls[b])[i]) - double(u[i]);
+            v += d * d;
+        }
+        out[b] = float(v / double(lvls[b]->size()));
+    }
+    return out;
+}
+
+// Noise variance after the VST on a flat field at `level` with the fitted model (the transform is designed to make
+// this ~1; the calculation catches a mismatched/noisy model scale).
+float flatVstVar(float a, float b, float level) {
+    if (!(a > 1e-9f)) return 1.0f;  // scale mode: y / sqrt(b) normalises the variance to 1 as well
+    constexpr int N = 4096;
+    uint32_t s = 987654321u;
+    auto rnd = [&] {
+        s = s * 1664525u + 1013904223u;
+        return float(s >> 8) / float(1u << 24);
+    };
+    const float sigma = std::sqrt(std::max(a * level + b, 1e-20f));
+    double sum = 0.0, sq = 0.0;
+    for (int i = 0; i < N; i += 2) {
+        const float u1 = std::max(rnd(), 1e-6f), u2 = rnd();
+        const float r = std::sqrt(-2.0f * std::log(u1));
+        const float z0 = r * std::cos(6.2831853f * u2);
+        const float z1 = r * std::sin(6.2831853f * u2);
+        for (float z : {z0, z1}) {
+            const float y = level + sigma * z;
+            const float t = (2.0f / a) * std::sqrt(std::max(a * y + 0.375f * a * a + b, 0.0f));
+            sum += t;
+            sq += double(t) * t;
+        }
+    }
+    const double var = sq / N - (sum / N) * (sum / N);
+    return float(std::clamp(var, 0.25, 4.0));
+}
 }  // namespace
 
 LumaDenoiseGpu::~LumaDenoiseGpu() { reset(); }
@@ -289,6 +389,16 @@ bool LumaDenoiseGpu::run(VkImage rgbImage, VkImageView rgbView, VkImage donorIma
 
     try {
         check(vkResetDescriptorPool(device_, descriptorPool_, 0), "luma denoise reset pool");
+        const std::array<float, 3> bandGain = computeBandGains();
+        const float fv50 = flatVstVar(params.slope50, params.offset50, 0.05f);
+        const float fvD = flatVstVar(params.slopeD, params.offsetD, 0.05f);
+        std::array<float, 3> varN{}, varND{};
+        for (int i = 0; i < 3; ++i) {
+            varN[i] = bandGain[i] * fv50;
+            varND[i] = bandGain[i] * fvD;
+        }
+        const float tLow = std::max(0.1f, params.tLow);
+        const float tHigh = std::max(tLow + 0.25f, params.tHigh);
         // ---- Donor (DCG prior): VST luma, 3-level pyramid, band energies at levels 0 and 1 ----
         Img& td = create(DW, DH);
         Img& D1 = create(DW / 2, DH / 2);
@@ -345,15 +455,12 @@ bool LumaDenoiseGpu::run(VkImage rgbImage, VkImageView rgbView, VkImage donorIma
             dispatch(bandPipeline_, L1.view, L2.view, B1.view, &s1, sizeof(s1), W / 2, H / 2);
             SizePush s2{W / 4, H / 4};
             dispatch(bandPipeline_, L2.view, L3.view, B2.view, &s2, sizeof(s2), W / 4, H / 4);
-            // Alpha and multiplied bands; the outputs reuse the VST/level buffers no longer needed.
-            AlphaPush a0{W, H, DW, DH, 1u, params.varN[0], params.varND[0], params.k[0], params.lambda,
-                         params.alphaMin[0]};
+            // Coring and multiplied bands; the outputs reuse the VST/level buffers no longer needed.
+            AlphaPush a0{W, H, DW, DH, 1u, varN[0], varND[0], tLow, tHigh};
             dispatch(alphaPipeline_, B0.view, EC0.view, t.view, &a0, sizeof(a0), W, H);
-            AlphaPush a1{W / 2, H / 2, DW, DH, 0u, params.varN[1], params.varND[0], params.k[1], params.lambda,
-                         params.alphaMin[1]};
+            AlphaPush a1{W / 2, H / 2, DW, DH, 0u, varN[1], varND[0], tLow, tHigh};
             dispatch(alphaPipeline_, B1.view, EC0.view, L1.view, &a1, sizeof(a1), W / 2, H / 2);
-            AlphaPush a2{W / 4, H / 4, DW / 2, DH / 2, 0u, params.varN[2], params.varND[1], params.k[2], params.lambda,
-                         params.alphaMin[2]};
+            AlphaPush a2{W / 4, H / 4, DW / 2, DH / 2, 0u, varN[2], varND[1], tLow, tHigh};
             dispatch(alphaPipeline_, B2.view, EC1.view, L2.view, &a2, sizeof(a2), W / 4, H / 4);
             // Reconstruction: out = up(coarse) + gated band, coarse-to-fine, in place on the band buffers.
             SizePush u2{W / 4, H / 4};

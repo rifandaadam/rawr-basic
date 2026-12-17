@@ -1107,31 +1107,25 @@ void MfsrCaptureJob::runStages(Published& published) {
                         lp.donorHeight = donorH;
                         if (mergedNoise(resA, lp.slope50, lp.offset50) &&
                             mergedNoise(*mergeResult, lp.slopeD, lp.offsetD)) {
-                            // Band noise variance after VST for unit white noise through the GPU pyramid (Gaussian
-                            // 5-tap down + bilinear up, 3 levels); the GAT normalises the noise variance to ~1.
-                            constexpr float kBandVar[3] = {0.898f, 0.0544f, 0.0101f};
-                            for (int i = 0; i < 3; ++i) {
-                                lp.varN[i] = kBandVar[i];
-                                lp.varND[i] = kBandVar[i];
-                            }
-                            lp.k = {0.61f, 0.37f, 0.53f};
-                            lp.lambda = 1.0f;
-                            lp.alphaMin = {0.2f, 0.2f, 0.2f};
-                            if (__system_property_get("debug.rawr.luma_denoise_lambda", value) > 0) {
+                            // Adaptive per-coefficient coring: the band noise variance and the DCG prior energy are
+                            // computed in the GPU pass; only the dimensionless transition (tLow..tHigh times the
+                            // threshold) is tunable. |c| >= tHigh*T keeps 100% of its amplitude.
+                            lp.tLow = 0.8f;
+                            lp.tHigh = 1.6f;
+                            if (__system_property_get("debug.rawr.luma_denoise_t1", value) > 0) {
                                 const float parsed = std::strtof(value, nullptr);
-                                if (parsed > 0.0f) lp.lambda = parsed;
+                                if (parsed >= 0.1f) lp.tLow = parsed;
                             }
                             value[0] = '\0';
-                            if (__system_property_get("debug.rawr.luma_denoise_amin", value) > 0) {
+                            if (__system_property_get("debug.rawr.luma_denoise_t2", value) > 0) {
                                 const float parsed = std::strtof(value, nullptr);
-                                if (parsed >= 0.0f && parsed <= 1.0f) lp.alphaMin = {parsed, parsed, parsed};
+                                if (parsed > 0.25f) lp.tHigh = parsed;
                             }
                             luma.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(),
                                             ctx.vulkan.queueFamily(), mergeSubmit);
                             const bool applied = luma.run(mergeAImage, mergeAView, donor.image, donor.view, lp);
-                            LOGI("MULTIFRAME_LUMA_DENOISE applied=%d lambda=%.2f amin=%.2f a50=%.3g b50=%.3g aD=%.3g bD=%.3g",
-                                 applied ? 1 : 0, lp.lambda, lp.alphaMin[0], lp.slope50, lp.offset50, lp.slopeD,
-                                 lp.offsetD);
+                            LOGI("MULTIFRAME_LUMA_DENOISE applied=%d tLow=%.2f tHigh=%.2f a50=%.3g b50=%.3g aD=%.3g bD=%.3g",
+                                 applied ? 1 : 0, lp.tLow, lp.tHigh, lp.slope50, lp.offset50, lp.slopeD, lp.offsetD);
                         } else {
                             LOGI("MULTIFRAME_LUMA_DENOISE_SKIP no_noise_model");
                         }

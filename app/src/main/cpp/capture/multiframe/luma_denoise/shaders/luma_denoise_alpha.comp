@@ -1,7 +1,12 @@
 #version 450
-// Per-band Wiener gain: E_self = box7(band^2); E_DCG = box7(DCG band^2) - var_nDCG;
-// var_self = max(E_self - lambda*var_n, 0); var_s = max(k*E_DCG, var_self);
-// alpha = max(var_s / (var_s + var_n), alpha_min); dst = alpha * band.
+// Adaptive per-coefficient luma coring. For band coefficient c:
+//   varN      : band noise variance (calculated from the merge noise model and the pyramid filter gains)
+//   E_DCG     : DCG band energy here (box7, noise-subtracted)
+//   gamma     = E_DCG / (E_DCG + varN)             -- how strongly the clean DCG prior says there is structure here
+//   T^2       = varN * (1 - gamma)                 -- threshold falls where the prior has structure
+//   gain      = smoothstep(tLow*T, tHigh*T, |c|)   -- |c| >= tHigh*T keeps 100% of its amplitude
+//   dst       = gain * c
+// No fixed alpha floor: weak coefficients (noise) are suppressed, real detail above the threshold passes untouched.
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 0, binding = 0, r32f) readonly uniform image2D bandI;
@@ -16,9 +21,8 @@ layout(push_constant) uniform P {
     uint upsample;
     float varN;
     float varND;
-    float k;
-    float lambda;
-    float alphaMin;
+    float tLow;
+    float tHigh;
 } p;
 
 float dcgAt(const ivec2 q) {
@@ -39,17 +43,10 @@ float dcgAt(const ivec2 q) {
 void main() {
     const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
     if (q.x >= int(p.w) || q.y >= int(p.h)) return;
-    const ivec2 sz = imageSize(bandI);
-    float e = 0.0;
-    for (int dy = -3; dy <= 3; ++dy)
-        for (int dx = -3; dx <= 3; ++dx) {
-            const float v = imageLoad(bandI, clamp(q + ivec2(dx, dy), ivec2(0), sz - 1)).x;
-            e += v * v;
-        }
-    const float e_self = e / 49.0;
+    const float c = imageLoad(bandI, q).x;
     const float e_dcg = max(dcgAt(q) - p.varND, 0.0);
-    const float var_self = max(e_self - p.lambda * p.varN, 0.0);
-    const float var_s = max(p.k * e_dcg, var_self);
-    const float alpha = max(var_s / (var_s + p.varN), p.alphaMin);
-    imageStore(dstI, q, vec4(alpha * imageLoad(bandI, q).x, 0.0, 0.0, 0.0));
+    const float gamma = e_dcg / (e_dcg + max(p.varN, 1e-12));
+    const float T = sqrt(max(p.varN * (1.0 - gamma), 1e-12));
+    const float gain = smoothstep(p.tLow * T, p.tHigh * T, abs(c));
+    imageStore(dstI, q, vec4(gain * c, 0.0, 0.0, 0.0));
 }
