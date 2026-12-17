@@ -1158,10 +1158,14 @@ defects beyond the plain-merge floor. A normal capture takes ~10 s (donor merge 
   returns Merge A's RGB directly (the old ratio fallback collapsed G to ~0 there). On the dark shoe crop the 8-sigma
   chroma outliers went 15371 → 408, chroma high-pass MAD 0.00056 → 0.00040, colour cast unchanged (R/G 0.51, B/G 0.48).
 - Chroma transfer edge guard: the chroma vector is scaled as a whole (`fit = min(1, Y / max(-chroma))`) instead of
-  clamped per channel, and where the full pixel's luma disagrees with the donor cell luma (`mismatch = |Y − expectedY| /
-  max(Y, expectedY)`, `smoothstep(edgeLo=0.25, edgeHi=0.55, mismatch)`) the transfer keeps Merge A's own chroma. This
-  removes the green fringe at the dark-cloth / white-paper contrast edge (caused by dark luma + bright-side donor chroma
-  clipping R/B to 0 while G stayed positive). Debug: `debug.rawr.chroma_edge_lo`, `debug.rawr.chroma_edge_hi`.
+  clamping per channel, and where the full pixel's luma disagrees with the donor cell luma (`mismatch = |Y − expectedY| /
+  max(Y, expectedY)`, `smoothstep(edgeLo=0.25, edgeHi=0.55, mismatch)`) the transfer keeps Merge A's own chroma. The
+  gate is noise-aware: the mismatch must also exceed `edgeSigLo=6..edgeSigHi=12` times the noise sigma of
+  `Y − expectedY` (full-merge luma model `a·Y+b`, donor cell model, 4×4 full-cell mean and the donor ratio noise), so
+  dark noisy areas do not fall back to Merge A's chroma. This removes the green fringe at the dark-cloth / white-paper
+  contrast edge (caused by dark luma + bright-side donor chroma clipping R/B to 0 while G stayed positive) without
+  re-importing chroma noise in dark flat areas. Debug: `debug.rawr.chroma_edge_lo`, `debug.rawr.chroma_edge_hi`,
+  `debug.rawr.chroma_edge_sig_lo`, `debug.rawr.chroma_edge_sig_hi`.
 - Chroma denoise: adaptive per-coefficient coring on the donor **cell grid** (2040×1536) before the B-spline/apply
   (`chroma_transfer_{whiten,down,core,up_add,unwhiten}.comp`). The two chroma axes are whitened using the per-channel
   donor noise model (Cholesky of `(R−G, B−G)` covariance), a 4-band Laplacian pyramid is built and each coefficient is
