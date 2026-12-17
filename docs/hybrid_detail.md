@@ -1188,6 +1188,12 @@ defects beyond the plain-merge floor. A normal capture takes ~10 s (donor merge 
   variance of the merge noise model — no k/lambda/alphaMin constants. Residual stays Y50; the luma delta is added
   equally to R,G,B so the additive chroma differences are untouched. Debug: `debug.rawr.luma_denoise=0`,
   `debug.rawr.luma_denoise_t1`, `debug.rawr.luma_denoise_t2`.
+- Hybrid JPEG render: the DNG stays CFA (16-bit projection) for compatibility, but the in-app JPEG/preview now
+  develops directly from the 50 MP hybrid RGB (after chroma transfer + luma coring) via
+  `MultiframeOutputAdapter::prepareRgb` — the same path as Rexture native RGB — instead of projecting to CFA and
+  demosaicing again. The CFA roundtrip sampled per-pixel luma noise at different R/G/B sites, turning it into
+  pink/green speckle; rendering from RGB keeps luma noise achromatic with zero spatial smoothing/detail loss. Falls
+  back to the old CFA JPEG path if the RGB prepare fails. Log: `MULTIFRAME_HYBRID_RGB ... prepMs=...`.
 - Prototype and measurements: `tmp/ui/multiband_wiener.py`, `tmp/ui/mw_synthetic2.py`, `tmp/ui/mw_sweep.py`. Bright scene
   (2026-12-17, hybrid vs 50 MP standard): pyramid band ratio hybrid/standard 0.76 / 0.92 / 0.99 (band0/1/2), green sigma
   37.9 vs 54.3, chroma 29.3 vs 47.4, colour means matched; 100% fabric crop equally sharp. The earlier linear-Wiener build
