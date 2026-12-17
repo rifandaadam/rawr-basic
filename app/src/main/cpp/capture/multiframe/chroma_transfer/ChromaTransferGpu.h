@@ -35,8 +35,8 @@ struct Params {
     float edgeLo = 0.25f;
     float edgeHi = 0.55f;
     // Adaptive multi-band chroma coring on the donor cell grid (pink/green donor chroma noise). Per-channel variance
-    // model of the donor merge on the cell grid, already divided by the merged frame count and the 2x2 cell average:
-    // var_c = slope_c * signal + offset_c.
+    // model of the donor merge on the cell grid, already divided by the merged frame count and the 2x2 cell average
+    // and calibrated for the post-demosaic R/B noise amplification: var_c = slope_c * signal + offset_c.
     std::array<float, 3> donorNoiseSlope{};
     std::array<float, 3> donorNoiseOffset{};
     bool chromaCore = false;

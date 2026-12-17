@@ -1139,12 +1139,33 @@ void MfsrCaptureJob::runStages(Published& published) {
                         }
                         const float cellVarGain = 0.25f * (1.0f + rho) * (1.0f + rho);
                         const float inv = cellVarGain / frames;
-                        const std::array<float, 3> slope = {dn.slopeBySite[0] * inv,
-                                                           0.5f * (dn.slopeBySite[1] + dn.slopeBySite[2]) * inv,
-                                                           dn.slopeBySite[3] * inv};
-                        const std::array<float, 3> offset = {dn.offsetBySite[0] * inv,
-                                                            0.5f * (dn.offsetBySite[1] + dn.offsetBySite[2]) * inv,
-                                                            dn.offsetBySite[3] * inv};
+                        // Post-merge demosaic (R/B are interpolated from sparse sites) amplifies the R and B channel
+                        // noise above the per-site burst-fit model: merge_b flat blocks show cell R/B sigma ~1.2-1.3x
+                        // above G relative to the model, i.e. ~1.5x variance. Calibrate the R and B variance terms.
+                        float calR = 1.5f, calG = 1.0f, calB = 1.5f;
+                        char calValue[PROP_VALUE_MAX] = {};
+                        if (__system_property_get("debug.rawr.chroma_cal_r", calValue) > 0) {
+                            const float parsed = std::strtof(calValue, nullptr);
+                            if (parsed > 0.1f && parsed < 8.0f) calR = parsed;
+                        }
+                        calValue[0] = '\0';
+                        if (__system_property_get("debug.rawr.chroma_cal_g", calValue) > 0) {
+                            const float parsed = std::strtof(calValue, nullptr);
+                            if (parsed > 0.1f && parsed < 8.0f) calG = parsed;
+                        }
+                        calValue[0] = '\0';
+                        if (__system_property_get("debug.rawr.chroma_cal_b", calValue) > 0) {
+                            const float parsed = std::strtof(calValue, nullptr);
+                            if (parsed > 0.1f && parsed < 8.0f) calB = parsed;
+                        }
+                        const std::array<float, 3> slope = {dn.slopeBySite[0] * inv * calR,
+                                                           0.5f * (dn.slopeBySite[1] + dn.slopeBySite[2]) * inv *
+                                                               calG,
+                                                           dn.slopeBySite[3] * inv * calB};
+                        const std::array<float, 3> offset = {dn.offsetBySite[0] * inv * calR,
+                                                            0.5f * (dn.offsetBySite[1] + dn.offsetBySite[2]) * inv *
+                                                                calG,
+                                                            dn.offsetBySite[3] * inv * calB};
                         const bool valid = mergeResult->noiseEstimated &&
                                            std::isfinite(slope[0]) && std::isfinite(slope[1]) &&
                                            std::isfinite(slope[2]) && std::isfinite(offset[0]) &&
@@ -1173,9 +1194,9 @@ void MfsrCaptureJob::runStages(Published& published) {
                         }
                         tp.chromaCore = valid && coresOn;
                         LOGI("MULTIFRAME_CHROMA_CORE enabled=%d tLow=%.2f tHigh=%.2f rho=%.2f cellVarGain=%.3f "
-                             "slope=%.3g/%.3g/%.3g offset=%.3g/%.3g/%.3g",
-                             tp.chromaCore ? 1 : 0, tp.coreLow, tp.coreHigh, rho, cellVarGain, slope[0], slope[1],
-                             slope[2], offset[0], offset[1], offset[2]);
+                             "cal=%.2f/%.2f/%.2f slope=%.3g/%.3g/%.3g offset=%.3g/%.3g/%.3g",
+                             tp.chromaCore ? 1 : 0, tp.coreLow, tp.coreHigh, rho, cellVarGain, calR, calG, calB,
+                             slope[0], slope[1], slope[2], offset[0], offset[1], offset[2]);
                     }
                     const bool ok = transfer.run(donor.image, donor.view, mergeAImage, mergeAView, tp, &tr);
                     if (!ok) throw std::runtime_error("chroma_transfer_failed");
