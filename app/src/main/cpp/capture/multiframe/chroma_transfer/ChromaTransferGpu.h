@@ -40,6 +40,10 @@ struct Params {
     std::array<float, 3> donorNoiseSlope{};
     std::array<float, 3> donorNoiseOffset{};
     bool chromaCore = false;
+    // Spatial correlation (separable AR(1) lag-1 coefficient) of the donor cell chroma noise. Measured on the Merge B
+    // dump (dark flat blocks): cell-grid lag-1 0.14-0.31, donor-pixel lag-1 ~0.15-0.2, and the band variance
+    // fractions follow AR(1) with rho ~0.20, not white noise.
+    float donorNoiseCorr = 0.20f;
     // Coring transition in whitened noise-sigma units: gain = smoothstep(coreLow*sigma_b, coreHigh*sigma_b, |c|).
     float coreLow = 1.0f;
     float coreHigh = 2.0f;

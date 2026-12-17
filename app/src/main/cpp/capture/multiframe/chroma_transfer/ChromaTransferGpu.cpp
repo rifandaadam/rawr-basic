@@ -79,28 +79,62 @@ struct CoreUpPush {
 
 std::uint32_t groups(std::uint32_t extent) { return (extent + kLocal - 1) / kLocal; }
 
-// Band noise variance for unit white noise through the pyramid kernels (same 5-tap Gaussian down and 2x bilinear up
-// as the core shaders); the coring thresholds are derived from these, not hardcoded.
-std::array<float, 3> computeChromaBandGains() {
+// Band noise variance for spatially correlated noise through the pyramid kernels (same 5-tap Gaussian down and 2x
+// bilinear up as the core shaders). The donor noise is not white: it is a separable AR(1) field with lag-1
+// correlation `rho` (see Params::donorNoiseCorr), so the band variances are simulated on that field, not on white
+// noise. The result is the variance of each band relative to the unit-variance L0 field.
+std::array<float, 3> computeChromaBandGains(float rho) {
     constexpr int N = 128;
+    constexpr int kWarm = 64;
+    const int M = N + kWarm;
+    const double a = std::clamp(double(rho), 0.0, 0.9);
+    const double s = 1.0 - a * a;
+    std::vector<double> field(std::size_t(M) * M, 0.0);
+    uint32_t state = 123456789u;
+    const auto rnd = [&] {
+        state = state * 1664525u + 1013904223u;
+        return (double(state >> 8) / double(1u << 24) - 0.5) * 3.4641016;  // uniform -> unit variance
+    };
+    for (int y = 0; y < M; ++y)
+        for (int x = 0; x < M; ++x) {
+            double v = s * rnd();
+            if (x > 0) v += a * field[std::size_t(y) * M + x - 1];
+            if (y > 0) v += a * field[std::size_t(y - 1) * M + x];
+            if (x > 0 && y > 0) v -= a * a * field[std::size_t(y - 1) * M + x - 1];
+            field[std::size_t(y) * M + x] = v;
+        }
+    std::vector<float> l0(std::size_t(N) * N);
+    double mean = 0.0, sq = 0.0;
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x) {
+            const double v = field[std::size_t(kWarm + y) * M + kWarm + x];
+            l0[std::size_t(y) * N + x] = float(v);
+            mean += v;
+            sq += v * v;
+        }
+    mean /= N * N;
+    const double var = std::max(sq / (N * N) - mean * mean, 1e-12);
+    const float norm = float(1.0 / std::sqrt(var));
+    for (float& v : l0) v *= norm;
     static const float k[5] = {1.0f / 16.0f, 4.0f / 16.0f, 6.0f / 16.0f, 4.0f / 16.0f, 1.0f / 16.0f};
     auto down = [&](const std::vector<float>& in, int w, int h, std::vector<float>& out, int& ow, int& oh) {
         std::vector<float> tmp(std::size_t(w) * h);
         for (int y = 0; y < h; ++y)
             for (int x = 0; x < w; ++x) {
-                float a = 0.0f;
-                for (int i = -2; i <= 2; ++i) a += k[i + 2] * in[std::size_t(y) * w + std::clamp(x + i, 0, w - 1)];
-                tmp[std::size_t(y) * w + x] = a;
+                float acc = 0.0f;
+                for (int i = -2; i <= 2; ++i)
+                    acc += k[i + 2] * in[std::size_t(y) * w + std::clamp(x + i, 0, w - 1)];
+                tmp[std::size_t(y) * w + x] = acc;
             }
         ow = w / 2;
         oh = h / 2;
         out.assign(std::size_t(ow) * oh, 0.0f);
         for (int y = 0; y < oh; ++y)
             for (int x = 0; x < ow; ++x) {
-                float a = 0.0f;
+                float acc = 0.0f;
                 for (int j = -2; j <= 2; ++j)
-                    a += k[j + 2] * tmp[std::size_t(std::clamp(2 * y + j, 0, h - 1)) * w + 2 * x];
-                out[std::size_t(y) * ow + x] = a;
+                    acc += k[j + 2] * tmp[std::size_t(std::clamp(2 * y + j, 0, h - 1)) * w + 2 * x];
+                out[std::size_t(y) * ow + x] = acc;
             }
     };
     auto up = [&](const std::vector<float>& in, int w, int h, int ow, int oh) {
@@ -123,12 +157,6 @@ std::array<float, 3> computeChromaBandGains() {
         }
         return out;
     };
-    std::vector<float> l0(std::size_t(N) * N);
-    uint32_t s = 123456789u;
-    for (float& v : l0) {
-        s = s * 1664525u + 1013904223u;
-        v = (float(s >> 8) / float(1u << 24) - 0.5f) * 3.4641016f;
-    }
     std::vector<float> l1, l2, l3;
     int w0 = N, h0 = N, w1 = 0, h1 = 0, w2 = 0, h2 = 0, w3 = 0, h3 = 0;
     down(l0, w0, h0, l1, w1, h1);
@@ -562,8 +590,8 @@ void ChromaTransferGpu::record(VkImageView donorView, VkImageView fullView, cons
             dispatchCore(downPipeline_, makeCoreSet(zView_[i], zView_[i + 1], zView_[i + 1]), &dp, sizeof(dp),
                          zW_[i + 1], zH_[i + 1]);
         }
-        // Pass 2: per-band coring with the sigma calculated from the pyramid kernels.
-        const auto bandGain = computeChromaBandGains();
+        // Pass 2: per-band coring with the sigma calculated from the correlated-noise pyramid kernels.
+        const auto bandGain = computeChromaBandGains(params.donorNoiseCorr);
         const float tLow = std::max(0.05f, params.coreLow);
         const float tHigh = std::max(tLow + 0.05f, params.coreHigh);
         for (int i = 0; i < 3; ++i) {

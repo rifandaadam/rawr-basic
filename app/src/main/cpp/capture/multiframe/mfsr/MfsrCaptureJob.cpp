@@ -1095,7 +1095,17 @@ void MfsrCaptureJob::runStages(Published& published) {
                         const float frames = mergeResult->effectiveFrames > 0.0f
                                                  ? std::max(mergeResult->effectiveFrames, 1.0f)
                                                  : float(std::max<std::uint32_t>(mergeResult->frameCount, 1u));
-                        const float inv = 1.0f / (frames * 4.0f);
+                        // Donor pixel noise is spatially correlated (merge_b dump: pixel lag-1 ~0.15-0.2, cell-grid
+                        // lag-1 ~0.14-0.31, band fractions match a separable AR(1) field with rho ~0.20). A 2x2 cell
+                        // average therefore reduces the variance by (1+rho)^2/4, not by 1/4.
+                        float rho = 0.20f;
+                        char rhoValue[PROP_VALUE_MAX] = {};
+                        if (__system_property_get("debug.rawr.chroma_core_rho", rhoValue) > 0) {
+                            const float parsed = std::strtof(rhoValue, nullptr);
+                            if (parsed >= 0.0f && parsed <= 0.8f) rho = parsed;
+                        }
+                        const float cellVarGain = 0.25f * (1.0f + rho) * (1.0f + rho);
+                        const float inv = cellVarGain / frames;
                         const std::array<float, 3> slope = {dn.slopeBySite[0] * inv,
                                                            0.5f * (dn.slopeBySite[1] + dn.slopeBySite[2]) * inv,
                                                            dn.slopeBySite[3] * inv};
@@ -1111,6 +1121,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                                            (slope[2] > 0.0f || offset[2] > 0.0f);
                         tp.donorNoiseSlope = slope;
                         tp.donorNoiseOffset = offset;
+                        tp.donorNoiseCorr = rho;
                         tp.coreLow = 1.0f;
                         tp.coreHigh = 2.0f;
                         char value[PROP_VALUE_MAX] = {};
@@ -1128,10 +1139,10 @@ void MfsrCaptureJob::runStages(Published& published) {
                             if (parsed > 0.05f) tp.coreHigh = parsed;
                         }
                         tp.chromaCore = valid && coresOn;
-                        LOGI("MULTIFRAME_CHROMA_CORE enabled=%d tLow=%.2f tHigh=%.2f slope=%.3g/%.3g/%.3g "
-                             "offset=%.3g/%.3g/%.3g",
-                             tp.chromaCore ? 1 : 0, tp.coreLow, tp.coreHigh, slope[0], slope[1], slope[2],
-                             offset[0], offset[1], offset[2]);
+                        LOGI("MULTIFRAME_CHROMA_CORE enabled=%d tLow=%.2f tHigh=%.2f rho=%.2f cellVarGain=%.3f "
+                             "slope=%.3g/%.3g/%.3g offset=%.3g/%.3g/%.3g",
+                             tp.chromaCore ? 1 : 0, tp.coreLow, tp.coreHigh, rho, cellVarGain, slope[0], slope[1],
+                             slope[2], offset[0], offset[1], offset[2]);
                     }
                     const bool ok = transfer.run(donor.image, donor.view, mergeAImage, mergeAView, tp, &tr);
                     if (!ok) throw std::runtime_error("chroma_transfer_failed");
