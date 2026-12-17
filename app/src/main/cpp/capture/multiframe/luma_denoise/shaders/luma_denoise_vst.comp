@@ -1,0 +1,23 @@
+#version 450
+// Multi-band Wiener luma denoise, pass 0: luma + generalised Anscombe transform (var = a*x + b -> ~unit variance).
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rgba16f) readonly uniform image2D srcRgb;
+layout(set = 0, binding = 1, r32f) writeonly uniform image2D dstT;
+
+layout(push_constant) uniform P {
+    float a;
+    float b;
+} p;
+
+void main() {
+    const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 sz = imageSize(srcRgb);
+    if (q.x >= sz.x || q.y >= sz.y) return;
+    const vec3 c = imageLoad(srcRgb, q).rgb;
+    const float y = max(0.299 * c.r + 0.587 * c.g + 0.114 * c.b, 0.0);
+    float t;
+    if (p.a <= 1e-9) t = y / sqrt(max(p.b, 1e-14));
+    else t = (2.0 / p.a) * sqrt(max(p.a * y + 0.375 * p.a * p.a + p.b, 0.0));
+    imageStore(dstT, q, vec4(t, 0.0, 0.0, 0.0));
+}

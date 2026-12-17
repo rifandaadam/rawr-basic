@@ -32,6 +32,7 @@
 #include "capture/multiframe/RzslCaptureWriter.h"
 #include "capture/multiframe/StripMerge.h"
 #include "capture/multiframe/StripBlendGpu.h"
+#include "capture/multiframe/luma_denoise/LumaDenoiseGpu.h"
 #include "capture/multiframe/mfsr/MergeProcessor.h"
 #include "capture/persistence/AcquiredRawJournal.h"
 #include "capture/persistence/CaptureJob.h"
@@ -1077,6 +1078,66 @@ void MfsrCaptureJob::runStages(Published& published) {
                     tp.outView = mergeAView;
                     const bool ok = transfer.run(donor.image, donor.view, mergeAImage, mergeAView, tp, &tr);
                     if (!ok) throw std::runtime_error("chroma_transfer_failed");
+                }
+
+                // Multi-band Wiener luma denoise with the DCG merge as the prior: lowers the full-size merge's noise
+                // toward the DCG level while keeping its high-resolution detail (the delta is added equally to R,G,B,
+                // so the chroma differences from the additive transfer stay untouched). The RGB pixels stay Merge A's.
+                {
+                    char value[PROP_VALUE_MAX] = {};
+                    const bool enabled =
+                        !(__system_property_get("debug.rawr.luma_denoise", value) > 0 && std::strcmp(value, "0") == 0);
+                    const auto mergedNoise = [](const rawr::raw_gpu_pipeline::BurstRunResult& r, float& a, float& b) {
+                        if (!r.noiseEstimated) return false;
+                        const float frames = r.effectiveFrames > 0.0f
+                                                 ? std::max(r.effectiveFrames, 1.0f)
+                                                 : float(std::max<std::uint32_t>(r.frameCount, 1u));
+                        const auto& n = r.estimatedNoise;
+                        a = 0.25f * (n.slopeBySite[0] + n.slopeBySite[1] + n.slopeBySite[2] + n.slopeBySite[3]) / frames;
+                        b = 0.25f * (n.offsetBySite[0] + n.offsetBySite[1] + n.offsetBySite[2] +
+                                     n.offsetBySite[3]) / frames;
+                        return std::isfinite(a) && a > 0.0f && std::isfinite(b) && b >= 0.0f;
+                    };
+                    if (enabled && donor.image != VK_NULL_HANDLE) try {
+                        rawrcam::capture::multiframe::LumaDenoiseGpu luma;
+                        rawrcam::capture::multiframe::LumaDenoiseGpu::Params lp{};
+                        lp.width = fullW;
+                        lp.height = fullH;
+                        lp.donorWidth = donorW;
+                        lp.donorHeight = donorH;
+                        if (mergedNoise(resA, lp.slope50, lp.offset50) &&
+                            mergedNoise(*mergeResult, lp.slopeD, lp.offsetD)) {
+                            // Band noise variance after VST for unit white noise through the GPU pyramid (Gaussian
+                            // 5-tap down + bilinear up, 3 levels); the GAT normalises the noise variance to ~1.
+                            constexpr float kBandVar[3] = {0.898f, 0.0544f, 0.0101f};
+                            for (int i = 0; i < 3; ++i) {
+                                lp.varN[i] = kBandVar[i];
+                                lp.varND[i] = kBandVar[i];
+                            }
+                            lp.k = {0.61f, 0.37f, 0.53f};
+                            lp.lambda = 1.0f;
+                            lp.alphaMin = {0.2f, 0.2f, 0.2f};
+                            if (__system_property_get("debug.rawr.luma_denoise_lambda", value) > 0) {
+                                const float parsed = std::strtof(value, nullptr);
+                                if (parsed > 0.0f) lp.lambda = parsed;
+                            }
+                            value[0] = '\0';
+                            if (__system_property_get("debug.rawr.luma_denoise_amin", value) > 0) {
+                                const float parsed = std::strtof(value, nullptr);
+                                if (parsed >= 0.0f && parsed <= 1.0f) lp.alphaMin = {parsed, parsed, parsed};
+                            }
+                            luma.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(),
+                                            ctx.vulkan.queueFamily(), mergeSubmit);
+                            const bool applied = luma.run(mergeAImage, mergeAView, donor.image, donor.view, lp);
+                            LOGI("MULTIFRAME_LUMA_DENOISE applied=%d lambda=%.2f amin=%.2f a50=%.3g b50=%.3g aD=%.3g bD=%.3g",
+                                 applied ? 1 : 0, lp.lambda, lp.alphaMin[0], lp.slope50, lp.offset50, lp.slopeD,
+                                 lp.offsetD);
+                        } else {
+                            LOGI("MULTIFRAME_LUMA_DENOISE_SKIP no_noise_model");
+                        }
+                    } catch (const std::exception& e) {
+                        LOGE("MULTIFRAME_LUMA_DENOISE_FAIL %s", e.what());
+                    }
                 }
 
                 // Project the (transferred, or Merge A alone) RGB to 16-bit CFA at the full frame's levels.

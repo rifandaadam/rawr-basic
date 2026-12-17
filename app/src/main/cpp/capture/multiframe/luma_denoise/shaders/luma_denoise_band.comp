@@ -1,0 +1,33 @@
+#version 450
+// Laplacian band: band = src - up2(next), with a 2x bilinear upsample (the same upsample the reconstruction uses).
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, r32f) readonly uniform image2D srcI;
+layout(set = 0, binding = 1, r32f) readonly uniform image2D nextI;
+layout(set = 0, binding = 2, r32f) writeonly uniform image2D dstI;
+
+layout(push_constant) uniform P {
+    uint w;
+    uint h;
+} p;
+
+float upBilinear(const ivec2 q) {
+    const ivec2 nsz = imageSize(nextI);
+    const vec2 f = (vec2(q) + 0.5) * 0.5 - 0.5;
+    const ivec2 i0 = ivec2(floor(f));
+    const vec2 t = f - vec2(i0);
+    const ivec2 a = clamp(i0, ivec2(0), nsz - 1);
+    const ivec2 b = clamp(i0 + 1, ivec2(0), nsz - 1);
+    const float c00 = imageLoad(nextI, ivec2(a.x, a.y)).x;
+    const float c10 = imageLoad(nextI, ivec2(b.x, a.y)).x;
+    const float c01 = imageLoad(nextI, ivec2(a.x, b.y)).x;
+    const float c11 = imageLoad(nextI, ivec2(b.x, b.y)).x;
+    return mix(mix(c00, c10, t.x), mix(c01, c11, t.x), t.y);
+}
+
+void main() {
+    const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= int(p.w) || q.y >= int(p.h)) return;
+    const float band = imageLoad(srcI, q).x - upBilinear(q);
+    imageStore(dstI, q, vec4(band, 0.0, 0.0, 0.0));
+}

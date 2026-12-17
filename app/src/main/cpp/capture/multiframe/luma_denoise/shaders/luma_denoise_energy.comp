@@ -1,0 +1,24 @@
+#version 450
+// 7x7 local mean of the squared band (the DCG prior energy).
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, r32f) readonly uniform image2D srcI;
+layout(set = 0, binding = 1, r32f) writeonly uniform image2D dstI;
+
+layout(push_constant) uniform P {
+    uint w;
+    uint h;
+} p;
+
+void main() {
+    const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= int(p.w) || q.y >= int(p.h)) return;
+    const ivec2 sz = imageSize(srcI);
+    float e = 0.0;
+    for (int dy = -3; dy <= 3; ++dy)
+        for (int dx = -3; dx <= 3; ++dx) {
+            const float v = imageLoad(srcI, clamp(q + ivec2(dx, dy), ivec2(0), sz - 1)).x;
+            e += v * v;
+        }
+    imageStore(dstI, q, vec4(e / 49.0, 0.0, 0.0, 0.0));
+}

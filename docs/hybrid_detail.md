@@ -1150,3 +1150,26 @@ Measured on device, same scene, both 50 MP:
 
 Isolated dark chroma spikes (hot-pixel-like): **16** hybrid vs **18** plain, i.e. the transfer no longer adds dark
 defects beyond the plain-merge floor. A normal capture takes ~10 s (donor merge + 50 MP merge + transfer + projection).
+
+## Additive chroma transfer and multi-band Wiener luma denoise
+
+- Chroma transfer apply now adds the donor's chroma difference (R−Y, G−Y, B−Y) on a cubic B-spline to the full merge's
+  luma instead of multiplying luma by ratios; a luma noise spike in near-black thus stays neutral. The gated branch
+  returns Merge A's RGB directly (the old ratio fallback collapsed G to ~0 there). On the dark shoe crop the 8-sigma
+  chroma outliers went 15371 → 408, chroma high-pass MAD 0.00056 → 0.00040, colour cast unchanged (R/G 0.51, B/G 0.48).
+- Luma: multi-band Wiener on Y50 with the DCG merge as a prior (`capture/multiframe/luma_denoise/`, GPU passes): GAT
+  VST from the merge noise model, 3-level Laplacian pyramid (5-tap Gaussian down, bilinear up), 7×7 local energies,
+  `alpha[b] = max(max(k[b]·E_DCG, var_self) / (var_self + var_n[b]), alpha_min)`; residual stays Y50; the luma delta is
+  added equally to R,G,B so the additive chroma differences are untouched. Debug switches: `debug.rawr.luma_denoise=0`,
+  `debug.rawr.luma_denoise_lambda`, `debug.rawr.luma_denoise_amin`.
+- Prototype and measurements: `tmp/ui/multiband_wiener.py`, `tmp/ui/mw_synthetic2.py`, `tmp/ui/mw_sweep.py`. Real dark
+  crop (15:18 dumps): noise sigma 1.75e-4 (combined) vs DCG luma 4.38e-4 and raw Y50 5.98e-4; detail/noise ratio
+  8.45 vs 5.98 (DCG) / 4.66 (raw). Synthetic clean 50 MP: at high SNR the filter keeps detail (slope 0.99); at SNR ~2
+  PSNR 42.74 → 43.76 dB and SSIM 0.979 → 0.983.
+
+## Next development stage
+
+- **MTF slanted edge and bright-scene crops (hair, cloth, leaves)** for the luma denoise: needs a bright scene with the
+  temporary Merge A/B dumps enabled (re-add the debug dump in `MfsrCaptureJob`, one shot, remove afterwards).
+- Per-ISO/mode calibration of `k[b]` and the band noise variances, and the joint-bilateral baseline in the same
+  evaluation script.

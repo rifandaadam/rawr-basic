@@ -227,6 +227,7 @@ rawrcam_module(capture
     capture/multiframe/hybrid_detail/HybridDetailGpu.cpp
     capture/multiframe/chroma_transfer/ChromaTransferGpu.cpp
     capture/multiframe/StripBlendGpu.cpp
+    capture/multiframe/luma_denoise/LumaDenoiseGpu.cpp
     capture/multiframe/RzslCaptureWriter.cpp
     capture/multiframe/MultiframeFrameRing.cpp
     capture/multiframe/MultiframeCaptureCoordinator.cpp

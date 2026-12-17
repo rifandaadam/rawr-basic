@@ -1,0 +1,26 @@
+#version 450
+// Commit: inverse VST the denoised luma and add the delta equally to R,G,B (chroma differences unchanged). In place.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rgba16f) readonly uniform image2D srcRgb;
+layout(set = 0, binding = 1, r32f) readonly uniform image2D yvstI;
+layout(set = 0, binding = 2, rgba16f) writeonly uniform image2D dstRgb;
+
+layout(push_constant) uniform P {
+    float a;
+    float b;
+} p;
+
+void main() {
+    const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 sz = imageSize(srcRgb);
+    if (q.x >= sz.x || q.y >= sz.y) return;
+    const vec3 c = imageLoad(srcRgb, q).rgb;
+    const float y = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+    const float t = imageLoad(yvstI, q).x;
+    float outY;
+    if (p.a <= 1e-9) outY = t * sqrt(max(p.b, 1e-14));
+    else outY = (t * t * p.a * p.a * 0.25 - 0.375 * p.a * p.a - p.b) / p.a;
+    const float delta = outY - y;
+    imageStore(dstRgb, q, vec4(max(c + vec3(delta), vec3(0.0)), 1.0));
+}
