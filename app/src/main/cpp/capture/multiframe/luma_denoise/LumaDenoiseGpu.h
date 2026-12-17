@@ -20,6 +20,9 @@ class LumaDenoiseGpu final {
         std::uint32_t donorWidth = 0, donorHeight = 0;
         float slope50 = 0.0f, offset50 = 0.0f;          // noise model of the full-size merge: var = a*x + b
         float slopeD = 0.0f, offsetD = 0.0f;            // noise model of the donor merge
+        // Full/donor exposure level gain measured from the merges; the donor luma and its noise model are brought to
+        // the full merge's scale before the prior energy is taken.
+        float donorExposureGain = 1.0f;
         // Coring transition: gain = smoothstep(tLow*T, tHigh*T, |c|); |c| >= tHigh*T keeps 100% of its amplitude.
         float tLow = 0.6f;
         float tHigh = 1.2f;

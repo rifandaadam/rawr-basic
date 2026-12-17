@@ -275,7 +275,7 @@ internal object LensProfileCodec {
                 streamSize(photo, required = true)
                 buffers(photo, count = true)
                 number(photo, "mergeFrameLimit", 0.0..30.0, true)
-                flags(photo, "mergeFramesOneByOne", "includePreview")
+                flags(photo, "mergeFramesOneByOne", "includePreview", "fullResHigherIso")
                 choice(photo, "mergeRoute", StillMergeRoute.entries.map { it.wireName })
                 levels(photo)
             }
@@ -412,6 +412,7 @@ internal object LensProfileCodec {
                 if (photo.mergeFrameLimit > 0) put("mergeFrameLimit", photo.mergeFrameLimit)
                 if (photo.mergeFramesOneByOne) put("mergeFramesOneByOne", true)
                 if (photo.mergeRoute != StillMergeRoute.Standard) put("mergeRoute", photo.mergeRoute.wireName)
+                if (photo.fullResHigherIso) put("fullResHigherIso", true)
                 photo.levels?.let { put("levels", encodeLevels(it)) }
             })
         }
@@ -567,6 +568,7 @@ internal object LensProfileCodec {
                         mergeFrameLimit = p.optInt("mergeFrameLimit").coerceIn(0, 30),
                         mergeFramesOneByOne = p.optBoolean("mergeFramesOneByOne"),
                         mergeRoute = StillMergeRoute.fromWire(p.optString("mergeRoute")) ?: StillMergeRoute.Standard,
+                        fullResHigherIso = p.optBoolean("fullResHigherIso", false),
                         includePreview = p.optBoolean("includePreview", true),
                         bufferCount = p.optJSONObject("buffers")?.optInt("count", 0) ?: 0,
                         levels = p.optJSONObject("levels")?.let { decodeLevels(it) }

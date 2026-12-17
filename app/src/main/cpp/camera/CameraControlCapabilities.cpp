@@ -115,6 +115,14 @@ CameraControlState readInitialCameraControlState(const ACameraMetadata* characte
         // advertise the sensor's full ISO but their gain stops lower, and a lock above it is never honoured.
         caps.sensitivityMax = route.exposure.isoMax;
     }
+    caps.fullResHigherIso =
+        route.fullResHigherIso && route.stillMergeRoute != StillMergeRoute::Standard;
+    caps.fullResSensitivityMax = caps.sensitivityMax;
+    if (caps.fullResHigherIso) {
+        const int32_t advertised =
+            caps.advertisedSensitivityMax > 0 ? caps.advertisedSensitivityMax : caps.sensitivityMax;
+        caps.fullResSensitivityMax = std::max(caps.sensitivityMax, advertised);
+    }
 
     // Fixed rates above 30 fps need a sensor mode at the RAW stream's own size (SensorModeFpsPolicy.h).
     // The ranges past the ceiling are left out, so neither the viewfinder nor a recording asks for them.

@@ -555,6 +555,7 @@ struct NativeCameraController::Impl final : CameraEventSink {
              " ageMs=" + std::to_string(monotonicMs() - control.focusObservedAtMs));
         preparingFocus = false;
         CameraRequestPipeline::BracketExposure e{};
+        bool pairFromReported = false;
         // Past the viewfinder cap, the stills take the capture's own pair.
         if (const auto deferred = deferredCaptureExposureLocked()) {
             e = {deferred->exposureTimeNs, deferred->sensitivity};
@@ -564,6 +565,7 @@ struct NativeCameraController::Impl final : CameraEventSink {
             e = {control.rawrAeExposureTimeNs, control.rawrAeSensitivity};
         } else if (control.appliedExposureTimeNs && control.appliedSensitivity) {
             e = {*control.appliedExposureTimeNs, *control.appliedSensitivity};
+            pairFromReported = true;
         }
         // With levels the viewfinder's black floor confirms, the still takes that checked frame's exposure. Unconfirmed
         // or mismatched levels never cancel the still: it goes out with the normal exposure and the log says so, since
@@ -581,6 +583,35 @@ struct NativeCameraController::Impl final : CameraEventSink {
             } else {
                 diag("CAMERA_STILL_EXPOSURE_CHECK levels=unverified tag=" + std::to_string(requestId) +
                      " exposure=normal " + stillExposureGuard.describe(generation, monotonicMs()));
+            }
+        }
+        {
+            const auto reportedPerRequest = results.sensitivityReportedPerRequest();
+            const auto& caps = control.capabilities;
+            const int32_t isoMin = std::max(1, caps.sensitivityMin);
+            const int32_t dcgIsoMax = std::max(isoMin, caps.sensitivityMax);
+            if (pairFromReported && reportedPerRequest && *reportedPerRequest > 0.0) {
+                const auto requestIso = int32_t(std::llround(double(e.sensitivity) / *reportedPerRequest));
+                const int32_t converted = std::clamp(requestIso, isoMin, dcgIsoMax);
+                if (converted > 0 && converted != e.sensitivity) {
+                    diag("CAMERA_FULL_SIZE_ISO_COORD reported=" + std::to_string(e.sensitivity) +
+                         " request=" + std::to_string(converted) +
+                         " reportedPerRequest=" + std::to_string(*reportedPerRequest));
+                    e.sensitivity = converted;
+                }
+            }
+            if (caps.fullResHigherIso && reportedPerRequest && *reportedPerRequest > 0.0 &&
+                caps.fullResSensitivityMax > caps.sensitivityMax) {
+                const int32_t fullMax = std::max(dcgIsoMax, caps.fullResSensitivityMax);
+                const auto scaled = int32_t(std::llround(double(e.sensitivity) * *reportedPerRequest));
+                const int32_t fullIso = std::clamp(scaled, isoMin, fullMax);
+                if (fullIso > 0 && fullIso != e.sensitivity) {
+                    diag("CAMERA_FULL_SIZE_ISO_SCALE enabled=1 requestIso=" + std::to_string(e.sensitivity) +
+                         " reportedPerRequest=" + std::to_string(*reportedPerRequest) +
+                         " fullIso=" + std::to_string(fullIso) + " fullMax=" + std::to_string(fullMax) +
+                         " clamped=" + std::to_string(fullIso != scaled ? 1 : 0));
+                    e.sensitivity = fullIso;
+                }
             }
         }
         if (e.exposureTimeNs <= 0 || e.sensitivity <= 0) {

@@ -755,6 +755,36 @@ int main() {
         route.photoStream.reset();
         assert(!rawrcam::camera::photoOutputDngOnly(route));
     }
+    {
+        // Hybrid lenses inherit the DCG cap from the plain lens on the same camera and request sensor mode.
+        const std::string json = R"({
+          "schema": 3,
+          "lenses": [
+            {"id": "dcg", "camera": {"id": "2"},
+             "streams": {"raw": {"format": "RAW16", "width": 4096, "height": 3072}},
+             "vendorKeys": [{"tag": "org.codeaurora.qcamera3.sensor_meta_data.current_mode", "type": "int32",
+                             "scope": "request", "values": [4]}],
+             "image": {"exposure": {"isoMax": 797}}},
+            {"id": "hyb", "camera": {"id": "2"},
+             "streams": {"raw": {"format": "RAW16", "width": 4096, "height": 3072},
+                         "photo": {"format": "RAW16", "width": 8192, "height": 6144,
+                                   "mergeRoute": "hybridRexture", "fullResHigherIso": true}},
+             "vendorKeys": [{"tag": "org.codeaurora.qcamera3.sensor_meta_data.current_mode", "type": "int32",
+                             "scope": "still", "values": [0]},
+                            {"tag": "org.codeaurora.qcamera3.sensor_meta_data.current_mode", "type": "int32",
+                             "scope": "request", "values": [4]}],
+             "image": {"exposure": {"isoMax": 0}}}
+          ]
+        })";
+        const auto profile = rawrcam::camera::parseCameraProfile(json);
+        assert(profile && profile->lenses.size() == 2);
+        const auto& hybrid = profile->lenses[1];
+        assert(hybrid.exposure.isoMax == 797);
+        assert(hybrid.stillMergeRoute == rawrcam::camera::StillMergeRoute::HybridRexture);
+        assert(hybrid.fullResHigherIso);
+        const auto again = rawrcam::camera::parseCameraProfile(rawrcam::camera::serializeCameraProfile(*profile));
+        assert(again && again->lenses[1].exposure.isoMax == 797 && again->lenses[1].fullResHigherIso);
+    }
     testGeometryGate();
     testNegotiation();
     testOppoPhotoStreams();

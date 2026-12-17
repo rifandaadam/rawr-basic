@@ -168,6 +168,9 @@ struct LensRoute {
     uint32_t mergeFrameLimit = 0;
     // Still-capture pipeline for this route; see StillMergeRoute. Standard keeps the multiframe setting's merge.
     StillMergeRoute stillMergeRoute = StillMergeRoute::Standard;
+    // Hybrid routes: let the full-res still frames request a higher ISO than the DCG cap (the viewfinder/DCG ring
+    // stays capped). The merge measures the actual level ratio and normalizes automatically.
+    bool fullResHigherIso = false;
     // Submit a burst one still at a time, each after the previous frame is in
     // (the HAL fails queued full-size stills but takes them back to back).
     bool mergeFramesOneByOne = false;

@@ -105,6 +105,10 @@ struct CameraControlCapabilities {
     // What the camera advertises; the bounds above may be widened by the
     // lens profile's extended exposure (extendedExposure).
     int32_t advertisedSensitivityMax = 0;
+    // Hybrid route opt-in (LensRoute::fullResHigherIso): full-res still requests may go above the DCG cap up to the
+    // sensor's advertised maximum, while the viewfinder/DCG ring stays capped at sensitivityMax.
+    bool fullResHigherIso = false;
+    int32_t fullResSensitivityMax = 0;
     int64_t advertisedExposureTimeMaxNs = 0;
     bool extendedExposure = false;
     int32_t priorityAeTargetFpsMin = 0;

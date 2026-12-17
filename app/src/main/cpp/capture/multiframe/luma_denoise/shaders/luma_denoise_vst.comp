@@ -8,6 +8,7 @@ layout(set = 0, binding = 1, r32f) writeonly uniform image2D dstT;
 layout(push_constant) uniform P {
     float a;
     float b;
+    float gain;
 } p;
 
 void main() {
@@ -15,7 +16,7 @@ void main() {
     const ivec2 sz = imageSize(srcRgb);
     if (q.x >= sz.x || q.y >= sz.y) return;
     const vec3 c = imageLoad(srcRgb, q).rgb;
-    const float y = max(0.299 * c.r + 0.587 * c.g + 0.114 * c.b, 0.0);
+    const float y = p.gain * max(0.299 * c.r + 0.587 * c.g + 0.114 * c.b, 0.0);
     float t;
     if (p.a <= 1e-9) t = y / sqrt(max(p.b, 1e-14));
     else t = (2.0 / p.a) * sqrt(max(p.a * y + 0.375 * p.a * p.a + p.b, 0.0));

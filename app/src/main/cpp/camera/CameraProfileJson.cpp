@@ -614,6 +614,7 @@ std::string serializeCameraProfile(const CameraProfile& profile) {
             if (r.mergeFramesOneByOne) photo.flag("mergeFramesOneByOne", true);
             if (r.stillMergeRoute != StillMergeRoute::Standard)
                 photo.text("mergeRoute", r.stillMergeRoute == StillMergeRoute::HybridRexture ? "hybridRexture" : "hybridDcg");
+            if (r.fullResHigherIso) photo.flag("fullResHigherIso", true);
             if (r.photoLevels) photo.raw("levels", levelsJson(*r.photoLevels));
             streams.raw("photo", appendStreamFields(streamJson(*r.photoStream), photo));
         }
@@ -1034,6 +1035,7 @@ std::optional<LensRoute> readLens(const Json& l, std::string* error) {
             if (error) *error = "invalid mergeRoute \"" + route + "\" for lens " + r.lensId + " (standard, hybridDcg, hybridRexture)";
             return std::nullopt;
         }
+        r.fullResHigherIso = p->flag("fullResHigherIso", false);
         r.photoStream = photo;
     }
 
@@ -1282,6 +1284,38 @@ std::optional<LensRoute> readLens(const Json& l, std::string* error) {
     return r;
 }
 
+// A hybrid lens inherits its DCG viewfinder/ring ISO cap from the plain lens on the same camera that selects the
+// same sensor mode through a request-scope vendor key (e.g. org.codeaurora.qcamera3.sensor_meta_data.current_mode).
+// The hybrid lens itself leaves its cap at 0: the cap belongs to the DCG viewfinder mode, not the profile.
+void inheritHybridIsoCaps(std::vector<LensRoute>& lenses) {
+    const auto requestMode = [](const LensRoute& lens) -> std::optional<std::pair<std::string, double>> {
+        for (const auto& key : lens.vendorKeys) {
+            if (!key.enabled || key.values.size() != 1) continue;
+            if (key.scope != CameraKeySetting::Scope::Request &&
+                key.scope != CameraKeySetting::Scope::SessionAndRequest)
+                continue;
+            if (key.tag.find("current_mode") == std::string::npos) continue;
+            return std::make_pair(key.tag, key.values.front());
+        }
+        return std::nullopt;
+    };
+    for (auto& lens : lenses) {
+        if (lens.stillMergeRoute == StillMergeRoute::Standard || lens.exposure.isoMax > 0) continue;
+        const auto mode = requestMode(lens);
+        if (!mode) continue;
+        for (const auto& donor : lenses) {
+            if (&donor == &lens || donor.stillMergeRoute != StillMergeRoute::Standard || donor.exposure.isoMax <= 0)
+                continue;
+            if (donor.cameraId != lens.cameraId) continue;
+            const auto donorMode = requestMode(donor);
+            if (donorMode && *donorMode == *mode) {
+                lens.exposure.isoMax = donor.exposure.isoMax;
+                break;
+            }
+        }
+    }
+}
+
 std::optional<CameraProfile> readProfile(const Json& root, std::string* error) {
     CameraProfile profile;
     profile.id = root.str("id", "user");
@@ -1307,6 +1341,7 @@ std::optional<CameraProfile> readProfile(const Json& root, std::string* error) {
         if (error) *error = "profile has no lenses";
         return std::nullopt;
     }
+    inheritHybridIsoCaps(profile.lenses);
     return profile;
 }
 

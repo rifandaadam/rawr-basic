@@ -15,6 +15,7 @@ layout(set = 0, binding = 2, rgba32f) readonly uniform image2D donorCell;  // (R
 layout(set = 0, binding = 3, r32f) readonly uniform image2D fullCellI;     // full-merge luma at the cell grid
 layout(set = 0, binding = 5, rgba16f) writeonly uniform image2D outRgb;
 layout(set = 0, binding = 6, r16f) readonly uniform image2D supportImg;   // donor per-cell support
+layout(set = 0, binding = 7, rgba32f) readonly uniform image2D levelProbe; // measured full/donor level gain
 
 layout(push_constant) uniform Parameters {
     uint cellW;
@@ -35,6 +36,7 @@ layout(push_constant) uniform Parameters {
     float donorOffsetB;
     float edgeSigLo;  // luma mismatch in units of the noise sigma of (Y - expectedY) where the gate starts
     float edgeSigHi;  // ... and where it is fully on
+    uint autoGain;    // 1: use the levelProbe gain, 0: use p.gain
 } p;
 
 void bspline(float t, out float w[4]) {
@@ -84,7 +86,8 @@ void main() {
             dc += (wy[ky] * wx[kx]) * imageLoad(donorCell, c);
         }
     const float donorY = max(dc.a, 1e-6);
-    const vec3 donorChroma = (dc.rgb - vec3(donorY)) * p.gain;
+    const float gain = p.autoGain != 0u ? imageLoad(levelProbe, ivec2(0)).x : p.gain;
+    const vec3 donorChroma = (dc.rgb - vec3(donorY)) * gain;
 
     // The donor cell grid and its B-spline are smooth (a cell is 4x4 full pixels). At high-contrast edges the donor's
     // luma disagrees with the full pixel's luma, so its chroma belongs to a different structure: use Merge A's own

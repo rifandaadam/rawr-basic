@@ -329,6 +329,16 @@ internal fun CaptureGroup(lens: LensProfile, camera: ProbedCamera?, onPickStream
                     onSelect = { update { copy(mergeRoute = it) } },
                     testTag = lensEditorTag("merge_route")
                 )
+                if (capture.mergeRoute != StillMergeRoute.Standard) {
+                    SettingsSwitchRow(
+                        title = "Full-res higher ISO than DCG",
+                        checked = capture.fullResHigherIso,
+                        supportingText = "Let the full-res frames request a higher ISO than the DCG cap while the DCG " +
+                            "ring stays capped. The merge measures the real level ratio between both bursts and " +
+                            "normalizes chroma transfer and luma denoise automatically.",
+                        testTag = lensEditorTag("full_res_higher_iso")
+                    ) { update { copy(fullResHigherIso = it) } }
+                }
                 SettingDivider()
                 DropdownChoiceRow(
                     title = "Photo levels",

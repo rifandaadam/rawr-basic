@@ -30,6 +30,9 @@ struct Params {
     // Exposure scale from the donor merge to the full-size merge (full luma / donor luma), so the donor's chroma
     // difference lands at the full merge's level. 1 when the two merges share an exposure scale.
     float exposureGain = 1.0f;
+    // Measure exposureGain from the aligned cell-grid luma of the two merges (RAW levels), ignoring exposure metadata
+    // ISO coordinates. The value above is used only when this is false or the probe has no valid cells.
+    bool autoExposureGain = true;
     // Relative luma mismatch (full pixel vs donor cell, exposure-normalised) where the donor chroma is phased out and
     // the full merge's own chroma is used instead (high-contrast edges the smooth donor cell grid cannot represent).
     float edgeLo = 0.25f;
@@ -65,6 +68,7 @@ struct Result {
     std::uint32_t height = 0;
     double fitMs = 0.0;
     double applyMs = 0.0;
+    float exposureGain = 1.0f;  // effective full/donor level scale (measured when autoExposureGain is on)
 };
 
 class ChromaTransferGpu final {
@@ -111,8 +115,15 @@ class ChromaTransferGpu final {
 
     VkPipeline cellDonorPipeline_ = VK_NULL_HANDLE;
     VkPipeline cellFullPipeline_ = VK_NULL_HANDLE;
+    VkPipeline levelProbePipeline_ = VK_NULL_HANDLE;
     VkPipeline fitPipeline_ = VK_NULL_HANDLE;
     VkPipeline applyPipeline_ = VK_NULL_HANDLE;
+
+    VkImage probeImage_ = VK_NULL_HANDLE;
+    VkDeviceMemory probeMemory_ = VK_NULL_HANDLE;
+    VkImageView probeView_ = VK_NULL_HANDLE;
+    VkBuffer probeReadback_ = VK_NULL_HANDLE;
+    VkDeviceMemory probeReadbackMemory_ = VK_NULL_HANDLE;
 
     VkDescriptorSetLayout coreLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout corePipelineLayout_ = VK_NULL_HANDLE;

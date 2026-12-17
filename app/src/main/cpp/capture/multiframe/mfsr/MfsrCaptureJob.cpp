@@ -1093,6 +1093,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                 // Chroma transfer: donor = the copied 12.5 MP merge, full = Merge A output.
                 rawrcam::capture::multiframe::chroma_transfer::ChromaTransferGpu transfer;
                 rawrcam::capture::multiframe::chroma_transfer::Result tr;
+                float hybridExposureGain = 1.0f;
                 if (transferOn) {
                     transfer.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(), ctx.vulkan.queueFamily(),
                                         mergeSubmit);
@@ -1103,6 +1104,16 @@ void MfsrCaptureJob::runStages(Published& published) {
                     tp.fullHeight = fullH;
                     tp.eps = 1e-4f;
                     tp.supportView = supportView;
+                    {
+                        char gainValue[PROP_VALUE_MAX] = {};
+                        if (__system_property_get("debug.rawr.hybrid_exposure_gain", gainValue) > 0) {
+                            const float parsed = std::strtof(gainValue, nullptr);
+                            if (parsed > 0.05f && parsed < 20.0f) {
+                                tp.exposureGain = parsed;
+                                tp.autoExposureGain = false;
+                            }
+                        }
+                    }
                     // Write the transferred chroma back into Merge A's own output: no second 50 MP image.
                     tp.outView = mergeAView;
                     {
@@ -1229,6 +1240,9 @@ void MfsrCaptureJob::runStages(Published& published) {
                     }
                     const bool ok = transfer.run(donor.image, donor.view, mergeAImage, mergeAView, tp, &tr);
                     if (!ok) throw std::runtime_error("chroma_transfer_failed");
+                    hybridExposureGain = tr.exposureGain;
+                    LOGI("MULTIFRAME_HYBRID_EXPOSURE_GAIN gain=%.4f auto=%d", tr.exposureGain,
+                         tp.autoExposureGain ? 1 : 0);
                 }
 
                 // Multi-band Wiener luma denoise with the DCG merge as the prior: lowers the full-size merge's noise
@@ -1256,6 +1270,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                         lp.height = fullH;
                         lp.donorWidth = donorW;
                         lp.donorHeight = donorH;
+                        lp.donorExposureGain = hybridExposureGain;
                         if (mergedNoise(resA, lp.slope50, lp.offset50) &&
                             mergedNoise(*mergeResult, lp.slopeD, lp.offsetD)) {
                             // Adaptive per-coefficient coring: the band noise variance and the DCG prior energy are
@@ -1275,8 +1290,9 @@ void MfsrCaptureJob::runStages(Published& published) {
                             luma.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(),
                                             ctx.vulkan.queueFamily(), mergeSubmit);
                             const bool applied = luma.run(mergeAImage, mergeAView, donor.image, donor.view, lp);
-                            LOGI("MULTIFRAME_LUMA_DENOISE applied=%d tLow=%.2f tHigh=%.2f a50=%.3g b50=%.3g aD=%.3g bD=%.3g",
-                                 applied ? 1 : 0, lp.tLow, lp.tHigh, lp.slope50, lp.offset50, lp.slopeD, lp.offsetD);
+                            LOGI("MULTIFRAME_LUMA_DENOISE applied=%d tLow=%.2f tHigh=%.2f a50=%.3g b50=%.3g aD=%.3g bD=%.3g donorGain=%.3f",
+                                 applied ? 1 : 0, lp.tLow, lp.tHigh, lp.slope50, lp.offset50, lp.slopeD, lp.offsetD,
+                                 lp.donorExposureGain);
                         } else {
                             LOGI("MULTIFRAME_LUMA_DENOISE_SKIP no_noise_model");
                         }

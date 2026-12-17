@@ -28,6 +28,11 @@ void check(VkResult result, const char* operation) {
 struct VstPush {
     float a;
     float b;
+    float gain;
+};
+struct CommitPush {
+    float a;
+    float b;
 };
 struct SizePush {
     std::uint32_t w;
@@ -390,8 +395,11 @@ bool LumaDenoiseGpu::run(VkImage rgbImage, VkImageView rgbView, VkImage donorIma
     try {
         check(vkResetDescriptorPool(device_, descriptorPool_, 0), "luma denoise reset pool");
         const std::array<float, 3> bandGain = computeBandGains();
+        const float donorGain = std::clamp(params.donorExposureGain, 0.05f, 20.0f);
+        const float donorSlope = params.slopeD * donorGain;
+        const float donorOffset = params.offsetD * donorGain * donorGain;
         const float fv50 = flatVstVar(params.slope50, params.offset50, 0.05f);
-        const float fvD = flatVstVar(params.slopeD, params.offsetD, 0.05f);
+        const float fvD = flatVstVar(donorSlope, donorOffset, 0.05f);
         std::array<float, 3> varN{}, varND{};
         for (int i = 0; i < 3; ++i) {
             varN[i] = bandGain[i] * fv50;
@@ -410,7 +418,7 @@ bool LumaDenoiseGpu::run(VkImage rgbImage, VkImageView rgbView, VkImage donorIma
         beginCommand();
         recordTransition(command_, {}, {td.image, D1.image, D2.image, C0.image, EC0.image, C1.image, EC1.image});
         {
-            VstPush push{params.slopeD, params.offsetD};
+            VstPush push{donorSlope, donorOffset, donorGain};
             dispatch(vstPipeline_, donorView, td.view, td.view, &push, sizeof(push), DW, DH);
             DownPush d1{DW / 2, DH / 2};
             dispatch(downPipeline_, td.view, D1.view, D1.view, &d1, sizeof(d1), DW / 2, DH / 2);
@@ -441,7 +449,7 @@ bool LumaDenoiseGpu::run(VkImage rgbImage, VkImageView rgbView, VkImage donorIma
         beginCommand();
         recordTransition(command_, {}, {t.image, L1.image, L2.image, L3.image, B0.image, B1.image, B2.image});
         {
-            VstPush push{params.slope50, params.offset50};
+            VstPush push{params.slope50, params.offset50, 1.0f};
             dispatch(vstPipeline_, rgbView, t.view, t.view, &push, sizeof(push), W, H);
             DownPush d1{W / 2, H / 2};
             dispatch(downPipeline_, t.view, L1.view, L1.view, &d1, sizeof(d1), W / 2, H / 2);
@@ -470,7 +478,7 @@ bool LumaDenoiseGpu::run(VkImage rgbImage, VkImageView rgbView, VkImage donorIma
             SizePush u0{W, H};
             dispatch(upAddPipeline_, L1.view, t.view, t.view, &u0, sizeof(u0), W, H);
             // Commit: inverse VST delta added equally to R,G,B of the RGB image (in place).
-            VstPush inv{params.slope50, params.offset50};
+            CommitPush inv{params.slope50, params.offset50};
             dispatch(commitPipeline_, rgbView, t.view, rgbView, &inv, sizeof(inv), W, H);
         }
         submitAndWait();

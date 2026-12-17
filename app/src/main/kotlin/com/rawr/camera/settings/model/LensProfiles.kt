@@ -263,6 +263,8 @@ data class PhotoStreamSettings(
     val mergeFramesOneByOne: Boolean = false,
     /** Which still pipeline this lens runs; see [StillMergeRoute]. */
     val mergeRoute: StillMergeRoute = StillMergeRoute.Standard,
+    /** Hybrid routes: let full-res frames request a higher ISO than the DCG cap, with automatic gain correction. */
+    val fullResHigherIso: Boolean = false,
     val levels: LensLevels? = null,
     /** Include the viewfinder RAW target in each photo request (legacy behaviour). */
     val includePreview: Boolean = true,

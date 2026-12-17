@@ -1,0 +1,53 @@
+#version 450
+// Chroma transfer, pass 1c: measure the real exposure level ratio between the two merges on the aligned cell grid.
+// The ratio scales the donor's additive chroma (and the donor prior in luma denoise) instead of trusting the camera
+// metadata ISO coordinates (a DCG sensor mode can report ~8x the request coordinate). Samples a coarse grid of cells,
+// rejects clipped cells and reduces the full/donor luma sums to a single robust gain.
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(set = 0, binding = 2, rgba32f) readonly uniform image2D donorCell;   // (R,G,B,Y)
+layout(set = 0, binding = 3, r32f) readonly uniform image2D fullCell;       // (Y)
+layout(set = 0, binding = 7, rgba32f) writeonly uniform image2D levelProbe; // 1x1 result
+
+layout(push_constant) uniform Parameters {
+    uint cellW;
+    uint cellH;
+} p;
+
+shared float sFull[256];
+shared float sDonor[256];
+
+void main() {
+    const uint idx = gl_LocalInvocationIndex;
+    float sumF = 0.0, sumD = 0.0;
+    const int N = 32;
+    for (int k = int(idx); k < N * N; k += 256) {
+        const int gx = k % N;
+        const int gy = k / N;
+        const ivec2 c = clamp(
+            ivec2((vec2(float(gx), float(gy)) + 0.5) / float(N) * vec2(float(p.cellW), float(p.cellH))),
+            ivec2(0), ivec2(int(p.cellW) - 1, int(p.cellH) - 1));
+        const float yf = imageLoad(fullCell, c).x;
+        const float yd = imageLoad(donorCell, c).a;
+        if (yf > 0.002 && yd > 0.002 && yf < 0.98 && yd < 0.98) {
+            sumF += yf;
+            sumD += yd;
+        }
+    }
+    sFull[idx] = sumF;
+    sDonor[idx] = sumD;
+    barrier();
+    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+        if (idx < stride) {
+            sFull[idx] += sFull[idx + stride];
+            sDonor[idx] += sDonor[idx + stride];
+        }
+        barrier();
+    }
+    if (idx == 0u) {
+        const float gain = (sFull[0] > 1e-9 && sDonor[0] > 1e-9)
+            ? clamp(sFull[0] / sDonor[0], 0.05, 20.0)
+            : 1.0;
+        imageStore(levelProbe, ivec2(0), vec4(gain, 0.0, 0.0, 1.0));
+    }
+}

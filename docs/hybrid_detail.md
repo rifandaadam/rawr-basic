@@ -1203,6 +1203,19 @@ defects beyond the plain-merge floor. A normal capture takes ~10 s (donor merge 
   37.9 vs 54.3, chroma 29.3 vs 47.4, colour means matched; 100% fabric crop equally sharp. The earlier linear-Wiener build
   had band2 0.91 and lapvar 0.27x. Dark crop (15:18 dumps): noise sigma 1.75e-4 vs DCG 4.38e-4 and raw Y50 5.98e-4.
 
+## Hybrid ISO caps and automatic exposure-level correction
+
+- Hybrid lenses (`hybridRexture`/`hybridDcg`) with an empty `image.exposure.isoMax` inherit the DCG viewfinder/ring cap
+  from the plain lens on the same camera that selects the same request-scope sensor mode (`current_mode`, e.g.
+  1x DCG 797, 3.2x/4.3x DCG 320). The viewfinder/DCG ring stays clamped at that cap.
+- Per-lens `streams.photo.fullResHigherIso` (Lens editor: below **Still merge route**) lets the full-res still request
+  multiply the DCG request ISO by the learned `sensitivityReportedPerRequest` ratio, clamped to the sensor's advertised
+  max. The DCG ring stays at the capped pair.
+- Chroma transfer measures the real level ratio between Merge A and Merge B on the aligned cell grid
+  (`chroma_transfer_level_probe.comp`), independent of camera metadata ISO coordinates, and uses it as `exposureGain`
+  for donor chroma and for the donor luma prior in luma denoise (which also scales the donor noise model). Log:
+  `MULTIFRAME_HYBRID_EXPOSURE_GAIN gain=... auto=1`; debug override `debug.rawr.hybrid_exposure_gain`.
+
 ## Next development stage
 
 - **MTF slanted edge and bright-scene crops (hair, cloth, leaves)** for the luma denoise: needs a bright scene with the
