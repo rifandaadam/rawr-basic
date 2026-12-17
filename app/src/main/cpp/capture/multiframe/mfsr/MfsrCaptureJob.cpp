@@ -566,6 +566,24 @@ void MfsrCaptureJob::runStages(Published& published) {
     };
     auto renderCfaJpeg = [&](std::shared_ptr<rawrcam::imaging::RawSnapshot> captured, const CfaJpegSpec& spec) {
         const auto begin = std::chrono::steady_clock::now();
+        // Strip-merged / hybrid-fallback CFA JPEG: pass the burst-fitted merged noise model to the single-frame develop
+        // so its chroma-only wavelet matches the direct multiframe JPEG.
+        if (mergedJpeg.develop.multiframeChromaDenoise && mergedJpeg.develop.multiframeChromaNoiseA <= 0.0f &&
+            mergeResult && mergeResult->noiseEstimated) {
+            const auto& n = mergeResult->estimatedNoise;
+            constexpr std::uint32_t kRextureChromaModelFrames = 4u;
+            const float frames = mergeResult->effectiveFrames > 0.0f
+                                     ? std::max(mergeResult->effectiveFrames, 1.0f)
+                                     : float(std::clamp<std::uint32_t>(mergeResult->frameCount, 1u,
+                                                                       kRextureChromaModelFrames));
+            const float a = .5f * (n.slopeBySite[1] + n.slopeBySite[2]) / frames;
+            const float b = .5f * (n.offsetBySite[1] + n.offsetBySite[2]) / frames;
+            if (std::isfinite(a) && a > 0.0f && std::isfinite(b) && b >= 0.0f) {
+                mergedJpeg.develop.multiframeChromaNoiseA = a;
+                mergedJpeg.develop.multiframeChromaNoiseB = b;
+                mergedJpeg.develop.multiframeChromaFrames = frames;
+            }
+        }
         rawrcam::capture::SingleFrameCaptureDevelop develop(
             ctx.vulkan, ctx.queue0Mutex, ctx.filesDir,
             [](const std::string& line) { __android_log_print(ANDROID_LOG_INFO, "RawrCamNative", "%s", line.c_str()); });
@@ -588,6 +606,13 @@ void MfsrCaptureJob::runStages(Published& published) {
         jpegContext.output.appliedFccSteps = jpegContext.develop.fccSteps;
         outputInfo.demosaicLabel = spec.demosaicLabel;
         outputInfo.jpegInput = spec.jpegInput;
+        const bool stripChromaDenoise = jpegContext.develop.multiframeChromaFrames > 0.0f && result->context &&
+                                        result->context->denoiseStrength > 0.0f &&
+                                        result->context->denoiseForceY <= 0.0f;
+        outputInfo.chromaDenoiseLabel =
+            stripChromaDenoise ? "wavelet chroma (burst noise / " +
+                                      std::to_string(jpegContext.develop.multiframeChromaFrames) + ")"
+                               : "off";
         {
             const bool filmActual = completed.filmRendered && !jpegContext.output.filmDescription.empty();
             jpegContext.output.imageDescription =

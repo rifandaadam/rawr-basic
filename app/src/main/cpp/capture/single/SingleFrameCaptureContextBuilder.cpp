@@ -112,6 +112,23 @@ develop::rendered::RenderedStillContext makeSingleFrameRenderContext(
             } else {
                 rendered.denoiseStrength = 0.0f;
             }
+        } else if (jpeg->develop.multiframeChromaDenoise && jpeg->develop.multiframeChromaNoiseA > 0.0f &&
+                   std::isfinite(jpeg->develop.multiframeChromaNoiseA) &&
+                   std::isfinite(jpeg->develop.multiframeChromaNoiseB)) {
+            // A strip-merged burst is developed here as a single frame, but its CFA is a merge: the multiframe
+            // Chroma Denoise switch turns on the chroma-only wavelet with the merged burst noise model.
+            rendered.denoiseStrength = 1.0f;
+            rendered.denoiseDetail = 1.0f;
+            rendered.denoiseForceY = 0.0f;
+            rendered.denoiseMaxScale = 5;
+            rendered.denoiseWbColourAxes = true;
+            rendered.denoiseGarrote = true;
+            rendered.denoiseNoiseThresholdUv = 0.75f;
+            rendered.denoiseShadingAware = true;
+            rendered.denoiseEdgeK = 0.2f;
+            rendered.denoiseNoiseA = jpeg->develop.multiframeChromaNoiseA;
+            rendered.denoiseNoiseB = jpeg->develop.multiframeChromaNoiseB;
+            emit("DENOISE_CHROMA requestId=" + std::to_string(captured.requestId) + " merged");
         }
         rendered.diagnosticsEnabled = jpeg->develop.pipelineDiagnosticsEnabled;
         rendered.cfaPattern = captured.metadata.cameraContext->rawPreviewCfa;

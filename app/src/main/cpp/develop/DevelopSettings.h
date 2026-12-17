@@ -35,6 +35,11 @@ struct DevelopSettings {
     // Multiframe only: chroma-only profiled wavelet on the merge, noise from
     // the burst fit / frame count (independent of the single-frame denoise).
     bool multiframeChromaDenoise = false;
+    // Transient, set by MfsrCaptureJob for the strip-merged / hybrid-fallback JPEG develop: the burst-fitted merged
+    // noise model (not journaled; a recovered job without it leaves chroma denoise off).
+    float multiframeChromaNoiseA = 0.0f;
+    float multiframeChromaNoiseB = 0.0f;
+    float multiframeChromaFrames = 0.0f;
     // Rexture only: the JPEG renders from the merged RGB (LSC + clamp) instead of re-mosaicking it and running the
     // demosaic setting. Not stored in the burst journal: a capture restored from disk uses the standard path.
     bool multiframeNativeRgb = false;
