@@ -1175,8 +1175,11 @@ defects beyond the plain-merge floor. A normal capture takes ~10 s (donor merge 
   separable AR(1) field with rho≈0.20: band0 0.81, band1 0.096, band2 0.023, band3 0.0057 vs white-noise
   0.894/0.055/0.011/0.003), so `computeChromaBandGains(rho)` simulates the AR(1) field through the pyramid kernels and
   a 2×2 cell average scales variance by `(1+rho)²/4` (0.36 vs 0.25 uncorrelated; measured px/cell variance ratio
-  2.5-3.2). The fourth band cores the coarse 32-64 px chroma scale; the coarsest level L4 keeps the DC colour. Debug:
-  `debug.rawr.chroma_core=0`, `debug.rawr.chroma_core_t1/_t2`, `debug.rawr.chroma_core_rho`.
+  2.5-3.2). The post-merge demosaic also amplifies the R and B channel noise above the per-site burst-fit model
+  (Merge B flat blocks: cell R/B sigma ~1.17-1.32× G relative to the model), so the R and B variance terms are scaled
+  by 1.5 (G 1.0) before whitening/gating; debug overrides `debug.rawr.chroma_cal_r/_g/_b`. The fourth band cores the
+  coarse 32-64 px chroma scale; the coarsest level L4 keeps the DC colour. Debug: `debug.rawr.chroma_core=0`,
+  `debug.rawr.chroma_core_t1/_t2`, `debug.rawr.chroma_core_rho`.
 - Luma: adaptive per-coefficient coring on Y50 with the DCG merge as a prior (`capture/multiframe/luma_denoise/`, GPU
   passes): GAT VST from the merge noise model, 3-level Laplacian pyramid (5-tap Gaussian down, bilinear up). For each
   band coefficient c: `T^2 = varN·(1−gamma)` with `gamma = E_DCG/(E_DCG+varN)`, `gain = smoothstep(tLow·T, tHigh·T, |c|)`
