@@ -47,6 +47,7 @@ struct Params {
     // Coring transition in whitened noise-sigma units: gain = smoothstep(coreLow*sigma_b, coreHigh*sigma_b, |c|).
     float coreLow = 1.0f;
     float coreHigh = 2.0f;
+
 };
 
 struct Result {
@@ -114,11 +115,11 @@ class ChromaTransferGpu final {
     VkPipeline coreBandPipeline_ = VK_NULL_HANDLE;
     VkPipeline coreUpAddPipeline_ = VK_NULL_HANDLE;
     VkPipeline unwhitenPipeline_ = VK_NULL_HANDLE;
-    VkImage zImage_[4]{};
-    VkDeviceMemory zMemory_[4]{};
-    VkImageView zView_[4]{};
-    std::uint32_t zW_[4]{};
-    std::uint32_t zH_[4]{};
+    VkImage zImage_[5]{};
+    VkDeviceMemory zMemory_[5]{};
+    VkImageView zView_[5]{};
+    std::uint32_t zW_[5]{};
+    std::uint32_t zH_[5]{};
     bool coreLayoutsReady_ = false;
 
     VkImage donorCell_ = VK_NULL_HANDLE, fullCell_ = VK_NULL_HANDLE, coeff_ = VK_NULL_HANDLE, out_ = VK_NULL_HANDLE;

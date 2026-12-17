@@ -83,7 +83,7 @@ std::uint32_t groups(std::uint32_t extent) { return (extent + kLocal - 1) / kLoc
 // bilinear up as the core shaders). The donor noise is not white: it is a separable AR(1) field with lag-1
 // correlation `rho` (see Params::donorNoiseCorr), so the band variances are simulated on that field, not on white
 // noise. The result is the variance of each band relative to the unit-variance L0 field.
-std::array<float, 3> computeChromaBandGains(float rho) {
+std::array<float, 4> computeChromaBandGains(float rho) {
     constexpr int N = 128;
     constexpr int kWarm = 64;
     const int M = N + kWarm;
@@ -157,17 +157,18 @@ std::array<float, 3> computeChromaBandGains(float rho) {
         }
         return out;
     };
-    std::vector<float> l1, l2, l3;
-    int w0 = N, h0 = N, w1 = 0, h1 = 0, w2 = 0, h2 = 0, w3 = 0, h3 = 0;
+    std::vector<float> l1, l2, l3, l4;
+    int w0 = N, h0 = N, w1 = 0, h1 = 0, w2 = 0, h2 = 0, w3 = 0, h3 = 0, w4 = 0, h4 = 0;
     down(l0, w0, h0, l1, w1, h1);
     down(l1, w1, h1, l2, w2, h2);
     down(l2, w2, h2, l3, w3, h3);
-    std::array<float, 3> out{};
-    const std::vector<float>* lvls[3] = {&l0, &l1, &l2};
-    const std::vector<float>* nxts[3] = {&l1, &l2, &l3};
-    const int lws[3] = {w0, w1, w2}, lhs[3] = {h0, h1, h2};
-    const int nws[3] = {w1, w2, w3}, nhs[3] = {h1, h2, h3};
-    for (int b = 0; b < 3; ++b) {
+    down(l3, w3, h3, l4, w4, h4);
+    std::array<float, 4> out{};
+    const std::vector<float>* lvls[4] = {&l0, &l1, &l2, &l3};
+    const std::vector<float>* nxts[4] = {&l1, &l2, &l3, &l4};
+    const int lws[4] = {w0, w1, w2, w3}, lhs[4] = {h0, h1, h2, h3};
+    const int nws[4] = {w1, w2, w3, w4}, nhs[4] = {h1, h2, h3, h4};
+    for (int b = 0; b < 4; ++b) {
         const auto u = up(*nxts[b], nws[b], nhs[b], lws[b], lhs[b]);
         double v = 0.0;
         for (std::size_t i = 0; i < lvls[b]->size(); ++i) {
@@ -396,7 +397,7 @@ bool ChromaTransferGpu::ensureResources(const Params& params) {
     releaseOutput();
     destroyImage(donorCell_, donorCellMemory_, donorCellView_);
     destroyImage(fullCell_, fullCellMemory_, fullCellView_);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         destroyImage(zImage_[i], zMemory_[i], zView_[i]);
         zW_[i] = zH_[i] = 0;
     }
@@ -414,11 +415,11 @@ bool ChromaTransferGpu::ensureResources(const Params& params) {
         createImage(VK_FORMAT_R32G32B32A32_SFLOAT, cellW_, cellH_, kStorage, coeff_, coeffMemory_, coeffView_);
         zW_[0] = cellW_;
         zH_[0] = cellH_;
-        for (int i = 1; i < 4; ++i) {
+        for (int i = 1; i < 5; ++i) {
             zW_[i] = std::max(1u, zW_[i - 1] / 2u);
             zH_[i] = std::max(1u, zH_[i - 1] / 2u);
         }
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < 5; ++i)
             createImage(VK_FORMAT_R32G32_SFLOAT, zW_[i], zH_[i], kStorage, zImage_[i], zMemory_[i], zView_[i]);
         // In-place: the caller's merge output is the destination, no second 50 MP image.
         if (external) outView_ = params.outView;
@@ -427,7 +428,7 @@ bool ChromaTransferGpu::ensureResources(const Params& params) {
         releaseOutput();
         destroyImage(donorCell_, donorCellMemory_, donorCellView_);
         destroyImage(fullCell_, fullCellMemory_, fullCellView_);
-        for (int i = 0; i < 4; ++i) destroyImage(zImage_[i], zMemory_[i], zView_[i]);
+        for (int i = 0; i < 5; ++i) destroyImage(zImage_[i], zMemory_[i], zView_[i]);
         return false;
     }
     layoutsReady_ = false;
@@ -537,7 +538,7 @@ void ChromaTransferGpu::record(VkImageView donorView, VkImageView fullView, cons
     // Donor chroma coring: adaptive multi-band coring on the cell grid, between the cell passes and the apply.
     if (params.chromaCore && zView_[0] != VK_NULL_HANDLE) {
         if (!coreLayoutsReady_) {
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < 5; ++i)
                 barrier(0, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, zImage_[i], VK_IMAGE_LAYOUT_UNDEFINED,
                         VK_IMAGE_LAYOUT_GENERAL);
@@ -584,24 +585,25 @@ void ChromaTransferGpu::record(VkImageView donorView, VkImageView fullView, cons
                          params.donorNoiseOffset[0], params.donorNoiseOffset[1], params.donorNoiseOffset[2]};
         dispatchCore(whitenPipeline_, makeCoreSet(donorCellView_, zView_[0], zView_[0]), &np, sizeof(np), cellW,
                      cellH);
-        // Pass 1: 3-level pyramid of the whitened axes.
-        for (int i = 0; i < 3; ++i) {
+        // Pass 1: 4-level pyramid of the whitened axes.
+        for (int i = 0; i < 4; ++i) {
             CoreDownPush dp{zW_[i + 1], zH_[i + 1]};
             dispatchCore(downPipeline_, makeCoreSet(zView_[i], zView_[i + 1], zView_[i + 1]), &dp, sizeof(dp),
                          zW_[i + 1], zH_[i + 1]);
         }
-        // Pass 2: per-band coring with the sigma calculated from the correlated-noise pyramid kernels.
+        // Pass 2: per-band coring with the sigma calculated from the correlated-noise pyramid kernels. The fourth
+        // band (L3 - up(L4)) covers the coarse scale where the low-frequency donor chroma noise lives.
         const auto bandGain = computeChromaBandGains(params.donorNoiseCorr);
         const float tLow = std::max(0.05f, params.coreLow);
         const float tHigh = std::max(tLow + 0.05f, params.coreHigh);
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 4; ++i) {
             const float sigma = std::sqrt(std::max(bandGain[i], 1e-12f));
             CoreBandPush bp{zW_[i], zH_[i], tLow * sigma, tHigh * sigma};
             dispatchCore(coreBandPipeline_, makeCoreSet(zView_[i], zView_[i + 1], zView_[i]), &bp, sizeof(bp),
                          zW_[i], zH_[i]);
         }
         // Pass 3: reconstruct the filtered axes, coarse to fine (band buffers overwritten in place).
-        for (int i = 2; i >= 0; --i) {
+        for (int i = 3; i >= 0; --i) {
             CoreUpPush up{zW_[i], zH_[i]};
             dispatchCore(coreUpAddPipeline_, makeCoreSet(zView_[i + 1], zView_[i], zView_[i]), &up, sizeof(up),
                          zW_[i], zH_[i]);
@@ -679,7 +681,7 @@ void ChromaTransferGpu::reset() noexcept {
     for (VkPipeline* p : {&whitenPipeline_, &downPipeline_, &coreBandPipeline_, &coreUpAddPipeline_,
                           &unwhitenPipeline_})
         if (*p) vkDestroyPipeline(device_, *p, nullptr);
-    for (int i = 0; i < 4; ++i) destroyImage(zImage_[i], zMemory_[i], zView_[i]);
+    for (int i = 0; i < 5; ++i) destroyImage(zImage_[i], zMemory_[i], zView_[i]);
     if (descriptorPool_) vkDestroyDescriptorPool(device_, descriptorPool_, nullptr);
     if (pipelineLayout_) vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr);
     if (descriptorLayout_) vkDestroyDescriptorSetLayout(device_, descriptorLayout_, nullptr);
@@ -699,7 +701,7 @@ void ChromaTransferGpu::reset() noexcept {
     coreLayout_ = VK_NULL_HANDLE;
     cellDonorPipeline_ = cellFullPipeline_ = fitPipeline_ = applyPipeline_ = VK_NULL_HANDLE;
     whitenPipeline_ = downPipeline_ = coreBandPipeline_ = coreUpAddPipeline_ = unwhitenPipeline_ = VK_NULL_HANDLE;
-    for (int i = 0; i < 4; ++i) zW_[i] = zH_[i] = 0;
+    for (int i = 0; i < 5; ++i) zW_[i] = zH_[i] = 0;
     coreLayoutsReady_ = false;
     commandPool_ = VK_NULL_HANDLE;
     command_ = VK_NULL_HANDLE;
