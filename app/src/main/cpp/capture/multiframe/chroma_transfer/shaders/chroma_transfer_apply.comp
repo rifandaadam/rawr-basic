@@ -25,6 +25,16 @@ layout(push_constant) uniform Parameters {
     float gain;   // exposure scale: full merge luma / donor luma
     float edgeLo; // luma mismatch (relative) where the donor chroma starts losing trust
     float edgeHi; // luma mismatch where the full merge's own chroma is used entirely
+    float fullLumaA;  // full-merge luma noise model: var = a * Y + b
+    float fullLumaB;
+    float donorSlopeR;  // donor cell chroma noise model (cell-grid variance)
+    float donorSlopeG;
+    float donorSlopeB;
+    float donorOffsetR;
+    float donorOffsetG;
+    float donorOffsetB;
+    float edgeSigLo;  // luma mismatch in units of the noise sigma of (Y - expectedY) where the gate starts
+    float edgeSigHi;  // ... and where it is fully on
 } p;
 
 void bspline(float t, out float w[4]) {
@@ -79,12 +89,29 @@ void main() {
     // The donor cell grid and its B-spline are smooth (a cell is 4x4 full pixels). At high-contrast edges the donor's
     // luma disagrees with the full pixel's luma, so its chroma belongs to a different structure: use Merge A's own
     // chroma there (it is aligned with the luma edge), and keep the clean donor chroma where the two lumas agree.
+    // The mismatch must also be statistically significant against the noise model: in dark noisy areas the relative
+    // luma difference is dominated by noise, and falling back to Merge A's chroma there would re-import its chroma noise.
     const ivec2 cn = clamp(ivec2(floor(pos + 0.5)), ivec2(0), ivec2(int(p.cellW) - 1, int(p.cellH) - 1));
-    const float donorCellY = max(imageLoad(donorCell, cn).a, 1e-6);
+    const vec4 nearest = imageLoad(donorCell, cn);
+    const float donorCellY = max(nearest.a, 1e-6);
     const float fullCellY = max(imageLoad(fullCellI, cn).x, 1e-6);
     const float expectedY = donorY * (fullCellY / donorCellY);  // donor luma in the full merge's exposure scale
     const float mismatch = abs(Y - expectedY) / max(max(Y, expectedY), 1e-6);
-    const float edgeW = smoothstep(p.edgeLo, p.edgeHi, mismatch);
+    float edgeW = smoothstep(p.edgeLo, p.edgeHi, mismatch);
+    const vec3 drgb = max(nearest.rgb, vec3(0.0));
+    const vec3 dvar = max(vec3(p.donorSlopeR, p.donorSlopeG, p.donorSlopeB) * drgb +
+                              vec3(p.donorOffsetR, p.donorOffsetG, p.donorOffsetB),
+                          vec3(1e-30));
+    const float donorYVar = 0.299 * 0.299 * dvar.r + 0.587 * 0.587 * dvar.g + 0.114 * 0.114 * dvar.b;
+    const float fullYVar = max(p.fullLumaA * max(Y, 0.0) + p.fullLumaB, 0.0);
+    const float ratio = fullCellY / donorCellY;
+    // Variance of expectedY: the 4x4 full cell mean (correlated luma, ~0.12 of a pixel variance) and the donor's own
+    // relative luma noise in the ratio donorY * fullCellY / donorCellY.
+    const float expectedVar =
+        ratio * ratio * (0.12 * fullYVar) +
+        expectedY * expectedY * (donorYVar / (donorY * donorY) + donorYVar / (donorCellY * donorCellY));
+    const float diffVar = fullYVar + expectedVar;
+    if (diffVar > 1e-24) edgeW *= smoothstep(p.edgeSigLo, p.edgeSigHi, abs(Y - expectedY) / sqrt(diffVar));
     const vec3 chroma = mix(donorChroma, full - vec3(Y), edgeW);
 
     // A valid pixel needs Y + chroma >= 0 in every channel. Clamping each channel on its own turns a dark pixel

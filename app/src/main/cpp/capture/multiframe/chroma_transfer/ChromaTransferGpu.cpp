@@ -23,7 +23,7 @@
 namespace rawrcam::capture::multiframe::chroma_transfer {
 namespace {
 constexpr std::uint32_t kLocal = 8;
-constexpr std::uint32_t kPushBytes = 32;  // longest push block (apply); the range covers all passes
+constexpr std::uint32_t kPushBytes = 80;  // longest push block (apply); the range covers all passes
 
 void check(VkResult result, const char* operation) {
     if (result != VK_SUCCESS) throw std::runtime_error(std::string(operation) + " VkResult=" + std::to_string(result));
@@ -48,6 +48,16 @@ struct ApplyPush {
     float gain;          // full-merge / donor exposure scale for the additive chroma
     float edgeLo;
     float edgeHi;
+    float fullLumaA;
+    float fullLumaB;
+    float donorSlopeR;
+    float donorSlopeG;
+    float donorSlopeB;
+    float donorOffsetR;
+    float donorOffsetG;
+    float donorOffsetB;
+    float edgeSigLo;
+    float edgeSigHi;
 };
 struct FitPush {
     std::uint32_t cellW;
@@ -615,8 +625,24 @@ void ChromaTransferGpu::record(VkImageView donorView, VkImageView fullView, cons
 
     // Pass 3: apply at full resolution.
     vkCmdBindPipeline(command_, VK_PIPELINE_BIND_POINT_COMPUTE, applyPipeline_);
-    ApplyPush ap{cellW, cellH, fullW_, fullH_, supportView_ ? 1u : 0u, params.exposureGain, params.edgeLo,
-                 params.edgeHi};
+    ApplyPush ap{cellW,
+                 cellH,
+                 fullW_,
+                 fullH_,
+                 supportView_ ? 1u : 0u,
+                 params.exposureGain,
+                 params.edgeLo,
+                 params.edgeHi,
+                 params.fullLumaNoiseA,
+                 params.fullLumaNoiseB,
+                 params.donorNoiseSlope[0],
+                 params.donorNoiseSlope[1],
+                 params.donorNoiseSlope[2],
+                 params.donorNoiseOffset[0],
+                 params.donorNoiseOffset[1],
+                 params.donorNoiseOffset[2],
+                 params.edgeSigLo,
+                 params.edgeSigHi};
     vkCmdPushConstants(command_, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ap), &ap);
     vkCmdDispatch(command_, groups(fullW_), groups(fullH_), 1);
     // Make the result visible to the caller's projection pass.

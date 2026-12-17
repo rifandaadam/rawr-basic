@@ -1087,6 +1087,39 @@ void MfsrCaptureJob::runStages(Published& published) {
                             const float parsed = std::strtof(value, nullptr);
                             if (parsed > 0.0f) tp.edgeHi = parsed;
                         }
+                        // Noise-aware edge gate: compare the luma mismatch against the noise model of the full merge
+                        // (and donor) so dark noisy areas do not fall back to Merge A's chroma.
+                        value[0] = '\0';
+                        if (__system_property_get("debug.rawr.chroma_edge_sig_lo", value) > 0) {
+                            const float parsed = std::strtof(value, nullptr);
+                            if (parsed >= 0.0f) tp.edgeSigLo = parsed;
+                        }
+                        value[0] = '\0';
+                        if (__system_property_get("debug.rawr.chroma_edge_sig_hi", value) > 0) {
+                            const float parsed = std::strtof(value, nullptr);
+                            if (parsed > 0.0f) tp.edgeSigHi = parsed;
+                        }
+                        float fullA = 0.0f, fullB = 0.0f;
+                        if (resA.noiseEstimated) {
+                            const float frames =
+                                resA.effectiveFrames > 0.0f
+                                    ? std::max(resA.effectiveFrames, 1.0f)
+                                    : float(std::max<std::uint32_t>(resA.frameCount, 1u));
+                            const auto& n = resA.estimatedNoise;
+                            fullA = 0.25f * (n.slopeBySite[0] + n.slopeBySite[1] + n.slopeBySite[2] +
+                                             n.slopeBySite[3]) /
+                                    frames;
+                            fullB = 0.25f * (n.offsetBySite[0] + n.offsetBySite[1] + n.offsetBySite[2] +
+                                             n.offsetBySite[3]) /
+                                    frames;
+                        }
+                        if (std::isfinite(fullA) && fullA > 0.0f && std::isfinite(fullB) && fullB >= 0.0f) {
+                            tp.fullLumaNoiseA = fullA;
+                            tp.fullLumaNoiseB = fullB;
+                        }
+                        LOGI("MULTIFRAME_CHROMA_EDGE lo=%.2f hi=%.2f sigLo=%.1f sigHi=%.1f fullA=%.3g fullB=%.3g",
+                             tp.edgeLo, tp.edgeHi, tp.edgeSigLo, tp.edgeSigHi, tp.fullLumaNoiseA,
+                             tp.fullLumaNoiseB);
                     }
                     // Adaptive multi-band chroma coring on the donor cell grid: the per-channel noise model of the
                     // donor merge (already averaged over the merged frames and the 2x2 donor cell) sets the threshold.

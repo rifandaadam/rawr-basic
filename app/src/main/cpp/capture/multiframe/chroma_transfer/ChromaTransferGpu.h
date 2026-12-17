@@ -44,6 +44,13 @@ struct Params {
     // dump (dark flat blocks): cell-grid lag-1 0.14-0.31, donor-pixel lag-1 ~0.15-0.2, and the band variance
     // fractions follow AR(1) with rho ~0.20, not white noise.
     float donorNoiseCorr = 0.20f;
+    // Full-merge luma noise model (var = slope * Y + offset, already divided by the merged frame count) used by the
+    // noise-aware edge gate so dark noisy areas do not fall back to Merge A's chroma.
+    float fullLumaNoiseA = 0.0f;
+    float fullLumaNoiseB = 0.0f;
+    // The luma mismatch must exceed edgeSigLo..edgeSigHi noise sigmas of (Y - expectedY) for the edge fallback.
+    float edgeSigLo = 6.0f;
+    float edgeSigHi = 12.0f;
     // Coring transition in whitened noise-sigma units: gain = smoothstep(coreLow*sigma_b, coreHigh*sigma_b, |c|).
     float coreLow = 1.0f;
     float coreHigh = 2.0f;
