@@ -1,0 +1,27 @@
+#version 450
+// Donor chroma coring pyramid down: 5-tap Gaussian blur followed by decimation (dst(x,y) = blur(2x, 2y)), both axes.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rg32f) readonly uniform image2D srcI;
+layout(set = 0, binding = 1, rg32f) writeonly uniform image2D dstI;
+
+layout(push_constant) uniform P {
+    uint dstW;
+    uint dstH;
+} p;
+
+const float w[5] = float[5](1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0);
+
+void main() {
+    const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= int(p.dstW) || q.y >= int(p.dstH)) return;
+    const ivec2 sz = imageSize(srcI);
+    const ivec2 s0 = q * 2;
+    vec2 acc = vec2(0.0);
+    for (int j = -2; j <= 2; ++j)
+        for (int i = -2; i <= 2; ++i) {
+            const ivec2 s = clamp(s0 + ivec2(i, j), ivec2(0), sz - 1);
+            acc += (w[i + 2] * w[j + 2]) * imageLoad(srcI, s).xy;
+        }
+    imageStore(dstI, q, vec4(acc, 0.0, 0.0));
+}

@@ -1,0 +1,39 @@
+#version 450
+// Donor chroma coring, per band: band = level - up2(next), then per-coefficient coring on both whitened axes:
+//   gain = smoothstep(tLow, tHigh, |c|) -> |c| >= tHigh passes at 100%, below tLow is removed.
+// tLow/tHigh are absolute thresholds in whitened units (host: tLow = sqrt(bandNoiseVar) * shapeLow);
+// bandNoiseVar is computed from the pyramid kernels, not hardcoded. dst may alias src.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rg32f) readonly uniform image2D srcI;
+layout(set = 0, binding = 1, rg32f) readonly uniform image2D nextI;
+layout(set = 0, binding = 2, rg32f) writeonly uniform image2D dstI;
+
+layout(push_constant) uniform P {
+    uint w;
+    uint h;
+    float tLow;
+    float tHigh;
+} p;
+
+vec2 upBilinear(const ivec2 q) {
+    const ivec2 nsz = imageSize(nextI);
+    const vec2 f = (vec2(q) + 0.5) * 0.5 - 0.5;
+    const ivec2 i0 = ivec2(floor(f));
+    const vec2 t = f - vec2(i0);
+    const ivec2 a = clamp(i0, ivec2(0), nsz - 1);
+    const ivec2 b = clamp(i0 + 1, ivec2(0), nsz - 1);
+    const vec2 c00 = imageLoad(nextI, ivec2(a.x, a.y)).xy;
+    const vec2 c10 = imageLoad(nextI, ivec2(b.x, a.y)).xy;
+    const vec2 c01 = imageLoad(nextI, ivec2(a.x, b.y)).xy;
+    const vec2 c11 = imageLoad(nextI, ivec2(b.x, b.y)).xy;
+    return mix(mix(c00, c10, t.x), mix(c01, c11, t.x), t.y);
+}
+
+void main() {
+    const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= int(p.w) || q.y >= int(p.h)) return;
+    const vec2 c = imageLoad(srcI, q).xy - upBilinear(q);
+    const vec2 gain = vec2(smoothstep(p.tLow, p.tHigh, abs(c.x)), smoothstep(p.tLow, p.tHigh, abs(c.y)));
+    imageStore(dstI, q, vec4(c * gain, 0.0, 0.0));
+}

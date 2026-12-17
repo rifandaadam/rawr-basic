@@ -12,6 +12,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 0, binding = 1, rgba16f) readonly uniform image2D fullRgb;
 layout(set = 0, binding = 2, rgba32f) readonly uniform image2D donorCell;  // (R, G, B, Y) at the cell grid
+layout(set = 0, binding = 3, r32f) readonly uniform image2D fullCellI;     // full-merge luma at the cell grid
 layout(set = 0, binding = 5, rgba16f) writeonly uniform image2D outRgb;
 layout(set = 0, binding = 6, r16f) readonly uniform image2D supportImg;   // donor per-cell support
 
@@ -22,6 +23,8 @@ layout(push_constant) uniform Parameters {
     uint fullH;
     uint gate;    // 1: keep Merge A's own RGB where the donor has no companion support
     float gain;   // exposure scale: full merge luma / donor luma
+    float edgeLo; // luma mismatch (relative) where the donor chroma starts losing trust
+    float edgeHi; // luma mismatch where the full merge's own chroma is used entirely
 } p;
 
 void bspline(float t, out float w[4]) {
@@ -71,7 +74,24 @@ void main() {
             dc += (wy[ky] * wx[kx]) * imageLoad(donorCell, c);
         }
     const float donorY = max(dc.a, 1e-6);
-    const vec3 chroma = (dc.rgb - vec3(donorY)) * p.gain;
-    const vec3 transferred = max(vec3(Y) + chroma, vec3(0.0));
+    const vec3 donorChroma = (dc.rgb - vec3(donorY)) * p.gain;
+
+    // The donor cell grid and its B-spline are smooth (a cell is 4x4 full pixels). At high-contrast edges the donor's
+    // luma disagrees with the full pixel's luma, so its chroma belongs to a different structure: use Merge A's own
+    // chroma there (it is aligned with the luma edge), and keep the clean donor chroma where the two lumas agree.
+    const ivec2 cn = clamp(ivec2(floor(pos + 0.5)), ivec2(0), ivec2(int(p.cellW) - 1, int(p.cellH) - 1));
+    const float donorCellY = max(imageLoad(donorCell, cn).a, 1e-6);
+    const float fullCellY = max(imageLoad(fullCellI, cn).x, 1e-6);
+    const float expectedY = donorY * (fullCellY / donorCellY);  // donor luma in the full merge's exposure scale
+    const float mismatch = abs(Y - expectedY) / max(max(Y, expectedY), 1e-6);
+    const float edgeW = smoothstep(p.edgeLo, p.edgeHi, mismatch);
+    const vec3 chroma = mix(donorChroma, full - vec3(Y), edgeW);
+
+    // A valid pixel needs Y + chroma >= 0 in every channel. Clamping each channel on its own turns a dark pixel
+    // whose donor chroma came from a bright neighbour into a saturated green/magenta fringe. Scale the whole chroma
+    // vector down just enough to keep every channel non-negative: the hue direction is preserved.
+    const float deficit = max(max(-chroma.r, -chroma.g), -chroma.b);
+    const float fit = deficit > 1e-6 ? clamp(Y / deficit, 0.0, 1.0) : 1.0;
+    const vec3 transferred = vec3(Y) + fit * chroma;
     imageStore(outRgb, q, vec4(transferred, 1.0));
 }

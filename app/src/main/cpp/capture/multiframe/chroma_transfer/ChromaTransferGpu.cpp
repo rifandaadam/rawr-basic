@@ -1,20 +1,29 @@
 #include "capture/multiframe/chroma_transfer/ChromaTransferGpu.h"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "chroma_transfer_apply.h"
 #include "chroma_transfer_cell_donor.h"
 #include "chroma_transfer_cell_full.h"
+#include "chroma_transfer_core.h"
+#include "chroma_transfer_down.h"
 #include "chroma_transfer_fit.h"
+#include "chroma_transfer_unwhiten.h"
+#include "chroma_transfer_up_add.h"
+#include "chroma_transfer_whiten.h"
 #include "diagnostics/logging/NativeLog.h"
 
 namespace rawrcam::capture::multiframe::chroma_transfer {
 namespace {
 constexpr std::uint32_t kLocal = 8;
-constexpr std::uint32_t kPushBytes = 24;  // longest push block (cell_full / apply); the range covers all passes
+constexpr std::uint32_t kPushBytes = 32;  // longest push block (apply); the range covers all passes
 
 void check(VkResult result, const char* operation) {
     if (result != VK_SUCCESS) throw std::runtime_error(std::string(operation) + " VkResult=" + std::to_string(result));
@@ -37,14 +46,110 @@ struct ApplyPush {
     std::uint32_t fullH;
     std::uint32_t gate;  // 1: keep Merge A's own RGB where the donor support is ~0
     float gain;          // full-merge / donor exposure scale for the additive chroma
+    float edgeLo;
+    float edgeHi;
 };
 struct FitPush {
     std::uint32_t cellW;
     std::uint32_t cellH;
     float eps;
 };
+struct CoreNoisePush {
+    float slopeR;
+    float slopeG;
+    float slopeB;
+    float offsetR;
+    float offsetG;
+    float offsetB;
+};
+struct CoreDownPush {
+    std::uint32_t dstW;
+    std::uint32_t dstH;
+};
+struct CoreBandPush {
+    std::uint32_t w;
+    std::uint32_t h;
+    float tLow;
+    float tHigh;
+};
+struct CoreUpPush {
+    std::uint32_t w;
+    std::uint32_t h;
+};
 
 std::uint32_t groups(std::uint32_t extent) { return (extent + kLocal - 1) / kLocal; }
+
+// Band noise variance for unit white noise through the pyramid kernels (same 5-tap Gaussian down and 2x bilinear up
+// as the core shaders); the coring thresholds are derived from these, not hardcoded.
+std::array<float, 3> computeChromaBandGains() {
+    constexpr int N = 128;
+    static const float k[5] = {1.0f / 16.0f, 4.0f / 16.0f, 6.0f / 16.0f, 4.0f / 16.0f, 1.0f / 16.0f};
+    auto down = [&](const std::vector<float>& in, int w, int h, std::vector<float>& out, int& ow, int& oh) {
+        std::vector<float> tmp(std::size_t(w) * h);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                float a = 0.0f;
+                for (int i = -2; i <= 2; ++i) a += k[i + 2] * in[std::size_t(y) * w + std::clamp(x + i, 0, w - 1)];
+                tmp[std::size_t(y) * w + x] = a;
+            }
+        ow = w / 2;
+        oh = h / 2;
+        out.assign(std::size_t(ow) * oh, 0.0f);
+        for (int y = 0; y < oh; ++y)
+            for (int x = 0; x < ow; ++x) {
+                float a = 0.0f;
+                for (int j = -2; j <= 2; ++j)
+                    a += k[j + 2] * tmp[std::size_t(std::clamp(2 * y + j, 0, h - 1)) * w + 2 * x];
+                out[std::size_t(y) * ow + x] = a;
+            }
+    };
+    auto up = [&](const std::vector<float>& in, int w, int h, int ow, int oh) {
+        std::vector<float> out(std::size_t(ow) * oh, 0.0f);
+        auto g = [&](int yy, int xx) {
+            return in[std::size_t(std::clamp(yy, 0, h - 1)) * w + std::clamp(xx, 0, w - 1)];
+        };
+        for (int y = 0; y < oh; ++y) {
+            const float fy = (y + 0.5f) * 0.5f - 0.5f;
+            const int y0 = int(std::floor(fy));
+            const float ty = fy - y0;
+            for (int x = 0; x < ow; ++x) {
+                const float fx = (x + 0.5f) * 0.5f - 0.5f;
+                const int x0 = int(std::floor(fx));
+                const float tx = fx - x0;
+                out[std::size_t(y) * ow + x] =
+                    (1 - ty) * ((1 - tx) * g(y0, x0) + tx * g(y0, x0 + 1)) +
+                    ty * ((1 - tx) * g(y0 + 1, x0) + tx * g(y0 + 1, x0 + 1));
+            }
+        }
+        return out;
+    };
+    std::vector<float> l0(std::size_t(N) * N);
+    uint32_t s = 123456789u;
+    for (float& v : l0) {
+        s = s * 1664525u + 1013904223u;
+        v = (float(s >> 8) / float(1u << 24) - 0.5f) * 3.4641016f;
+    }
+    std::vector<float> l1, l2, l3;
+    int w0 = N, h0 = N, w1 = 0, h1 = 0, w2 = 0, h2 = 0, w3 = 0, h3 = 0;
+    down(l0, w0, h0, l1, w1, h1);
+    down(l1, w1, h1, l2, w2, h2);
+    down(l2, w2, h2, l3, w3, h3);
+    std::array<float, 3> out{};
+    const std::vector<float>* lvls[3] = {&l0, &l1, &l2};
+    const std::vector<float>* nxts[3] = {&l1, &l2, &l3};
+    const int lws[3] = {w0, w1, w2}, lhs[3] = {h0, h1, h2};
+    const int nws[3] = {w1, w2, w3}, nhs[3] = {h1, h2, h3};
+    for (int b = 0; b < 3; ++b) {
+        const auto u = up(*nxts[b], nws[b], nhs[b], lws[b], lhs[b]);
+        double v = 0.0;
+        for (std::size_t i = 0; i < lvls[b]->size(); ++i) {
+            const double d = double((*lvls[b])[i]) - double(u[i]);
+            v += d * d;
+        }
+        out[b] = float(v / double(lvls[b]->size()));
+    }
+    return out;
+}
 }  // namespace
 
 ChromaTransferGpu::~ChromaTransferGpu() { reset(); }
@@ -160,6 +265,62 @@ void ChromaTransferGpu::initialize(VkPhysicalDevice physical, VkDevice device, s
     makePipeline(chroma_transfer_fit_spv, chroma_transfer_fit_spv_size, &fitPipeline_);
     makePipeline(chroma_transfer_apply_spv, chroma_transfer_apply_spv_size, &applyPipeline_);
 
+    // Donor chroma coring uses its own 3-binding layout: up to two inputs + one output per pass.
+    VkDescriptorSetLayoutBinding coreBindings[3]{};
+    for (std::uint32_t i = 0; i < 3; ++i) {
+        coreBindings[i].binding = i;
+        coreBindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        coreBindings[i].descriptorCount = 1;
+        coreBindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    }
+    VkDescriptorSetLayoutCreateInfo coreLayoutInfo{};
+    coreLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    coreLayoutInfo.bindingCount = 3;
+    coreLayoutInfo.pBindings = coreBindings;
+    check(vkCreateDescriptorSetLayout(device_, &coreLayoutInfo, nullptr, &coreLayout_),
+          "chroma transfer core layout");
+    VkPipelineLayoutCreateInfo corePipelineInfo{};
+    corePipelineInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    corePipelineInfo.setLayoutCount = 1;
+    corePipelineInfo.pSetLayouts = &coreLayout_;
+    corePipelineInfo.pushConstantRangeCount = 1;
+    corePipelineInfo.pPushConstantRanges = &pushRange;
+    check(vkCreatePipelineLayout(device_, &corePipelineInfo, nullptr, &corePipelineLayout_),
+          "chroma transfer core pipeline layout");
+    const auto makeCorePipeline = [&](const unsigned char* spv, std::size_t bytes, VkPipeline* out) {
+        VkShaderModuleCreateInfo moduleInfo{};
+        moduleInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        moduleInfo.codeSize = bytes;
+        moduleInfo.pCode = reinterpret_cast<const std::uint32_t*>(spv);
+        VkShaderModule module = VK_NULL_HANDLE;
+        check(vkCreateShaderModule(device_, &moduleInfo, nullptr, &module), "chroma transfer core shader module");
+        VkPipelineShaderStageCreateInfo stage{};
+        stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        stage.module = module;
+        stage.pName = "main";
+        VkComputePipelineCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        info.stage = stage;
+        info.layout = corePipelineLayout_;
+        const VkResult result = vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, out);
+        vkDestroyShaderModule(device_, module, nullptr);
+        check(result, "chroma transfer core compute pipeline");
+    };
+    makeCorePipeline(chroma_transfer_whiten_spv, chroma_transfer_whiten_spv_size, &whitenPipeline_);
+    makeCorePipeline(chroma_transfer_down_spv, chroma_transfer_down_spv_size, &downPipeline_);
+    makeCorePipeline(chroma_transfer_core_spv, chroma_transfer_core_spv_size, &coreBandPipeline_);
+    makeCorePipeline(chroma_transfer_up_add_spv, chroma_transfer_up_add_spv_size, &coreUpAddPipeline_);
+    makeCorePipeline(chroma_transfer_unwhiten_spv, chroma_transfer_unwhiten_spv_size, &unwhitenPipeline_);
+
+    VkDescriptorPoolSize corePoolSizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 3 * 16}};
+    VkDescriptorPoolCreateInfo corePoolInfo{};
+    corePoolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    corePoolInfo.maxSets = 16;
+    corePoolInfo.poolSizeCount = 1;
+    corePoolInfo.pPoolSizes = corePoolSizes;
+    check(vkCreateDescriptorPool(device_, &corePoolInfo, nullptr, &corePool_), "chroma transfer core descriptor pool");
+
     VkDescriptorPoolSize poolSizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 7}};
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -207,6 +368,11 @@ bool ChromaTransferGpu::ensureResources(const Params& params) {
     releaseOutput();
     destroyImage(donorCell_, donorCellMemory_, donorCellView_);
     destroyImage(fullCell_, fullCellMemory_, fullCellView_);
+    for (int i = 0; i < 4; ++i) {
+        destroyImage(zImage_[i], zMemory_[i], zView_[i]);
+        zW_[i] = zH_[i] = 0;
+    }
+    coreLayoutsReady_ = false;
     cellW_ = cellW;
     cellH_ = cellH;
     fullW_ = params.fullWidth;
@@ -218,6 +384,14 @@ bool ChromaTransferGpu::ensureResources(const Params& params) {
                     donorCellView_);
         createImage(VK_FORMAT_R32_SFLOAT, cellW_, cellH_, kStorage, fullCell_, fullCellMemory_, fullCellView_);
         createImage(VK_FORMAT_R32G32B32A32_SFLOAT, cellW_, cellH_, kStorage, coeff_, coeffMemory_, coeffView_);
+        zW_[0] = cellW_;
+        zH_[0] = cellH_;
+        for (int i = 1; i < 4; ++i) {
+            zW_[i] = std::max(1u, zW_[i - 1] / 2u);
+            zH_[i] = std::max(1u, zH_[i - 1] / 2u);
+        }
+        for (int i = 0; i < 4; ++i)
+            createImage(VK_FORMAT_R32G32_SFLOAT, zW_[i], zH_[i], kStorage, zImage_[i], zMemory_[i], zView_[i]);
         // In-place: the caller's merge output is the destination, no second 50 MP image.
         if (external) outView_ = params.outView;
         else createImage(VK_FORMAT_R16G16B16A16_SFLOAT, fullW_, fullH_, kStorage, out_, outMemory_, outView_);
@@ -225,6 +399,7 @@ bool ChromaTransferGpu::ensureResources(const Params& params) {
         releaseOutput();
         destroyImage(donorCell_, donorCellMemory_, donorCellView_);
         destroyImage(fullCell_, fullCellMemory_, fullCellView_);
+        for (int i = 0; i < 4; ++i) destroyImage(zImage_[i], zMemory_[i], zView_[i]);
         return false;
     }
     layoutsReady_ = false;
@@ -252,7 +427,14 @@ void ChromaTransferGpu::bindDescriptors(VkImageView donorView, VkImageView fullV
 void ChromaTransferGpu::barrier(VkAccessFlags src, VkAccessFlags dst, VkPipelineStageFlags srcStage,
                                 VkPipelineStageFlags dstStage, VkImage image, VkImageLayout oldLayout,
                                 VkImageLayout newLayout) {
-    if (!image) return;
+    if (!image) {
+        VkMemoryBarrier mb{};
+        mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        mb.srcAccessMask = src;
+        mb.dstAccessMask = dst;
+        vkCmdPipelineBarrier(command_, srcStage, dstStage, 0, 1, &mb, 0, nullptr, 0, nullptr);
+        return;
+    }
     VkImageMemoryBarrier b{};
     b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     b.srcAccessMask = src;
@@ -324,9 +506,87 @@ void ChromaTransferGpu::record(VkImageView donorView, VkImageView fullView, cons
     barrier(VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
 
+    // Donor chroma coring: adaptive multi-band coring on the cell grid, between the cell passes and the apply.
+    if (params.chromaCore && zView_[0] != VK_NULL_HANDLE) {
+        if (!coreLayoutsReady_) {
+            for (int i = 0; i < 4; ++i)
+                barrier(0, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, zImage_[i], VK_IMAGE_LAYOUT_UNDEFINED,
+                        VK_IMAGE_LAYOUT_GENERAL);
+            coreLayoutsReady_ = true;
+        }
+        check(vkResetDescriptorPool(device_, corePool_, 0), "chroma transfer core reset pool");
+        const auto makeCoreSet = [&](VkImageView a, VkImageView b, VkImageView c) {
+            VkDescriptorSet set = VK_NULL_HANDLE;
+            VkDescriptorSetAllocateInfo sai{};
+            sai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+            sai.descriptorPool = corePool_;
+            sai.descriptorSetCount = 1;
+            sai.pSetLayouts = &coreLayout_;
+            check(vkAllocateDescriptorSets(device_, &sai, &set), "chroma transfer core set");
+            const VkImageView views[3] = {a, b, c};
+            VkDescriptorImageInfo infos[3]{};
+            VkWriteDescriptorSet writes[3]{};
+            for (int i = 0; i < 3; ++i) {
+                infos[i].imageView = views[i];
+                infos[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+                writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                writes[i].dstSet = set;
+                writes[i].dstBinding = std::uint32_t(i);
+                writes[i].descriptorCount = 1;
+                writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+                writes[i].pImageInfo = &infos[i];
+            }
+            vkUpdateDescriptorSets(device_, 3, writes, 0, nullptr);
+            return set;
+        };
+        const auto dispatchCore = [&](VkPipeline pipe, VkDescriptorSet set, const void* push, std::uint32_t bytes,
+                                      std::uint32_t w, std::uint32_t h) {
+            vkCmdBindPipeline(command_, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
+            vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_COMPUTE, corePipelineLayout_, 0, 1, &set, 0,
+                                    nullptr);
+            vkCmdPushConstants(command_, corePipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, bytes, push);
+            vkCmdDispatch(command_, groups(w), groups(h), 1);
+            barrier(VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_NULL_HANDLE,
+                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+        };
+        // Pass 0: whiten the donor cell chroma (unit, decorrelated noise on both axes).
+        CoreNoisePush np{params.donorNoiseSlope[0], params.donorNoiseSlope[1], params.donorNoiseSlope[2],
+                         params.donorNoiseOffset[0], params.donorNoiseOffset[1], params.donorNoiseOffset[2]};
+        dispatchCore(whitenPipeline_, makeCoreSet(donorCellView_, zView_[0], zView_[0]), &np, sizeof(np), cellW,
+                     cellH);
+        // Pass 1: 3-level pyramid of the whitened axes.
+        for (int i = 0; i < 3; ++i) {
+            CoreDownPush dp{zW_[i + 1], zH_[i + 1]};
+            dispatchCore(downPipeline_, makeCoreSet(zView_[i], zView_[i + 1], zView_[i + 1]), &dp, sizeof(dp),
+                         zW_[i + 1], zH_[i + 1]);
+        }
+        // Pass 2: per-band coring with the sigma calculated from the pyramid kernels.
+        const auto bandGain = computeChromaBandGains();
+        const float tLow = std::max(0.05f, params.coreLow);
+        const float tHigh = std::max(tLow + 0.05f, params.coreHigh);
+        for (int i = 0; i < 3; ++i) {
+            const float sigma = std::sqrt(std::max(bandGain[i], 1e-12f));
+            CoreBandPush bp{zW_[i], zH_[i], tLow * sigma, tHigh * sigma};
+            dispatchCore(coreBandPipeline_, makeCoreSet(zView_[i], zView_[i + 1], zView_[i]), &bp, sizeof(bp),
+                         zW_[i], zH_[i]);
+        }
+        // Pass 3: reconstruct the filtered axes, coarse to fine (band buffers overwritten in place).
+        for (int i = 2; i >= 0; --i) {
+            CoreUpPush up{zW_[i], zH_[i]};
+            dispatchCore(coreUpAddPipeline_, makeCoreSet(zView_[i + 1], zView_[i], zView_[i]), &up, sizeof(up),
+                         zW_[i], zH_[i]);
+        }
+        // Pass 4: unwhiten back onto the donor cell grid in place; the cell luma is unchanged.
+        dispatchCore(unwhitenPipeline_, makeCoreSet(donorCellView_, zView_[0], donorCellView_), &np, sizeof(np),
+                     cellW, cellH);
+    }
+
     // Pass 3: apply at full resolution.
     vkCmdBindPipeline(command_, VK_PIPELINE_BIND_POINT_COMPUTE, applyPipeline_);
-    ApplyPush ap{cellW, cellH, fullW_, fullH_, supportView_ ? 1u : 0u, params.exposureGain};
+    ApplyPush ap{cellW, cellH, fullW_, fullH_, supportView_ ? 1u : 0u, params.exposureGain, params.edgeLo,
+                 params.edgeHi};
     vkCmdPushConstants(command_, pipelineLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ap), &ap);
     vkCmdDispatch(command_, groups(fullW_), groups(fullH_), 1);
     // Make the result visible to the caller's projection pass.
@@ -385,6 +645,13 @@ void ChromaTransferGpu::releaseOutput() noexcept {
 
 void ChromaTransferGpu::reset() noexcept {
     if (!device_) return;
+    if (corePool_) vkDestroyDescriptorPool(device_, corePool_, nullptr);
+    if (corePipelineLayout_) vkDestroyPipelineLayout(device_, corePipelineLayout_, nullptr);
+    if (coreLayout_) vkDestroyDescriptorSetLayout(device_, coreLayout_, nullptr);
+    for (VkPipeline* p : {&whitenPipeline_, &downPipeline_, &coreBandPipeline_, &coreUpAddPipeline_,
+                          &unwhitenPipeline_})
+        if (*p) vkDestroyPipeline(device_, *p, nullptr);
+    for (int i = 0; i < 4; ++i) destroyImage(zImage_[i], zMemory_[i], zView_[i]);
     if (descriptorPool_) vkDestroyDescriptorPool(device_, descriptorPool_, nullptr);
     if (pipelineLayout_) vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr);
     if (descriptorLayout_) vkDestroyDescriptorSetLayout(device_, descriptorLayout_, nullptr);
@@ -399,7 +666,13 @@ void ChromaTransferGpu::reset() noexcept {
     descriptorPool_ = VK_NULL_HANDLE;
     pipelineLayout_ = VK_NULL_HANDLE;
     descriptorLayout_ = VK_NULL_HANDLE;
+    corePool_ = VK_NULL_HANDLE;
+    corePipelineLayout_ = VK_NULL_HANDLE;
+    coreLayout_ = VK_NULL_HANDLE;
     cellDonorPipeline_ = cellFullPipeline_ = fitPipeline_ = applyPipeline_ = VK_NULL_HANDLE;
+    whitenPipeline_ = downPipeline_ = coreBandPipeline_ = coreUpAddPipeline_ = unwhitenPipeline_ = VK_NULL_HANDLE;
+    for (int i = 0; i < 4; ++i) zW_[i] = zH_[i] = 0;
+    coreLayoutsReady_ = false;
     commandPool_ = VK_NULL_HANDLE;
     command_ = VK_NULL_HANDLE;
     fence_ = VK_NULL_HANDLE;

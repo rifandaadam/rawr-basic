@@ -21,8 +21,8 @@ class LumaDenoiseGpu final {
         float slope50 = 0.0f, offset50 = 0.0f;          // noise model of the full-size merge: var = a*x + b
         float slopeD = 0.0f, offsetD = 0.0f;            // noise model of the donor merge
         // Coring transition: gain = smoothstep(tLow*T, tHigh*T, |c|); |c| >= tHigh*T keeps 100% of its amplitude.
-        float tLow = 0.8f;
-        float tHigh = 1.6f;
+        float tLow = 0.6f;
+        float tHigh = 1.2f;
     };
 
     LumaDenoiseGpu() = default;

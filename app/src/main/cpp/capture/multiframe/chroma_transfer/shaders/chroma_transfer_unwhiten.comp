@@ -1,0 +1,41 @@
+#version 450
+// Donor chroma coring, last pass: inverse-whiten the filtered axes back to chroma differences and rebuild the donor
+// cell RGB with its luma Y unchanged (so only the donor chroma is denoised). outCell may alias donorCellI.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rgba32f) readonly uniform image2D donorCellI;  // (R, G, B, Y) original
+layout(set = 0, binding = 1, rg32f) readonly uniform image2D zI;           // filtered (z1, z2)
+layout(set = 0, binding = 2, rgba32f) writeonly uniform image2D outCellI;
+
+layout(push_constant) uniform P {
+    float slopeR;
+    float slopeG;
+    float slopeB;
+    float offsetR;
+    float offsetG;
+    float offsetB;
+} p;
+
+void main() {
+    const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 sz = imageSize(donorCellI);
+    if (q.x >= sz.x || q.y >= sz.y) return;
+    const vec4 cell = imageLoad(donorCellI, q);
+    const vec3 rgb = cell.rgb;
+    const float Y = cell.a;
+    const float vR = max(p.slopeR * max(rgb.r, 0.0) + p.offsetR, 1e-12);
+    const float vG = max(p.slopeG * max(rgb.g, 0.0) + p.offsetG, 1e-12);
+    const float vB = max(p.slopeB * max(rgb.b, 0.0) + p.offsetB, 1e-12);
+    const float l00 = sqrt(max(vR + vG, 1e-12));
+    const float l10 = vG / l00;
+    const float l11 = sqrt(max(vB + vG - l10 * l10, 1e-12));
+    const vec2 z = imageLoad(zI, q).xy;
+    const float c1 = l00 * z.x;
+    const float c2 = l10 * z.x + l11 * z.y;
+    // Chroma differences d = RGB - Y in the plane 0.299 dR + 0.587 dG + 0.114 dB = 0, with c1 = dR - dG, c2 = dB - dG.
+    const float dG = -(0.299 * c1 + 0.114 * c2);
+    const float dR = c1 + dG;
+    const float dB = c2 + dG;
+    const vec3 outRgb = max(vec3(Y) + vec3(dR, dG, dB), vec3(0.0));
+    imageStore(outCellI, q, vec4(outRgb, Y));
+}

@@ -1,0 +1,36 @@
+#version 450
+// Donor chroma coring, pass 0: whiten the donor cell chroma so the two axes carry unit, uncorrelated noise.
+// Chroma is two-dimensional (d = RGB - Y lies in the plane 0.299*dR + 0.587*dG + 0.114*dB = 0); use C1 = R - G,
+// C2 = B - G. Their covariance from the per-channel noise model is [[vR+vG, vG], [vG, vB+vG]]: the Cholesky factor L
+// maps the whitened axes z back to C (C = L z), so |z| = 1 is one noise sigma on both axes without double-counting G.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rgba32f) readonly uniform image2D donorCellI;  // (R, G, B, Y) at the cell grid
+layout(set = 0, binding = 1, rg32f) writeonly uniform image2D dstI;        // (z1, z2)
+
+layout(push_constant) uniform P {
+    float slopeR;
+    float slopeG;
+    float slopeB;
+    float offsetR;
+    float offsetG;
+    float offsetB;
+} p;
+
+void main() {
+    const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 sz = imageSize(donorCellI);
+    if (q.x >= sz.x || q.y >= sz.y) return;
+    const vec3 rgb = imageLoad(donorCellI, q).rgb;
+    const float c1 = rgb.r - rgb.g;
+    const float c2 = rgb.b - rgb.g;
+    const float vR = max(p.slopeR * max(rgb.r, 0.0) + p.offsetR, 1e-12);
+    const float vG = max(p.slopeG * max(rgb.g, 0.0) + p.offsetG, 1e-12);
+    const float vB = max(p.slopeB * max(rgb.b, 0.0) + p.offsetB, 1e-12);
+    const float l00 = sqrt(max(vR + vG, 1e-12));
+    const float l10 = vG / l00;
+    const float l11 = sqrt(max(vB + vG - l10 * l10, 1e-12));
+    const float z1 = c1 / l00;
+    const float z2 = (c2 - l10 * z1) / l11;
+    imageStore(dstI, q, vec4(z1, z2, 0.0, 0.0));
+}

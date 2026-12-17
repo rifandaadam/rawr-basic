@@ -1,0 +1,30 @@
+#version 450
+// Donor chroma coring reconstruction: dst = up2(base) + band (2x bilinear upsample, same kernel as core). dst may
+// alias band.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rg32f) readonly uniform image2D baseI;
+layout(set = 0, binding = 1, rg32f) readonly uniform image2D bandI;
+layout(set = 0, binding = 2, rg32f) writeonly uniform image2D dstI;
+
+layout(push_constant) uniform P {
+    uint w;
+    uint h;
+} p;
+
+void main() {
+    const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= int(p.w) || q.y >= int(p.h)) return;
+    const ivec2 bsz = imageSize(baseI);
+    const vec2 f = (vec2(q) + 0.5) * 0.5 - 0.5;
+    const ivec2 i0 = ivec2(floor(f));
+    const vec2 t = f - vec2(i0);
+    const ivec2 a = clamp(i0, ivec2(0), bsz - 1);
+    const ivec2 b = clamp(i0 + 1, ivec2(0), bsz - 1);
+    const vec2 c00 = imageLoad(baseI, ivec2(a.x, a.y)).xy;
+    const vec2 c10 = imageLoad(baseI, ivec2(b.x, a.y)).xy;
+    const vec2 c01 = imageLoad(baseI, ivec2(a.x, b.y)).xy;
+    const vec2 c11 = imageLoad(baseI, ivec2(b.x, b.y)).xy;
+    const vec2 up = mix(mix(c00, c10, t.x), mix(c01, c11, t.x), t.y);
+    imageStore(dstI, q, vec4(up + imageLoad(bandI, q).xy, 0.0, 0.0));
+}

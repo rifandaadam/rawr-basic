@@ -2,6 +2,7 @@
 
 #include <vulkan/vulkan.h>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 
@@ -29,6 +30,19 @@ struct Params {
     // Exposure scale from the donor merge to the full-size merge (full luma / donor luma), so the donor's chroma
     // difference lands at the full merge's level. 1 when the two merges share an exposure scale.
     float exposureGain = 1.0f;
+    // Relative luma mismatch (full pixel vs donor cell, exposure-normalised) where the donor chroma is phased out and
+    // the full merge's own chroma is used instead (high-contrast edges the smooth donor cell grid cannot represent).
+    float edgeLo = 0.25f;
+    float edgeHi = 0.55f;
+    // Adaptive multi-band chroma coring on the donor cell grid (pink/green donor chroma noise). Per-channel variance
+    // model of the donor merge on the cell grid, already divided by the merged frame count and the 2x2 cell average:
+    // var_c = slope_c * signal + offset_c.
+    std::array<float, 3> donorNoiseSlope{};
+    std::array<float, 3> donorNoiseOffset{};
+    bool chromaCore = false;
+    // Coring transition in whitened noise-sigma units: gain = smoothstep(coreLow*sigma_b, coreHigh*sigma_b, |c|).
+    float coreLow = 1.0f;
+    float coreHigh = 2.0f;
 };
 
 struct Result {
@@ -87,6 +101,21 @@ class ChromaTransferGpu final {
     VkPipeline cellFullPipeline_ = VK_NULL_HANDLE;
     VkPipeline fitPipeline_ = VK_NULL_HANDLE;
     VkPipeline applyPipeline_ = VK_NULL_HANDLE;
+
+    VkDescriptorSetLayout coreLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout corePipelineLayout_ = VK_NULL_HANDLE;
+    VkDescriptorPool corePool_ = VK_NULL_HANDLE;
+    VkPipeline whitenPipeline_ = VK_NULL_HANDLE;
+    VkPipeline downPipeline_ = VK_NULL_HANDLE;
+    VkPipeline coreBandPipeline_ = VK_NULL_HANDLE;
+    VkPipeline coreUpAddPipeline_ = VK_NULL_HANDLE;
+    VkPipeline unwhitenPipeline_ = VK_NULL_HANDLE;
+    VkImage zImage_[4]{};
+    VkDeviceMemory zMemory_[4]{};
+    VkImageView zView_[4]{};
+    std::uint32_t zW_[4]{};
+    std::uint32_t zH_[4]{};
+    bool coreLayoutsReady_ = false;
 
     VkImage donorCell_ = VK_NULL_HANDLE, fullCell_ = VK_NULL_HANDLE, coeff_ = VK_NULL_HANDLE, out_ = VK_NULL_HANDLE;
     VkDeviceMemory donorCellMemory_ = VK_NULL_HANDLE, fullCellMemory_ = VK_NULL_HANDLE, coeffMemory_ = VK_NULL_HANDLE,

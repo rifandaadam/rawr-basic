@@ -1076,6 +1076,63 @@ void MfsrCaptureJob::runStages(Published& published) {
                     tp.supportView = supportView;
                     // Write the transferred chroma back into Merge A's own output: no second 50 MP image.
                     tp.outView = mergeAView;
+                    {
+                        char value[PROP_VALUE_MAX] = {};
+                        if (__system_property_get("debug.rawr.chroma_edge_lo", value) > 0) {
+                            const float parsed = std::strtof(value, nullptr);
+                            if (parsed >= 0.0f) tp.edgeLo = parsed;
+                        }
+                        value[0] = '\0';
+                        if (__system_property_get("debug.rawr.chroma_edge_hi", value) > 0) {
+                            const float parsed = std::strtof(value, nullptr);
+                            if (parsed > 0.0f) tp.edgeHi = parsed;
+                        }
+                    }
+                    // Adaptive multi-band chroma coring on the donor cell grid: the per-channel noise model of the
+                    // donor merge (already averaged over the merged frames and the 2x2 donor cell) sets the threshold.
+                    {
+                        const auto& dn = mergeResult->estimatedNoise;
+                        const float frames = mergeResult->effectiveFrames > 0.0f
+                                                 ? std::max(mergeResult->effectiveFrames, 1.0f)
+                                                 : float(std::max<std::uint32_t>(mergeResult->frameCount, 1u));
+                        const float inv = 1.0f / (frames * 4.0f);
+                        const std::array<float, 3> slope = {dn.slopeBySite[0] * inv,
+                                                           0.5f * (dn.slopeBySite[1] + dn.slopeBySite[2]) * inv,
+                                                           dn.slopeBySite[3] * inv};
+                        const std::array<float, 3> offset = {dn.offsetBySite[0] * inv,
+                                                            0.5f * (dn.offsetBySite[1] + dn.offsetBySite[2]) * inv,
+                                                            dn.offsetBySite[3] * inv};
+                        const bool valid = mergeResult->noiseEstimated &&
+                                           std::isfinite(slope[0]) && std::isfinite(slope[1]) &&
+                                           std::isfinite(slope[2]) && std::isfinite(offset[0]) &&
+                                           std::isfinite(offset[1]) && std::isfinite(offset[2]) &&
+                                           (slope[0] > 0.0f || offset[0] > 0.0f) &&
+                                           (slope[1] > 0.0f || offset[1] > 0.0f) &&
+                                           (slope[2] > 0.0f || offset[2] > 0.0f);
+                        tp.donorNoiseSlope = slope;
+                        tp.donorNoiseOffset = offset;
+                        tp.coreLow = 1.0f;
+                        tp.coreHigh = 2.0f;
+                        char value[PROP_VALUE_MAX] = {};
+                        bool coresOn = true;
+                        if (__system_property_get("debug.rawr.chroma_core", value) > 0)
+                            coresOn = std::strcmp(value, "0") != 0;
+                        value[0] = '\0';
+                        if (__system_property_get("debug.rawr.chroma_core_t1", value) > 0) {
+                            const float parsed = std::strtof(value, nullptr);
+                            if (parsed >= 0.05f) tp.coreLow = parsed;
+                        }
+                        value[0] = '\0';
+                        if (__system_property_get("debug.rawr.chroma_core_t2", value) > 0) {
+                            const float parsed = std::strtof(value, nullptr);
+                            if (parsed > 0.05f) tp.coreHigh = parsed;
+                        }
+                        tp.chromaCore = valid && coresOn;
+                        LOGI("MULTIFRAME_CHROMA_CORE enabled=%d tLow=%.2f tHigh=%.2f slope=%.3g/%.3g/%.3g "
+                             "offset=%.3g/%.3g/%.3g",
+                             tp.chromaCore ? 1 : 0, tp.coreLow, tp.coreHigh, slope[0], slope[1], slope[2],
+                             offset[0], offset[1], offset[2]);
+                    }
                     const bool ok = transfer.run(donor.image, donor.view, mergeAImage, mergeAView, tp, &tr);
                     if (!ok) throw std::runtime_error("chroma_transfer_failed");
                 }
@@ -1110,8 +1167,8 @@ void MfsrCaptureJob::runStages(Published& published) {
                             // Adaptive per-coefficient coring: the band noise variance and the DCG prior energy are
                             // computed in the GPU pass; only the dimensionless transition (tLow..tHigh times the
                             // threshold) is tunable. |c| >= tHigh*T keeps 100% of its amplitude.
-                            lp.tLow = 0.8f;
-                            lp.tHigh = 1.6f;
+                            lp.tLow = 0.6f;
+                            lp.tHigh = 1.2f;
                             if (__system_property_get("debug.rawr.luma_denoise_t1", value) > 0) {
                                 const float parsed = std::strtof(value, nullptr);
                                 if (parsed >= 0.1f) lp.tLow = parsed;
