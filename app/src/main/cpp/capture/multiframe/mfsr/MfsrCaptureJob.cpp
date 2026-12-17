@@ -545,6 +545,10 @@ void MfsrCaptureJob::runStages(Published& published) {
     std::shared_ptr<rawrcam::imaging::RawSnapshot> stripJpegFrame;
     // Hybrid burst: the 50 MP detail-injected CFA the JPEG develops from, in place of the 12.5 MP merge RGB path.
     std::shared_ptr<rawrcam::imaging::RawSnapshot> hybridJpegFrame;
+    // Hybrid burst direct-RGB JPEG: the 50 MP hybrid RGB (after chroma transfer + luma coring) is prepared through the
+    // same adapter path as Rexture's native RGB render, so the JPEG never goes through CFA projection + demosaic.
+    bool hybridRgbReady = false;
+    std::uint32_t hybridRgbWidth = 0, hybridRgbHeight = 0;
     auto stripWideCodes = [&](const rawr::raw_multiframe_output::PackedRaw16& full) {
         auto captured = makeCaptured(full);
         const float codeScale =
@@ -1268,14 +1272,34 @@ void MfsrCaptureJob::runStages(Published& published) {
                 proj.sourceIsCfaR32f = false;
                 auto packed = transferOn ? outputAdapter.projectMerged(tr.image, tr.view, proj)
                                          : outputAdapter.projectMerged(mergeAImage, mergeAView, proj);
-                // The 50 MP arena (~3.45 GiB) is only needed until the CFA projection has read it; free it before the
-                // DNG/JPEG path so it does not overlap the encode's own buffers.
-                mutableCoordinator.releaseScratch();
+                outputAdapter.releaseDngResources();
                 if (transferOn) transfer.releaseOutput();
                 transfer.reset();
                 // The donor copies are only needed by the transfer.
                 rawr::vk::destroyOwnedImage(ctx.vulkan.device(), donor);
                 if (supportCopy.image != VK_NULL_HANDLE) rawr::vk::destroyOwnedImage(ctx.vulkan.device(), supportCopy);
+                // Optional direct-RGB JPEG: copy the hybrid RGB once into the adapter (LSC applied) while the merge
+                // output is still alive, so the JPEG render does not reproject to CFA and demosaic (which turns the
+                // per-pixel luma noise into colour speckle). DNG still uses the CFA projection above.
+                if (jpegRequested) try {
+                    const auto lsc = rawrcam::develop::highlight::LensShadingMapSnapshot::fromMetadata(
+                        job->referenceMetadata, mergedJpeg.develop.lensShadingCorrectionEnabled);
+                    const auto rgbPrepBegin = std::chrono::steady_clock::now();
+                    outputAdapter.prepareRgb(mergeAView, lsc.width, lsc.height, lsc.gains,
+                                             rawr::raw_multiframe_output::SensorClipParams{},
+                                             rawr::raw_multiframe_output::SiteChromaParams{});
+                    rgbPrepMs = wallMs(rgbPrepBegin);
+                    hybridRgbReady = true;
+                    hybridRgbWidth = fullW;
+                    hybridRgbHeight = fullH;
+                    LOGI("MULTIFRAME_HYBRID_RGB jpeg=direct size=%ux%u prepMs=%.1f lsc=%d", fullW, fullH, rgbPrepMs,
+                         lsc.valid() ? 1 : 0);
+                } catch (const std::exception& e) {
+                    LOGE("MULTIFRAME_HYBRID_RGB_FAIL %s (fallback CFA JPEG)", e.what());
+                    hybridRgbReady = false;
+                }
+                // The 50 MP arena (~3.45 GiB) is only needed until the CFA projection and the RGB copy have read it.
+                mutableCoordinator.releaseScratch();
 
                 detailFrame = std::make_shared<rawrcam::imaging::RawSnapshot>();
                 detailFrame->requestId = requestId;
@@ -1498,8 +1522,9 @@ void MfsrCaptureJob::runStages(Published& published) {
             failDng(mergedDisplayName, "merged_projection_unavailable");
             mergedPublished = true;
         }
-        // The hybrid JPEG develops from the 50 MP detail-injected CFA instead of the 12.5 MP merge RGB path.
-        if (detailFrame && jpegRequested) hybridJpegFrame = detailFrame;
+        // The hybrid JPEG renders from the 50 MP hybrid RGB directly when prepareRgb succeeded; otherwise (or when the
+        // direct RGB path is unavailable) it falls back to developing the 50 MP detail-injected CFA.
+        if (detailFrame && jpegRequested && !hybridRgbReady) hybridJpegFrame = detailFrame;
 
         // Keep only the packed merged CFA + clip mask for multiframe JPEG, so merge
         // scratch can be released before the demosaic/render allocations. The
@@ -1511,7 +1536,10 @@ void MfsrCaptureJob::runStages(Published& published) {
         // outer catch (which would mark the DNG as merge_failed).
         bool rgbPrepareFailed = false;
         bool sensorClipOrApplied = false;
-        if (jpegRequested && outputAdapterReady && !hybridJpegFrame) {
+        if (hybridRgbReady) {
+            sensorClipOrApplied = outputAdapter.sensorClipOrApplied();
+            releaseReference();
+        } else if (jpegRequested && outputAdapterReady && !hybridJpegFrame) {
             try {
                 const auto lsc = rawrcam::develop::highlight::LensShadingMapSnapshot::fromMetadata(
                     job->referenceMetadata, mergedJpeg.develop.lensShadingCorrectionEnabled);
@@ -1658,8 +1686,9 @@ void MfsrCaptureJob::runStages(Published& published) {
                 if (outputAdapter.rgbImage() == VK_NULL_HANDLE || outputAdapter.clipView() == VK_NULL_HANDLE) {
                     throw std::runtime_error("merged_cfa_unavailable");
                 }
-                const std::uint32_t mergedW = mergeResult->outputExtent.width;
-                const std::uint32_t mergedH = mergeResult->outputExtent.height;
+                const bool directRgb = nativeRgb || hybridRgbReady;
+                const std::uint32_t mergedW = hybridRgbReady ? hybridRgbWidth : mergeResult->outputExtent.width;
+                const std::uint32_t mergedH = hybridRgbReady ? hybridRgbHeight : mergeResult->outputExtent.height;
                 const auto demosaicBegin = std::chrono::steady_clock::now();
                 const auto geometry = develop::StillDemosaicGeometry::SensorNative;
                 VkQueue demosaicQueue = useMfQueue ? mfQueue : VK_NULL_HANDLE;
@@ -1679,13 +1708,18 @@ void MfsrCaptureJob::runStages(Published& published) {
                     demosaicedView = processor.outputView();
                 };
                 const auto algorithm = mergedJpeg.develop.demosaicAlgorithm;
-                if (nativeRgb) {
-                    // The merged RGB (LSC applied, clamped) is already the render input.
+                if (directRgb) {
+                    // The merged/hybrid RGB (LSC applied, clamped) is already the render input.
                     demosaicDone.emplace();
                     demosaicDone->success = true;
                     demosaicedImage = outputAdapter.rgbImage();
                     demosaicedView = outputAdapter.rgbView();
-                    outputInfo.demosaicLabel = "none (Rexture merged RGB)";
+                    if (hybridRgbReady) {
+                        outputInfo.demosaicLabel = "none (hybrid RGB native)";
+                        outputInfo.jpegInput = "50 MP hybrid RGB (direct, no re-demosaic)";
+                    } else {
+                        outputInfo.demosaicLabel = "none (Rexture merged RGB)";
+                    }
                     outputInfo.dualLabel = "n/a";
                 } else if (algorithm == develop::DemosaicAlgorithm::Amaze) {
                     mergedAmaze.configure(ctx.vulkan, ctx.queue0Mutex, camera.cameraContextGeneration,
@@ -1747,8 +1781,8 @@ void MfsrCaptureJob::runStages(Published& published) {
                 renderedContext.dcpWeight1 = job->referenceColor.calibrationWeight1;
                 renderedContext.requestId = requestId;
                 renderedContext.timestampNs = job->referenceMetadata.timestampNs;
-                renderedContext.width = mergeResult->outputExtent.width;
-                renderedContext.height = mergeResult->outputExtent.height;
+                renderedContext.width = mergedW;
+                renderedContext.height = mergedH;
                 renderedContext.presentationQuarterTurns = turns;
                 renderedContext.whiteBalanceRgb = whiteBalanceRgb;
                 renderedContext.cameraToWorkingColumnMajor =
@@ -1933,8 +1967,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                         mergedJpeg.output.imageDescription =
                             buildExifHeader() +
                             buildParametersBlock(tuningView, outputInfo, toneUi, filmBlock, filmActual,
-                                                 mergeResult->frameCount, mergeResult->outputExtent.width,
-                                                 mergeResult->outputExtent.height, hybridFullRes) +
+                                                 mergeResult->frameCount, mergedW, mergedH, hybridFullRes) +
                             buildSharpnessSection(baseFrameMode, job->pressWindowBase ? job->pressWindowScores : sharpnessScores, job->referenceIndex,
                                                   static_cast<std::uint32_t>(job->frames.size()),
                                                   tuning.mergeAlgorithm == kMergeAlgorithmRexture, job->pressWindowBase);
@@ -1947,7 +1980,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                         mergedJpeg.output.mfBaseReadMs = baseReadMs;
                         mergedJpeg.output.mfProjectMs = projectMs;
                         mergedJpeg.output.mfRgbPrepMs = rgbPrepMs;
-                        mergedJpeg.output.mfDirectRgb = nativeRgb;
+                        mergedJpeg.output.mfDirectRgb = directRgb;
                         mergedJpeg.output.acceptedAt = work->acceptedAt;
                     }
                     JpegCaptureWriter jpegWriter;
