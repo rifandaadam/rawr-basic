@@ -135,6 +135,9 @@ class SessionEngine {
     void setExperimentalMultiframeEnabled(bool enabled);
     void setPersistentEngineEnabled(bool enabled);
     uint32_t prepareExperimentalMultiframe(uint32_t maxFrames);
+    // Hybrid Rexture: packed actual frame counts of the prepared burst, high 32 bits = full-res frames, low 32 = DCG
+    // frames (0 when the prepared burst is not the two-burst hybrid). Used for the filename suffix (MF17+17).
+    uint64_t preparedHybridFramePair() const noexcept;
     uint64_t startPreparedMultiframeCapture(rawrcam::encoding::dng::DngCaptureContext baseDng,
                                             rawrcam::encoding::dng::DngCaptureContext mergedDng,
                                             rawrcam::capture::JpegCaptureRequest mergedJpeg, bool dumpRzslRequested,
@@ -428,6 +431,7 @@ class SessionEngine {
     std::atomic<unsigned> localToneMip_{6};
     std::atomic<bool> localToneBoost_{false};
     std::atomic<std::uint32_t> expectedMergeFrames_{1u};
+    std::atomic<std::uint64_t> preparedHybridPair_{0};
     std::atomic<float> latestNoiseShot_{0.0f}, latestNoiseRead_{0.0f};
     // LOG profiles stay scene-referred: no auto key lift.
     std::atomic<bool> sceneReferredRender_{false};

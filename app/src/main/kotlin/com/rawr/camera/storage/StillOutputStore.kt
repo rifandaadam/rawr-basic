@@ -95,14 +95,15 @@ class StillOutputStore(
         dngEnabled: Boolean = true,
         saveBaseDng: Boolean = true,
         filmFallback: Boolean = false,
-        recipe: String = ""
+        recipe: String = "",
+        multiframeName: String? = null
     ): PreparedCapture? {
         val base = captureBaseName(wallClockMillis)
         val destination = CaptureSaveLocation.fromId(saveLocationId)
         require(dngEnabled || jpegEnabled)
         val multiframe = multiframeFrames >= 2
         val conditional = !dngEnabled && jpegEnabled && filmFallback
-        val suffix = if (multiframe) "_MF$multiframeFrames" else ""
+        val suffix = if (multiframe) "_MF${multiframeName?.takeIf { it.isNotBlank() } ?: multiframeFrames}" else ""
         val opened = mutableListOf<PreparedFile>()
         fun target(name: String, mime: String): PreparedFile =
             checkNotNull(prepareFile(name, mime, destination)).also { opened.add(it) }

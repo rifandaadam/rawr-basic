@@ -200,6 +200,16 @@ class StillCaptureCoordinator(
             "wallMs=${(android.os.SystemClock.elapsedRealtimeNanos() - acquireStartedNs) / 1e6}")
         val multiframe = multiframeFrames >= 2
         val namedFrames = multiframeFrames
+        // Hybrid Rexture: the native prepared burst knows both actual counts; name the file MF<full-res>+<DCG>.
+        val hybridPair = if (multiframe) preview.preparedHybridFramePair() else 0L
+        val namedTag =
+            if (hybridPair != 0L) {
+                val fullRes = (hybridPair ushr 32).toInt()
+                val dcg = (hybridPair and 0xFFFFFFFFL).toInt()
+                "$fullRes+$dcg"
+            } else {
+                "$namedFrames"
+            }
         if ((current.experimentalMultiframeEnabled || forcedMultiframe) && !multiframe) {
             Log.i(TAG, "Multiframe ring unavailable; capturing a fresh single frame")
         }
@@ -214,7 +224,8 @@ class StillCaptureCoordinator(
                 dngEnabled = current.dngEnabled,
                 saveBaseDng = current.saveBaseDng,
                 filmFallback = current.filmSimEnabled,
-                recipe = CaptureRecipe.encode(current, application.filesDir)
+                recipe = CaptureRecipe.encode(current, application.filesDir),
+                multiframeName = namedTag
             ) ?: run {
                 if (multiframe) preview.cancelPreparedMultiframeCapture()
                 com.rawr.camera.storage.releaseCaptureAssets(application.filesDir, current.selectedUserLutProfileId.orEmpty())
@@ -307,7 +318,7 @@ class StillCaptureCoordinator(
                     deviceMake = Build.MANUFACTURER,
                     deviceModel = DeviceNames.marketingModel(),
                     baseDngDisplayName = output.jobName,
-                    mergedDngDisplayName = output.mergedDng?.displayName ?: "${output.baseName}_MF$namedFrames.dng",
+                    mergedDngDisplayName = output.mergedDng?.displayName ?: "${output.baseName}_MF$namedTag.dng",
                     jpegDisplayName = jpegDisplayName,
                     dumpRzslRequested = zslPersistRequested,
                     multiframeTuning = current.activeMultiframeTuning,

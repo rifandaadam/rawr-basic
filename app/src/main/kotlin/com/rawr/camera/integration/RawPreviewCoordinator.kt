@@ -314,6 +314,8 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
     fun prepareExperimentalMultiframe(maxFrames: Int): Int =
         native.prepareExperimentalMultiframe(nativeHandle, maxFrames.coerceIn(2, 30))
 
+    fun preparedHybridFramePair(): Long = native.preparedHybridFramePair(nativeHandle)
+
     fun cancelPreparedMultiframeCapture() = native.cancelPreparedMultiframeCapture(nativeHandle)
 
     fun setInternalTraceCaptureEnabled(enabled: Boolean) =

@@ -1014,10 +1014,21 @@ uint32_t SessionEngine::prepareHybridBurst(uint32_t maxFrames) {
                      " merged=" + std::to_string(total) + " burst=" + std::to_string(burstFrames) + " source=" +
                      std::to_string(baseWidth) + "x" + std::to_string(baseHeight));
     std::lock_guard<std::mutex> lock(mu_);
-    return capture_.multiframe().adoptPreparedCapture(
-               std::make_unique<rawrcam::capture::multiframe::PendingMultiframeCapture>(std::move(*support)))
-               ? burstFrames
-               : UINT32_MAX;
+    const std::uint32_t fullResCount = frameCount;
+    const std::uint32_t supportCount = static_cast<std::uint32_t>(support->frames.size());
+    const bool adopted =
+        capture_.multiframe().adoptPreparedCapture(
+            std::make_unique<rawrcam::capture::multiframe::PendingMultiframeCapture>(std::move(*support)));
+    if (!adopted) return UINT32_MAX;
+    // For the hybrid Rexture route the filename carries both actual counts, full-res + DCG (e.g. MF17+17).
+    if (rextureRoute)
+        preparedHybridPair_.store((std::uint64_t(fullResCount) << 32) | std::uint64_t(supportCount),
+                                  std::memory_order_relaxed);
+    return burstFrames;
+}
+
+uint64_t SessionEngine::preparedHybridFramePair() const noexcept {
+    return preparedHybridPair_.load(std::memory_order_relaxed);
 }
 
 uint32_t SessionEngine::prepareFullSizeBurst(uint32_t maxFrames) {

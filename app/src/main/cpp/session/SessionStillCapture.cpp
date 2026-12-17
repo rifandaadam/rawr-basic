@@ -189,6 +189,7 @@ void SessionEngine::setPersistentEngineEnabled(bool enabled) {
     LOGI("PERSISTENT_ENGINE enabled=%s", enabled ? "true" : "false");
 }
 uint32_t SessionEngine::prepareExperimentalMultiframe(uint32_t maxFrames) {
+    preparedHybridPair_.store(0, std::memory_order_relaxed);
     // Long exposure (shutter past the viewfinder cap): the ZSL ring holds only
     // viewfinder frames, so the merge takes a burst
     // of post-shutter frames at that shutter (full-size stills below on a

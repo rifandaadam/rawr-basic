@@ -146,6 +146,7 @@ class NativePreviewEngine {
 
 
     external fun prepareExperimentalMultiframe(handle: Long, maxFrames: Int): Int
+    external fun preparedHybridFramePair(handle: Long): Long
 
     external fun startPreparedMultiframeCapture(
         handle: Long,

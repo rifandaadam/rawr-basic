@@ -122,6 +122,14 @@ uint32_t prepareExperimentalMultiframe(EngineHandle h, uint32_t maxFrames) noexc
         return UINT32_MAX;  // jint -1: failed acquisition, not an unavailable ZSL ring
     }
 }
+uint64_t preparedHybridFramePair(EngineHandle h) noexcept {
+    if (!h) return 0u;
+    try {
+        return engine(h)->preparedHybridFramePair();
+    } catch (...) {
+        return 0u;
+    }
+}
 uint64_t startPreparedMultiframeCapture(EngineHandle h, rawrcam::encoding::dng::DngCaptureContext baseDng,
                                         rawrcam::encoding::dng::DngCaptureContext mergedDng,
                                         rawrcam::capture::JpegCaptureRequest mergedJpeg, bool dumpRzslRequested,

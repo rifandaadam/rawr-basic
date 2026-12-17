@@ -461,6 +461,10 @@ extern "C" JNIEXPORT jint JNICALL Java_com_rawr_camera_integration_NativePreview
     return static_cast<jint>(rawrcam::session::prepareExperimentalMultiframe(
         handle(h), static_cast<uint32_t>(std::clamp(maxFrames, 2, 30))));
 }
+extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_preparedHybridFramePair(
+    JNIEnv*, jobject, jlong h) {
+    return static_cast<jlong>(rawrcam::session::preparedHybridFramePair(handle(h)));
+}
 extern "C" JNIEXPORT void JNICALL
 Java_com_rawr_camera_integration_NativePreviewEngine_cancelPreparedMultiframeCapture(JNIEnv*, jobject, jlong h) {
     rawrcam::session::cancelPreparedMultiframeCapture(handle(h));
