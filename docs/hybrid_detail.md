@@ -1157,10 +1157,26 @@ defects beyond the plain-merge floor. A normal capture takes ~10 s (donor merge 
   luma instead of multiplying luma by ratios; a luma noise spike in near-black thus stays neutral. The gated branch
   returns Merge A's RGB directly (the old ratio fallback collapsed G to ~0 there). On the dark shoe crop the 8-sigma
   chroma outliers went 15371 → 408, chroma high-pass MAD 0.00056 → 0.00040, colour cast unchanged (R/G 0.51, B/G 0.48).
+- Chroma transfer edge guard: the chroma vector is scaled as a whole (`fit = min(1, Y / max(-chroma))`) instead of
+  clamped per channel, and where the full pixel's luma disagrees with the donor cell luma (`mismatch = |Y − expectedY| /
+  max(Y, expectedY)`, `smoothstep(edgeLo=0.25, edgeHi=0.55, mismatch)`) the transfer keeps Merge A's own chroma. This
+  removes the green fringe at the dark-cloth / white-paper contrast edge (caused by dark luma + bright-side donor chroma
+  clipping R/B to 0 while G stayed positive). Debug: `debug.rawr.chroma_edge_lo`, `debug.rawr.chroma_edge_hi`.
+- Chroma denoise: adaptive per-coefficient coring on the donor **cell grid** (2040×1536) before the B-spline/apply
+  (`chroma_transfer_{whiten,down,core,up_add,unwhiten}.comp`). The two chroma axes are whitened using the per-channel
+  donor noise model (Cholesky of `(R−G, B−G)` covariance), a 4-band Laplacian pyramid is built and each coefficient is
+  cored with `gain = smoothstep(coreLow·σ_b, coreHigh·σ_b, |c|)` (defaults 1.0/2.0), then unwhitened with the donor
+  cell luma kept unchanged. The noise model is calibrated from the Merge B dump (`tmp/m/hybrid_dump/merge_b.raw`):
+  donor noise is spatially correlated (donor-pixel lag-1 ~0.15-0.2, cell-grid lag-1 0.14-0.31, band fractions match a
+  separable AR(1) field with rho≈0.20: band0 0.81, band1 0.096, band2 0.023, band3 0.0057 vs white-noise
+  0.894/0.055/0.011/0.003), so `computeChromaBandGains(rho)` simulates the AR(1) field through the pyramid kernels and
+  a 2×2 cell average scales variance by `(1+rho)²/4` (0.36 vs 0.25 uncorrelated; measured px/cell variance ratio
+  2.5-3.2). The fourth band cores the coarse 32-64 px chroma scale; the coarsest level L4 keeps the DC colour. Debug:
+  `debug.rawr.chroma_core=0`, `debug.rawr.chroma_core_t1/_t2`, `debug.rawr.chroma_core_rho`.
 - Luma: adaptive per-coefficient coring on Y50 with the DCG merge as a prior (`capture/multiframe/luma_denoise/`, GPU
   passes): GAT VST from the merge noise model, 3-level Laplacian pyramid (5-tap Gaussian down, bilinear up). For each
   band coefficient c: `T^2 = varN·(1−gamma)` with `gamma = E_DCG/(E_DCG+varN)`, `gain = smoothstep(tLow·T, tHigh·T, |c|)`
-  (defaults tLow 0.8, tHigh 1.6). Coefficients above `tHigh·T` pass at 100% amplitude; noise below `tLow·T` is removed.
+  (defaults tLow 0.6, tHigh 1.2). Coefficients above `tHigh·T` pass at 100% amplitude; noise below `tLow·T` is removed.
   `varN` is calculated at init by running white noise through the same pyramid kernels and scaling by the flat-field VST
   variance of the merge noise model — no k/lambda/alphaMin constants. Residual stays Y50; the luma delta is added
   equally to R,G,B so the additive chroma differences are untouched. Debug: `debug.rawr.luma_denoise=0`,
@@ -1174,4 +1190,5 @@ defects beyond the plain-merge floor. A normal capture takes ~10 s (donor merge 
 
 - **MTF slanted edge and bright-scene crops (hair, cloth, leaves)** for the luma denoise: needs a bright scene with the
   temporary Merge A/B dumps enabled (re-add the debug dump in `MfsrCaptureJob`, one shot, remove afterwards).
-- Per-ISO/mode calibration of the noise variances, and the joint-bilateral baseline in the same evaluation script.
+- Per-ISO/mode calibration of the noise variances (including the AR(1) rho of the donor chroma noise per ISO/mode),
+  and the joint-bilateral baseline in the same evaluation script.
