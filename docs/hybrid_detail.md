@@ -1157,19 +1157,21 @@ defects beyond the plain-merge floor. A normal capture takes ~10 s (donor merge 
   luma instead of multiplying luma by ratios; a luma noise spike in near-black thus stays neutral. The gated branch
   returns Merge A's RGB directly (the old ratio fallback collapsed G to ~0 there). On the dark shoe crop the 8-sigma
   chroma outliers went 15371 → 408, chroma high-pass MAD 0.00056 → 0.00040, colour cast unchanged (R/G 0.51, B/G 0.48).
-- Luma: multi-band Wiener on Y50 with the DCG merge as a prior (`capture/multiframe/luma_denoise/`, GPU passes): GAT
-  VST from the merge noise model, 3-level Laplacian pyramid (5-tap Gaussian down, bilinear up), 7×7 local energies,
-  `alpha[b] = max(max(k[b]·E_DCG, var_self) / (var_self + var_n[b]), alpha_min)`; residual stays Y50; the luma delta is
-  added equally to R,G,B so the additive chroma differences are untouched. Debug switches: `debug.rawr.luma_denoise=0`,
-  `debug.rawr.luma_denoise_lambda`, `debug.rawr.luma_denoise_amin`.
-- Prototype and measurements: `tmp/ui/multiband_wiener.py`, `tmp/ui/mw_synthetic2.py`, `tmp/ui/mw_sweep.py`. Real dark
-  crop (15:18 dumps): noise sigma 1.75e-4 (combined) vs DCG luma 4.38e-4 and raw Y50 5.98e-4; detail/noise ratio
-  8.45 vs 5.98 (DCG) / 4.66 (raw). Synthetic clean 50 MP: at high SNR the filter keeps detail (slope 0.99); at SNR ~2
-  PSNR 42.74 → 43.76 dB and SSIM 0.979 → 0.983.
+- Luma: adaptive per-coefficient coring on Y50 with the DCG merge as a prior (`capture/multiframe/luma_denoise/`, GPU
+  passes): GAT VST from the merge noise model, 3-level Laplacian pyramid (5-tap Gaussian down, bilinear up). For each
+  band coefficient c: `T^2 = varN·(1−gamma)` with `gamma = E_DCG/(E_DCG+varN)`, `gain = smoothstep(tLow·T, tHigh·T, |c|)`
+  (defaults tLow 0.8, tHigh 1.6). Coefficients above `tHigh·T` pass at 100% amplitude; noise below `tLow·T` is removed.
+  `varN` is calculated at init by running white noise through the same pyramid kernels and scaling by the flat-field VST
+  variance of the merge noise model — no k/lambda/alphaMin constants. Residual stays Y50; the luma delta is added
+  equally to R,G,B so the additive chroma differences are untouched. Debug: `debug.rawr.luma_denoise=0`,
+  `debug.rawr.luma_denoise_t1`, `debug.rawr.luma_denoise_t2`.
+- Prototype and measurements: `tmp/ui/multiband_wiener.py`, `tmp/ui/mw_synthetic2.py`, `tmp/ui/mw_sweep.py`. Bright scene
+  (2026-12-17, hybrid vs 50 MP standard): pyramid band ratio hybrid/standard 0.76 / 0.92 / 0.99 (band0/1/2), green sigma
+  37.9 vs 54.3, chroma 29.3 vs 47.4, colour means matched; 100% fabric crop equally sharp. The earlier linear-Wiener build
+  had band2 0.91 and lapvar 0.27x. Dark crop (15:18 dumps): noise sigma 1.75e-4 vs DCG 4.38e-4 and raw Y50 5.98e-4.
 
 ## Next development stage
 
 - **MTF slanted edge and bright-scene crops (hair, cloth, leaves)** for the luma denoise: needs a bright scene with the
   temporary Merge A/B dumps enabled (re-add the debug dump in `MfsrCaptureJob`, one shot, remove afterwards).
-- Per-ISO/mode calibration of `k[b]` and the band noise variances, and the joint-bilateral baseline in the same
-  evaluation script.
+- Per-ISO/mode calibration of the noise variances, and the joint-bilateral baseline in the same evaluation script.
