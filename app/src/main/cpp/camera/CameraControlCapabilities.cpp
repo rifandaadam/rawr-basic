@@ -117,13 +117,17 @@ CameraControlState readInitialCameraControlState(const ACameraMetadata* characte
     }
     caps.hybridStillRoute = route.stillMergeRoute != StillMergeRoute::Standard;
     caps.fullResHigherIso = route.fullResHigherIso && caps.hybridStillRoute;
+    caps.fullResLowNoise =
+        caps.fullResHigherIso && route.fullResExposureMode == FullResExposureMode::LowNoise;
     caps.viewfinderSensitivityMax = caps.sensitivityMax;
     caps.fullResSensitivityMax = caps.sensitivityMax;
     if (caps.fullResHigherIso) {
         const int32_t advertised =
             caps.advertisedSensitivityMax > 0 ? caps.advertisedSensitivityMax : caps.sensitivityMax;
         caps.fullResSensitivityMax = std::max(caps.sensitivityMax, advertised);
-        caps.sensitivityMax = caps.fullResSensitivityMax;
+        // Low-noise keeps the ISO range at the viewfinder cap; only fast-shutter exposes the full-res range to the
+        // UI/manual controls.
+        if (!caps.fullResLowNoise) caps.sensitivityMax = caps.fullResSensitivityMax;
     }
 
     // Fixed rates above 30 fps need a sensor mode at the RAW stream's own size (SensorModeFpsPolicy.h).

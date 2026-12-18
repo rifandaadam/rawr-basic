@@ -91,10 +91,12 @@ std::optional<CameraPriorityAudit> CameraResultState::observe(CameraControlState
                                        : state.capabilities.sensitivityMax;
         if (currentMax > learned && learned > 0) {
             state.capabilities.viewfinderSensitivityMax = learned;
-            if (!state.capabilities.fullResHigherIso)
+            if (!state.capabilities.fullResHigherIso || state.capabilities.fullResLowNoise)
                 state.capabilities.sensitivityMax = std::min(state.capabilities.sensitivityMax, learned);
             const int32_t requestMax =
-                state.capabilities.fullResHigherIso ? state.capabilities.sensitivityMax : learned;
+                (state.capabilities.fullResHigherIso && !state.capabilities.fullResLowNoise)
+                    ? state.capabilities.sensitivityMax
+                    : learned;
             state.requestedSensitivity =
                 std::clamp(state.requestedSensitivity, std::max(1, state.capabilities.sensitivityMin),
                            std::max(state.capabilities.sensitivityMin, requestMax));

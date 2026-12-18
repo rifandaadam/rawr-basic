@@ -768,7 +768,8 @@ int main() {
             {"id": "hyb", "camera": {"id": "2"},
              "streams": {"raw": {"format": "RAW16", "width": 4096, "height": 3072},
                          "photo": {"format": "RAW16", "width": 8192, "height": 6144,
-                                   "mergeRoute": "hybridRexture", "fullResHigherIso": true}},
+                                   "mergeRoute": "hybridRexture", "fullResHigherIso": true,
+                                   "fullResExposureMode": "lowNoise"}},
              "vendorKeys": [{"tag": "org.codeaurora.qcamera3.sensor_meta_data.current_mode", "type": "int32",
                              "scope": "request", "values": [4]}],
              "image": {"exposure": {"isoMax": 0}}}
@@ -780,8 +781,10 @@ int main() {
         assert(hybrid.exposure.isoMax == 0);
         assert(hybrid.stillMergeRoute == rawrcam::camera::StillMergeRoute::HybridRexture);
         assert(hybrid.fullResHigherIso);
+        assert(hybrid.fullResExposureMode == rawrcam::camera::FullResExposureMode::LowNoise);
         const auto again = rawrcam::camera::parseCameraProfile(rawrcam::camera::serializeCameraProfile(*profile));
-        assert(again && again->lenses[1].exposure.isoMax == 0 && again->lenses[1].fullResHigherIso);
+        assert(again && again->lenses[1].exposure.isoMax == 0 && again->lenses[1].fullResHigherIso &&
+               again->lenses[1].fullResExposureMode == rawrcam::camera::FullResExposureMode::LowNoise);
     }
     testGeometryGate();
     testNegotiation();

@@ -109,6 +109,7 @@ struct CameraControlCapabilities {
     // free to use the base/full-res ISO range.
     bool hybridStillRoute = false;
     bool fullResHigherIso = false;
+    bool fullResLowNoise = false;
     int32_t fullResSensitivityMax = 0;
     // Effective maximum the viewfinder/DCG ring actually honours. Starts at sensitivityMax and can be lowered by a
     // runtime learner when the HAL clamps a requested ISO. Rawr AE and repeating requests use this bound; the UI /

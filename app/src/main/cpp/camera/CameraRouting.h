@@ -110,6 +110,11 @@ inline constexpr int32_t kExtendedIsoMax = 409'600;
 // Which still-capture pipeline a route uses when multiframe is enabled. This is an explicit profile field rather than a
 // detection of a vendor key: the key that marks a DCG preview stream differs per vendor and per device, so inferring the
 // pipeline from it made the hybrid path appear on lenses that never asked for it, and never appear on ones that did.
+enum class FullResExposureMode : uint8_t {
+    FastShutter,  // full-res keeps the higher ISO/shorter shutter (ring keeps EV with a longer shutter)
+    LowNoise,     // full-res keeps the viewfinder ISO and extends shutter from the same target EV
+};
+
 enum class StillMergeRoute : uint8_t {
     Standard,     // the merge selected in the multiframe settings (HDR+ Quality or Rexture)
     HybridDcg,    // hybrid DCG burst: viewfinder support frames + one binned full-size base, merged as HDR+ Quality
@@ -168,9 +173,10 @@ struct LensRoute {
     uint32_t mergeFrameLimit = 0;
     // Still-capture pipeline for this route; see StillMergeRoute. Standard keeps the multiframe setting's merge.
     StillMergeRoute stillMergeRoute = StillMergeRoute::Standard;
-    // Hybrid routes: let the full-res still frames request a higher ISO than the DCG cap (the viewfinder/DCG ring
-    // stays capped). The merge measures the actual level ratio and normalizes automatically.
+    // Hybrid routes: off copies the applied viewfinder exposure; on lets the full-res still use the full-res
+    // exposure policy below instead of the DCG viewfinder cap.
     bool fullResHigherIso = false;
+    FullResExposureMode fullResExposureMode = FullResExposureMode::FastShutter;
     // Submit a burst one still at a time, each after the previous frame is in
     // (the HAL fails queued full-size stills but takes them back to back).
     bool mergeFramesOneByOne = false;

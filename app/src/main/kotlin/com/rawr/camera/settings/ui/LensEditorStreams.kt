@@ -67,6 +67,7 @@ import com.rawr.camera.settings.model.CAMERA_API_CHOICES
 import com.rawr.camera.settings.model.CAMERA_WORKAROUNDS
 import com.rawr.camera.settings.model.COMPANION_FALLBACKS
 import com.rawr.camera.settings.model.StillMergeRoute
+import com.rawr.camera.settings.model.FullResExposureMode
 import com.rawr.camera.settings.model.AuxJpegSettings
 import com.rawr.camera.settings.model.PhotoStreamSettings
 import com.rawr.camera.settings.model.CompanionMode
@@ -334,10 +335,28 @@ internal fun CaptureGroup(lens: LensProfile, camera: ProbedCamera?, onPickStream
                         title = "Full-res higher ISO than DCG",
                         checked = capture.fullResHigherIso,
                         supportingText = "Off: full-res copies the exact exposure the viewfinder/DCG ring applied. " +
-                            "On: full-res uses its own base ISO range above the DCG cap; the DCG ring stays clamped " +
-                            "and the merge measures the real level ratio between both bursts automatically.",
+                            "On: full-res uses the mode below while the DCG ring stays clamped; the merge measures " +
+                            "the real level ratio between both bursts automatically.",
                         testTag = lensEditorTag("full_res_higher_iso")
                     ) { update { copy(fullResHigherIso = it) } }
+                    if (capture.fullResHigherIso) {
+                        DropdownChoiceRow(
+                            title = "Full-res exposure mode",
+                            selected = capture.fullResExposureMode,
+                            values = FullResExposureMode.entries.toList(),
+                            label = { it.label },
+                            supportingText = when (capture.fullResExposureMode) {
+                                FullResExposureMode.FastShutter ->
+                                    "Full-res keeps the higher ISO and shorter shutter; the DCG ring extends its " +
+                                        "shutter to keep the same EV."
+                                FullResExposureMode.LowNoise ->
+                                    "Full-res keeps the viewfinder ISO and extends its shutter for the target EV, " +
+                                        "raising ISO only if the shutter reaches the full-res limit."
+                            },
+                            onSelect = { update { copy(fullResExposureMode = it) } },
+                            testTag = lensEditorTag("full_res_exposure_mode")
+                        )
+                    }
                 }
                 SettingDivider()
                 DropdownChoiceRow(

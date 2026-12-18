@@ -19,6 +19,7 @@ import com.rawr.camera.settings.model.MAX_FRAME_RATE
 import com.rawr.camera.settings.model.AuxJpegSettings
 import com.rawr.camera.settings.model.PhotoStreamSettings
 import com.rawr.camera.settings.model.StillMergeRoute
+import com.rawr.camera.settings.model.FullResExposureMode
 import com.rawr.camera.settings.model.CompanionMode
 import com.rawr.camera.settings.model.CompanionSettings
 import com.rawr.camera.settings.model.LensCamera
@@ -277,6 +278,7 @@ internal object LensProfileCodec {
                 number(photo, "mergeFrameLimit", 0.0..30.0, true)
                 flags(photo, "mergeFramesOneByOne", "includePreview", "fullResHigherIso")
                 choice(photo, "mergeRoute", StillMergeRoute.entries.map { it.wireName })
+                choice(photo, "fullResExposureMode", FullResExposureMode.entries.map { it.wireName })
                 levels(photo)
             }
             objectField(streams, "companion")?.let { c ->
@@ -413,6 +415,8 @@ internal object LensProfileCodec {
                 if (photo.mergeFramesOneByOne) put("mergeFramesOneByOne", true)
                 if (photo.mergeRoute != StillMergeRoute.Standard) put("mergeRoute", photo.mergeRoute.wireName)
                 if (photo.fullResHigherIso) put("fullResHigherIso", true)
+                if (photo.fullResExposureMode != FullResExposureMode.FastShutter)
+                    put("fullResExposureMode", photo.fullResExposureMode.wireName)
                 photo.levels?.let { put("levels", encodeLevels(it)) }
             })
         }
@@ -569,6 +573,8 @@ internal object LensProfileCodec {
                         mergeFramesOneByOne = p.optBoolean("mergeFramesOneByOne"),
                         mergeRoute = StillMergeRoute.fromWire(p.optString("mergeRoute")) ?: StillMergeRoute.Standard,
                         fullResHigherIso = p.optBoolean("fullResHigherIso", false),
+                        fullResExposureMode = FullResExposureMode.fromWire(p.optString("fullResExposureMode"))
+                            ?: FullResExposureMode.FastShutter,
                         includePreview = p.optBoolean("includePreview", true),
                         bufferCount = p.optJSONObject("buffers")?.optInt("count", 0) ?: 0,
                         levels = p.optJSONObject("levels")?.let { decodeLevels(it) }

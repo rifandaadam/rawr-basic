@@ -626,8 +626,35 @@ struct NativeCameraController::Impl final : CameraEventSink {
                     }
                 }
             } else if (caps.fullResHigherIso) {
-                // Free mode: full-res uses its own base ISO range, not the DCG viewfinder cap.
-                e.sensitivity = std::clamp(e.sensitivity, isoMin, std::max(isoMin, caps.fullResSensitivityMax));
+                if (caps.fullResLowNoise) {
+                    // Low-noise: keep the viewfinder ISO and extend the shutter from the same target EV; only
+                    // raise ISO if the shutter would exceed the full-res exposure limit.
+                    const int32_t isoLow = std::clamp(viewIsoMax, isoMin,
+                                                      std::max(isoMin, caps.fullResSensitivityMax));
+                    const double targetEv = double(e.exposureTimeNs) * double(e.sensitivity);
+                    const int64_t stillMax = std::max<int64_t>(1, caps.exposureTimeMaxNs);
+                    int64_t exposure = int64_t(std::llround(targetEv / double(isoLow)));
+                    int32_t iso = isoLow;
+                    if (exposure > stillMax) {
+                        exposure = stillMax;
+                        iso = int32_t(std::clamp<double>(std::llround(targetEv / double(exposure)), isoMin,
+                                                         std::max(isoMin, caps.fullResSensitivityMax)));
+                    }
+                    exposure = std::clamp<int64_t>(exposure, std::max<int64_t>(1, caps.exposureTimeMinNs),
+                                                   stillMax);
+                    if (exposure > 0 && iso > 0) {
+                        if (exposure != e.exposureTimeNs || iso != e.sensitivity)
+                            diag("CAMERA_FULL_SIZE_EXPOSURE_LOW_NOISE targetEv=" + std::to_string(targetEv) +
+                                 " requestedNs=" + std::to_string(e.exposureTimeNs) +
+                                 " requestedIso=" + std::to_string(e.sensitivity) +
+                                 " lowNoiseNs=" + std::to_string(exposure) +
+                                 " lowNoiseIso=" + std::to_string(iso));
+                        e = {exposure, iso};
+                    }
+                } else {
+                    // Fast-shutter: full-res keeps its own base ISO range, not the DCG viewfinder cap.
+                    e.sensitivity = std::clamp(e.sensitivity, isoMin, std::max(isoMin, caps.fullResSensitivityMax));
+                }
             }
         }
         if (e.exposureTimeNs <= 0 || e.sensitivity <= 0) {
@@ -1086,7 +1113,8 @@ struct NativeCameraController::Impl final : CameraEventSink {
                                                                       : caps.sensitivityMax;
             if (learned >= caps.sensitivityMin && learned < baseMax) {
                 caps.viewfinderSensitivityMax = learned;
-                if (!caps.fullResHigherIso) caps.sensitivityMax = std::min(caps.sensitivityMax, learned);
+                if (!caps.fullResHigherIso || caps.fullResLowNoise)
+                    caps.sensitivityMax = std::min(caps.sensitivityMax, learned);
                 control.requestedSensitivity =
                     std::clamp(control.requestedSensitivity, std::max(1, caps.sensitivityMin),
                                std::max(caps.sensitivityMin, caps.sensitivityMax));
@@ -2326,7 +2354,12 @@ struct NativeCameraController::Impl final : CameraEventSink {
         c.lockedIso = control.requestedSensitivity;
         const auto& caps = control.capabilities;
         const int32_t sensorIsoMin = std::max(1, caps.sensitivityMin);
-        const int32_t sensorIsoMax = std::max(sensorIsoMin, caps.sensitivityMax);
+        const bool fullResFast = caps.fullResHigherIso && !caps.fullResLowNoise;
+        const int32_t solverMax = fullResFast
+                                      ? caps.sensitivityMax
+                                      : (caps.viewfinderSensitivityMax > 0 ? caps.viewfinderSensitivityMax
+                                                                           : caps.sensitivityMax);
+        const int32_t sensorIsoMax = std::max(sensorIsoMin, solverMax);
         const auto& context = deviceSession.cameraContext();
         // Extended ISO (lens profile opt-in) is the sensor's real gain by assertion.
         const int32_t analog = caps.sensitivityMax > caps.advertisedSensitivityMax ? sensorIsoMax

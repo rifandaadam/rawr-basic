@@ -252,6 +252,19 @@ enum class StillMergeRoute(val wireName: String, val label: String) {
     }
 }
 
+/** How the hybrid full-res burst picks its exposure when [PhotoStreamSettings.fullResHigherIso] is on. */
+enum class FullResExposureMode(val wireName: String, val label: String) {
+    /** Keep the solver's higher ISO and shorter shutter; the DCG ring preserves EV with a longer shutter. */
+    FastShutter("fastShutter", "Fast shutter (higher ISO)"),
+
+    /** Keep the viewfinder ISO and extend the shutter from the same target EV, raising ISO only if shutter maxes. */
+    LowNoise("lowNoise", "Low noise (longer shutter)");
+
+    companion object {
+        fun fromWire(value: String?): FullResExposureMode? = entries.firstOrNull { it.wireName == value }
+    }
+}
+
 data class PhotoStreamSettings(
     val choice: RawStreamChoice,
     val useCase: Int = 0,
@@ -263,8 +276,10 @@ data class PhotoStreamSettings(
     val mergeFramesOneByOne: Boolean = false,
     /** Which still pipeline this lens runs; see [StillMergeRoute]. */
     val mergeRoute: StillMergeRoute = StillMergeRoute.Standard,
-    /** Hybrid routes: off inherits the applied viewfinder exposure; on frees full-res ISO above the DCG cap. */
+    /** Hybrid routes: off inherits the applied viewfinder exposure; on uses [fullResExposureMode]. */
     val fullResHigherIso: Boolean = false,
+    /** Full-res exposure tradeoff when [fullResHigherIso] is on. */
+    val fullResExposureMode: FullResExposureMode = FullResExposureMode.FastShutter,
     val levels: LensLevels? = null,
     /** Include the viewfinder RAW target in each photo request (legacy behaviour). */
     val includePreview: Boolean = true,
