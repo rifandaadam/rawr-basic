@@ -283,9 +283,9 @@ data class PhotoStreamSettings(
     val fullResHigherIso: Boolean = false,
     /** Full-res exposure tradeoff when [fullResHigherIso] is on. */
     val fullResExposureMode: FullResExposureMode = FullResExposureMode.FastShutter,
-    /** Low-noise longest shutter allowed (ns); 0 uses the lens/OIS-derived Longest Allowed. */
+    /** Low-noise longest shutter allowed (ns); 0 uses the lens/OIS-derived Longest Safe Limit. */
     val lowNoiseLongestShutterNs: Long = 0,
-    /** Fast-shutter minimum shutter speed as a duration ceiling (ns); 0 uses the lens-derived Minimum Allowed. */
+    /** Fast-shutter minimum shutter speed as a duration ceiling (ns); 0 uses the lens-derived Lowest Safe Limit. */
     val fastMinShutterNs: Long = 0,
     val levels: LensLevels? = null,
     /** Include the viewfinder RAW target in each photo request (legacy behaviour). */

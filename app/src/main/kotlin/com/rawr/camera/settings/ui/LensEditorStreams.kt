@@ -369,7 +369,7 @@ internal fun CaptureGroup(lens: LensProfile, camera: ProbedCamera?, onPickStream
                                 values = values,
                                 label = { ns ->
                                     when {
-                                        ns == 0L -> "Longest Allowed"
+                                        ns == 0L -> "Longest Safe Limit"
                                         ns == 33_333_333L -> "1/30 s"
                                         ns == 66_666_667L -> "1/15 s"
                                         ns == 125_000_000L -> "1/8 s"
@@ -379,7 +379,7 @@ internal fun CaptureGroup(lens: LensProfile, camera: ProbedCamera?, onPickStream
                                         else -> "1/${Math.round(1_000_000_000.0 / ns.toDouble())} s"
                                     }
                                 },
-                                supportingText = "Longest full-res shutter allowed in low-noise mode. Longest Allowed " +
+                                supportingText = "Longest full-res shutter allowed in low-noise mode. Longest Safe Limit " +
                                     "is computed from the active lens focal length and OIS; the DCG ring keeps its " +
                                     "own viewfinder shutter limit.",
                                 onSelect = { update { copy(lowNoiseLongestShutterNs = it) } },
@@ -396,7 +396,7 @@ internal fun CaptureGroup(lens: LensProfile, camera: ProbedCamera?, onPickStream
                                 values = values,
                                 label = { ns ->
                                     when {
-                                        ns == 0L -> "Minimum Allowed"
+                                        ns == 0L -> "Lowest Safe Limit"
                                         ns == 66_666_667L -> "1/15 s"
                                         ns == 33_333_333L -> "1/30 s"
                                         ns == 16_666_667L -> "1/60 s"
@@ -407,7 +407,7 @@ internal fun CaptureGroup(lens: LensProfile, camera: ProbedCamera?, onPickStream
                                     }
                                 },
                                 supportingText = "Full-res shutter will not be slower than this speed; ISO rises to " +
-                                    "keep the target EV. Minimum Allowed is computed from the active lens focal " +
+                                    "keep the target EV. Lowest Safe Limit is computed from the active lens focal " +
                                     "length; the DCG ring keeps its own viewfinder shutter limit.",
                                 onSelect = { update { copy(fastMinShutterNs = it) } },
                                 testTag = lensEditorTag("full_res_fast_min_shutter")
