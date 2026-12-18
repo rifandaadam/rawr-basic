@@ -3281,7 +3281,7 @@ stream=0:4080x3072 highResLive:0 useCase:0
 levels=static:0 black:64,64,64,64 white:1023
 viewfinderLevels=static:1 black:1024,1024,1024,1024 white:16383
 photoLevels=none
-exposure=extended:0 isoMax:320 shutterMaxNs:0
+exposure=extended:0 isoMax:0 shutterMaxNs:0
 rawBufferUsage=none
 rawBuffers=count:0 testFirst:0 fallBack:0
 cameraApi=auto opMode=0
