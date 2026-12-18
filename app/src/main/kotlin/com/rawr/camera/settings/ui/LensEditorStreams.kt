@@ -333,9 +333,9 @@ internal fun CaptureGroup(lens: LensProfile, camera: ProbedCamera?, onPickStream
                     SettingsSwitchRow(
                         title = "Full-res higher ISO than DCG",
                         checked = capture.fullResHigherIso,
-                        supportingText = "Let the full-res frames request a higher ISO than the DCG cap while the DCG " +
-                            "ring stays capped. The merge measures the real level ratio between both bursts and " +
-                            "normalizes chroma transfer and luma denoise automatically.",
+                        supportingText = "Off: full-res copies the exact exposure the viewfinder/DCG ring applied. " +
+                            "On: full-res uses its own base ISO range above the DCG cap; the DCG ring stays clamped " +
+                            "and the merge measures the real level ratio between both bursts automatically.",
                         testTag = lensEditorTag("full_res_higher_iso")
                     ) { update { copy(fullResHigherIso = it) } }
                 }

@@ -589,10 +589,12 @@ struct NativeCameraController::Impl final : CameraEventSink {
             const auto reportedPerRequest = results.sensitivityReportedPerRequest();
             const auto& caps = control.capabilities;
             const int32_t isoMin = std::max(1, caps.sensitivityMin);
-            const int32_t dcgIsoMax = std::max(isoMin, caps.sensitivityMax);
+            const int32_t viewIsoMax = std::max(
+                isoMin, caps.viewfinderSensitivityMax > 0 ? caps.viewfinderSensitivityMax : caps.sensitivityMax);
+            const int32_t requestIsoMax = std::max(isoMin, caps.sensitivityMax);
             if (pairFromReported && reportedPerRequest && *reportedPerRequest > 0.0) {
                 const auto requestIso = int32_t(std::llround(double(e.sensitivity) / *reportedPerRequest));
-                const int32_t converted = std::clamp(requestIso, isoMin, dcgIsoMax);
+                const int32_t converted = std::clamp(requestIso, isoMin, requestIsoMax);
                 if (converted > 0 && converted != e.sensitivity) {
                     diag("CAMERA_FULL_SIZE_ISO_COORD reported=" + std::to_string(e.sensitivity) +
                          " request=" + std::to_string(converted) +
@@ -600,18 +602,31 @@ struct NativeCameraController::Impl final : CameraEventSink {
                     e.sensitivity = converted;
                 }
             }
-            if (caps.fullResHigherIso && reportedPerRequest && *reportedPerRequest > 0.0 &&
-                caps.fullResSensitivityMax > caps.sensitivityMax) {
-                const int32_t fullMax = std::max(dcgIsoMax, caps.fullResSensitivityMax);
-                const auto scaled = int32_t(std::llround(double(e.sensitivity) * *reportedPerRequest));
-                const int32_t fullIso = std::clamp(scaled, isoMin, fullMax);
-                if (fullIso > 0 && fullIso != e.sensitivity) {
-                    diag("CAMERA_FULL_SIZE_ISO_SCALE enabled=1 requestIso=" + std::to_string(e.sensitivity) +
-                         " reportedPerRequest=" + std::to_string(*reportedPerRequest) +
-                         " fullIso=" + std::to_string(fullIso) + " fullMax=" + std::to_string(fullMax) +
-                         " clamped=" + std::to_string(fullIso != scaled ? 1 : 0));
-                    e.sensitivity = fullIso;
+            if (caps.hybridStillRoute && !caps.fullResHigherIso) {
+                // Inherit mode: full-res uses the exact exposure the viewfinder/DCG ring actually applied (not the
+                // app-requested pair that may have been above the mode's cap).
+                const bool coordinateKnown = reportedPerRequest && *reportedPerRequest > 0.0;
+                if (control.appliedExposureTimeNs && *control.appliedExposureTimeNs > 0 &&
+                    control.appliedSensitivity && *control.appliedSensitivity > 0 &&
+                    (coordinateKnown || !deviceSession.sensorModeOverridden())) {
+                    int32_t appliedRequest = *control.appliedSensitivity;
+                    if (coordinateKnown)
+                        appliedRequest = int32_t(std::llround(double(*control.appliedSensitivity) /
+                                                              *reportedPerRequest));
+                    appliedRequest = std::clamp(appliedRequest, isoMin, viewIsoMax);
+                    const auto appliedTime = *control.appliedExposureTimeNs;
+                    if (appliedRequest > 0 && (appliedRequest != e.sensitivity || appliedTime != e.exposureTimeNs)) {
+                        diag("CAMERA_FULL_SIZE_EXPOSURE_INHERIT requestedNs=" + std::to_string(e.exposureTimeNs) +
+                             " requestedIso=" + std::to_string(e.sensitivity) +
+                             " appliedNs=" + std::to_string(appliedTime) +
+                             " appliedIso=" + std::to_string(*control.appliedSensitivity) +
+                             " inheritedIso=" + std::to_string(appliedRequest));
+                        e = {appliedTime, appliedRequest};
+                    }
                 }
+            } else if (caps.fullResHigherIso) {
+                // Free mode: full-res uses its own base ISO range, not the DCG viewfinder cap.
+                e.sensitivity = std::clamp(e.sensitivity, isoMin, std::max(isoMin, caps.fullResSensitivityMax));
             }
         }
         if (e.exposureTimeNs <= 0 || e.sensitivity <= 0) {
@@ -784,6 +799,22 @@ struct NativeCameraController::Impl final : CameraEventSink {
     // sensor mode those keys select, so editing a key value re-probes. A
     // device constant otherwise: later sessions skip the probe.
     std::map<std::string, double> sensitivityRatioCache;
+    std::map<std::string, int32_t> sensitivityCapCache;
+    std::string sensitivityCapCacheKey(const LensRoute& route) const {
+        if (route.cameraId.empty() || route.lensId.empty()) return {};
+        std::ostringstream keys;
+        keys.precision(17);
+        for (const auto& setting : route.vendorKeys) {
+            if (!setting.enabled) continue;
+            const auto scope = setting.scope;
+            if (scope != CameraKeySetting::Scope::Session && scope != CameraKeySetting::Scope::Request &&
+                scope != CameraKeySetting::Scope::SessionAndRequest)
+                continue;
+            keys << '|' << setting.tag << '=';
+            for (std::size_t i = 0; i < setting.values.size(); ++i) keys << (i ? "," : "") << setting.values[i];
+        }
+        return route.cameraId + "/" + route.lensId + "/" + profile.id + keys.str();
+    }
     std::string sensitivityCacheKeyLocked() const {
         const auto& context = deviceSession.cameraContext();
         if (!context || !deviceSession.sensorModeOverridden()) return {};
@@ -808,6 +839,13 @@ struct NativeCameraController::Impl final : CameraEventSink {
         double ratio = 0.0;
         while (in >> std::quoted(key) >> ratio)
             if (std::isfinite(ratio) && ratio > 0.0) sensitivityRatioCache[key] = ratio;
+        if (!sensitivityStorePath.empty()) {
+            std::ifstream caps(sensitivityStorePath + ".caps");
+            std::string capKey;
+            int32_t cap = 0;
+            while (caps >> std::quoted(capKey) >> cap)
+                if (cap > 0) sensitivityCapCache[capKey] = cap;
+        }
     }
     void loadLadderStoreLocked() {
         std::ifstream in(ladderStorePath);
@@ -842,6 +880,16 @@ struct NativeCameraController::Impl final : CameraEventSink {
             if (!out) return;
         }
         std::rename(temp.c_str(), sensitivityStorePath.c_str());
+    }
+    void saveSensitivityCapStoreLocked() const {
+        if (sensitivityStorePath.empty()) return;
+        const std::string temp = sensitivityStorePath + ".caps.tmp";
+        {
+            std::ofstream out(temp, std::ios::trunc);
+            for (const auto& [key, cap] : sensitivityCapCache) out << std::quoted(key) << ' ' << cap << '\n';
+            if (!out) return;
+        }
+        std::rename(temp.c_str(), (sensitivityStorePath + ".caps").c_str());
     }
     // Seeds this session from the cache, or records a fresh measurement.
     void syncSensitivityCacheLocked() {
@@ -1027,6 +1075,23 @@ struct NativeCameraController::Impl final : CameraEventSink {
             : sharedControls ? (hadCamera ? &previousControl : (sharedStartIntent ? &*sharedStartIntent : nullptr))
             : saved != controlByCamera.end() ? &saved->second : nullptr;
         control = deviceSession.initialControls(route);
+        if (control.capabilities.viewfinderSensitivityMax <= 0)
+            control.capabilities.viewfinderSensitivityMax = control.capabilities.sensitivityMax;
+        if (const auto it = sensitivityCapCache.find(sensitivityCapCacheKey(route));
+            it != sensitivityCapCache.end() && it->second > 0) {
+            const int32_t learned = it->second;
+            auto& caps = control.capabilities;
+            const int32_t baseMax = caps.viewfinderSensitivityMax > 0 ? caps.viewfinderSensitivityMax
+                                                                      : caps.sensitivityMax;
+            if (learned >= caps.sensitivityMin && learned < baseMax) {
+                caps.viewfinderSensitivityMax = learned;
+                if (!caps.fullResHigherIso) caps.sensitivityMax = std::min(caps.sensitivityMax, learned);
+                control.requestedSensitivity =
+                    std::clamp(control.requestedSensitivity, std::max(1, caps.sensitivityMin),
+                               std::max(caps.sensitivityMin, caps.sensitivityMax));
+                diag("CAMERA_SENSITIVITY_CAP_CACHED max=" + std::to_string(learned));
+            }
+        }
         // Vendor full-size modes: the HAL's S/I priority AE crashes the camera
         // provider once it raises gain (vivo X300 Ultra 50 MP); only rawr AE
         // may own S/I there.
@@ -1665,6 +1730,18 @@ struct NativeCameraController::Impl final : CameraEventSink {
             longExposureStartMs.store(-1, std::memory_order_relaxed);
             longExposureSubmitMs.store(-1, std::memory_order_relaxed);
         }
+        if (actions.sensitivityCapLearned) {
+            diag("CAMERA_SENSITIVITY_CAP_LEARNED max=" + std::to_string(actions.learnedSensitivityMax) +
+                 " requested=" + std::to_string(control.requestedSensitivity));
+            if (const auto route = selectedRouteLocked()) {
+                const auto key = sensitivityCapCacheKey(*route);
+                if (!key.empty()) {
+                    sensitivityCapCache[key] = actions.learnedSensitivityMax;
+                    saveSensitivityCapStoreLocked();
+                }
+            }
+            submitRepeatingLocked();
+        }
         if (actions.fallbackToAuto) {
             // A HAL S/I priority that ignores the user's axis (17U 1x: ISO priority keeps the HAL's own ISO)
             // falls back to rawr's app-side priority when it can run, so the lock holds; otherwise Auto.
@@ -2247,11 +2324,13 @@ struct NativeCameraController::Impl final : CameraEventSink {
         c.lockedShutterNs = control.requestedExposureTimeNs;
         c.lockedIso = control.requestedSensitivity;
         const auto& caps = control.capabilities;
+        const int32_t viewMax = caps.viewfinderSensitivityMax > 0 ? caps.viewfinderSensitivityMax
+                                                                  : caps.sensitivityMax;
         const int32_t sensorIsoMin = std::max(1, caps.sensitivityMin);
-        const int32_t sensorIsoMax = std::max(sensorIsoMin, caps.sensitivityMax);
+        const int32_t sensorIsoMax = std::max(sensorIsoMin, viewMax);
         const auto& context = deviceSession.cameraContext();
         // Extended ISO (lens profile opt-in) is the sensor's real gain by assertion.
-        const int32_t analog = caps.sensitivityMax > caps.advertisedSensitivityMax ? sensorIsoMax
+        const int32_t analog = viewMax > caps.advertisedSensitivityMax ? sensorIsoMax
                                : context && context->maxAnalogSensitivity > 0
                                    ? std::clamp(context->maxAnalogSensitivity, sensorIsoMin, sensorIsoMax)
                                    : sensorIsoMax;

@@ -72,8 +72,14 @@ CameraResultActions CameraResultProcessor::process(const CameraRequest* requestC
     actions.requestAfMode = requestObservation.afMode;
     actions.resultAfMode = observation.afMode;
     actions.resultLensState = observation.lensState;
+    int32_t learnedSensitivityMax = 0;
     const auto audit = resultState_.observe(control, *frame, std::move(observation), provenance,
-                                            latestSubmittedRequestSerial, sensorModeOverridden);
+                                            latestSubmittedRequestSerial, sensorModeOverridden,
+                                            &learnedSensitivityMax);
+    if (learnedSensitivityMax > 0) {
+        actions.sensitivityCapLearned = true;
+        actions.learnedSensitivityMax = learnedSensitivityMax;
+    }
     if (audit) {
         if (audit->shouldLog) diag(describeCameraPriorityAudit(*audit));
         if (audit->fallbackToAuto) {

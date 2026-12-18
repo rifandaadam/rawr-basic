@@ -129,10 +129,14 @@ CameraControlApplyResult applyCameraControlState(CameraRequest* request, const C
                                                      : state.requestedExposureTimeNs,
                                         state.capabilities.exposureTimeMinNs,
                                         std::max(state.capabilities.exposureTimeMinNs, exposureMaximum));
+    const int32_t viewfinderSensitivityMax = state.capabilities.viewfinderSensitivityMax > 0
+                                                 ? state.capabilities.viewfinderSensitivityMax
+                                                 : state.capabilities.sensitivityMax;
     const int32_t sensitivity = std::clamp(rawrAe       ? state.rawrAeSensitivity
                                            : manualMode ? manualPair.sensitivity
                                                         : state.requestedSensitivity,
-                                           state.capabilities.sensitivityMin, state.capabilities.sensitivityMax);
+                                           state.capabilities.sensitivityMin,
+                                           std::max(state.capabilities.sensitivityMin, viewfinderSensitivityMax));
 
     // The repeating ACaptureRequest is reused. Normalize SENSOR_* ownership on
     // every mode so stale values from M/S/I cannot leak into a different AE mode.

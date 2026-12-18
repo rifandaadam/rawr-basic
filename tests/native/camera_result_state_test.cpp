@@ -247,6 +247,54 @@ void sensitivityEndpoints() {
     assert(results.sensitivityReportedPerRequest() == 8);
 }
 
+void sensitivityCapLearner() {
+    CameraResultState results;
+    auto state = controls();
+    state.capabilities.sensitivityMin = 50;
+    state.capabilities.sensitivityMax = 6400;
+    state.capabilities.viewfinderSensitivityMax = 6400;
+    auto request = CameraRequestProvenance::from(state, 1);
+    request.exposureMode = ExposureControlMode::Manual;
+    auto observed = frame();
+    request.requestedSensitivity = 400;
+    observed.sensitivity = 3200;  // reported/request = 8
+    results.observe(state, observed, {}, &request, 1, true);
+    assert(results.sensitivityReportedPerRequest() == 8);
+    request.requestedSensitivity = 800;
+    state.requestedSensitivity = 800;
+    observed.sensitivity = 2560;  // HAL clamps request 800 to request-coordinate 320
+    int32_t learned = 0;
+    results.observe(state, observed, {}, &request, 1, true, &learned);
+    assert(learned == 320);
+    assert(state.capabilities.viewfinderSensitivityMax == 320);
+    assert(state.capabilities.sensitivityMax == 320);
+    assert(state.requestedSensitivity == 320);
+    assert(results.sensitivityReportedPerRequest() == 8);  // clamped frame does not poison the ratio
+
+    // Free full-res mode keeps the full-res request range, only the viewfinder clamp moves.
+    CameraResultState freeResults;
+    auto freeState = controls();
+    freeState.capabilities.sensitivityMin = 50;
+    freeState.capabilities.sensitivityMax = 6400;
+    freeState.capabilities.viewfinderSensitivityMax = 6400;
+    freeState.capabilities.fullResHigherIso = true;
+    freeState.capabilities.hybridStillRoute = true;
+    auto freeRequest = CameraRequestProvenance::from(freeState, 1);
+    freeRequest.exposureMode = ExposureControlMode::Manual;
+    freeRequest.requestedSensitivity = 400;
+    observed.sensitivity = 3200;
+    freeResults.observe(freeState, observed, {}, &freeRequest, 1, true);
+    freeRequest.requestedSensitivity = 800;
+    freeState.requestedSensitivity = 800;
+    observed.sensitivity = 2560;
+    int32_t freeLearned = 0;
+    freeResults.observe(freeState, observed, {}, &freeRequest, 1, true, &freeLearned);
+    assert(freeLearned == 320);
+    assert(freeState.capabilities.viewfinderSensitivityMax == 320);
+    assert(freeState.capabilities.sensitivityMax == 6400);
+    assert(freeState.requestedSensitivity == 800);
+}
+
 void priorityContract() {
     CameraResultState results;
     auto state = controls(ExposureControlMode::ShutterPriority);
@@ -410,6 +458,7 @@ int main() {
     frameRateObservation();
     whiteBalanceFreezing();
     sensitivityCoordinate();
+    sensitivityCapLearner();
     sensitivityEndpoints();
     priorityContract();
     faceNormalization();

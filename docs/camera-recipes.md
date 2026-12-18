@@ -89,7 +89,7 @@ photos" in the editor); the RAW stream is then the binned viewfinder.
 | `includePreview` | true | Target the viewfinder RAW in photo requests too. OPPO uses false: photo RAW only. |
 | `mergeFrameLimit` | 0 (the app's cap) | Most full-size frames one merged photo may request (1 = single photos only). |
 | `mergeFramesOneByOne` | false | Request the frames one by one, each after the previous arrived. |
-| `fullResHigherIso` | false | Hybrid routes only: let full-res still frames request a higher ISO than the DCG cap, with automatic level normalization. |
+| `fullResHigherIso` | false | Hybrid routes only: off copies the applied viewfinder/DCG exposure to full-res; on lets full-res use its own base ISO range above the DCG cap, with automatic level normalization. |
 | `levels` | the lens's | Black/white levels for full-size photos. |
 
 ### Companion (`streams.companion`)

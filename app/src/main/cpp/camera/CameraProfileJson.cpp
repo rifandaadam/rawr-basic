@@ -1284,61 +1284,6 @@ std::optional<LensRoute> readLens(const Json& l, std::string* error) {
     return r;
 }
 
-// A hybrid lens inherits its DCG viewfinder/ring ISO cap from the plain lens on the same camera whose full set of
-// viewfinder/non-still vendor keys (session, request, session+request) is identical to the hybrid lens's. The request
-// scope is the mode identity; still-scope keys describe the separate full-size capture mode and are ignored.
-void inheritHybridIsoCaps(std::vector<LensRoute>& lenses) {
-    const auto viewfinderKeys = [](const LensRoute& lens) {
-        std::vector<const CameraKeySetting*> keys;
-        for (const auto& key : lens.vendorKeys) {
-            if (!key.enabled) continue;
-            const auto scope = key.scope;
-            if (scope == CameraKeySetting::Scope::Session || scope == CameraKeySetting::Scope::Request ||
-                scope == CameraKeySetting::Scope::SessionAndRequest)
-                keys.push_back(&key);
-        }
-        return keys;
-    };
-    const auto sameKey = [](const CameraKeySetting& a, const CameraKeySetting& b) {
-        return a.tag == b.tag && a.type == b.type && a.values.size() == b.values.size() &&
-               std::equal(a.values.begin(), a.values.end(), b.values.begin());
-    };
-    const auto sameKeySet = [&](const std::vector<const CameraKeySetting*>& a,
-                                const std::vector<const CameraKeySetting*>& b) {
-        if (a.size() != b.size()) return false;
-        for (const auto* ka : a) {
-            bool matched = false;
-            for (const auto* kb : b)
-                if (sameKey(*ka, *kb)) {
-                    matched = true;
-                    break;
-                }
-            if (!matched) return false;
-        }
-        return true;
-    };
-    for (auto& lens : lenses) {
-        if (lens.stillMergeRoute == StillMergeRoute::Standard || lens.exposure.isoMax > 0) continue;
-        const auto hybridKeys = viewfinderKeys(lens);
-        bool found = false;
-        bool ambiguous = false;
-        int inheritedIso = 0;
-        for (const auto& donor : lenses) {
-            if (&donor == &lens || donor.stillMergeRoute != StillMergeRoute::Standard || donor.exposure.isoMax <= 0)
-                continue;
-            if (donor.cameraId != lens.cameraId) continue;
-            if (!sameKeySet(hybridKeys, viewfinderKeys(donor))) continue;
-            if (!found) {
-                inheritedIso = donor.exposure.isoMax;
-                found = true;
-            } else if (donor.exposure.isoMax != inheritedIso) {
-                ambiguous = true;
-            }
-        }
-        if (found && !ambiguous) lens.exposure.isoMax = inheritedIso;
-    }
-}
-
 std::optional<CameraProfile> readProfile(const Json& root, std::string* error) {
     CameraProfile profile;
     profile.id = root.str("id", "user");
@@ -1364,7 +1309,6 @@ std::optional<CameraProfile> readProfile(const Json& root, std::string* error) {
         if (error) *error = "profile has no lenses";
         return std::nullopt;
     }
-    inheritHybridIsoCaps(profile.lenses);
     return profile;
 }
 

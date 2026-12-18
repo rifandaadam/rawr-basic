@@ -41,7 +41,8 @@ class CameraResultState {
     }
     std::optional<CameraPriorityAudit> observe(CameraControlState& state, const metadata::FrameMetadataSnapshot& frame,
                                                CameraControlResult result, const CameraRequestProvenance* provenance,
-                                               uint64_t latestSubmittedSerial, bool forcedSensorMode);
+                                               uint64_t latestSubmittedSerial, bool forcedSensorMode,
+                                               int32_t* learnedSensitivityMax = nullptr);
 
    private:
     uint64_t lastMonitorTimestampNs_ = 0;

@@ -25,8 +25,10 @@ inline SensorExposurePair viewfinderManualPair(const CameraControlState& s) {
     if (pair.exposureTimeNs <= kViewfinderShutterMaxNs) return pair;
     const auto& caps = s.capabilities;
     const double boosted = double(pair.sensitivity) * double(pair.exposureTimeNs) / double(kViewfinderShutterMaxNs);
+    const int32_t sensitivityMax = caps.viewfinderSensitivityMax > 0 ? caps.viewfinderSensitivityMax
+                                                                     : caps.sensitivityMax;
     pair.sensitivity = int32_t(std::clamp<double>(std::llround(boosted), std::max(1, caps.sensitivityMin),
-                                                  std::max(caps.sensitivityMin, caps.sensitivityMax)));
+                                                  std::max(caps.sensitivityMin, sensitivityMax)));
     pair.exposureTimeNs = kViewfinderShutterMaxNs;
     return pair;
 }

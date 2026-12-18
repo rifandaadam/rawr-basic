@@ -16,7 +16,8 @@ std::optional<CameraPriorityAudit> CameraResultState::observe(CameraControlState
                                                               const metadata::FrameMetadataSnapshot& frame,
                                                               CameraControlResult result,
                                                               const CameraRequestProvenance* provenance,
-                                                              uint64_t latestSubmittedSerial, bool forcedSensorMode) {
+                                                              uint64_t latestSubmittedSerial, bool forcedSensorMode,
+                                                              int32_t* learnedSensitivityMax) {
     const bool latestRequestResult = provenance && provenance->requestSerial == latestSubmittedSerial;
     const bool optimizedStillResult = provenance && provenance->optimizedStillRequestId != 0;
     // Every accepted repeating result advances telemetry, including older request
@@ -66,11 +67,47 @@ std::optional<CameraPriorityAudit> CameraResultState::observe(CameraControlState
         state.faceDetections = std::move(result.faces);
     }
 
+    // Effective viewfinder cap learner: when the app owns ISO (Manual/rawr AE) and the HAL applies a lower ISO than
+    // requested, the mode is clamping. Convert the applied result back to request coordinates and lock the
+    // viewfinder maximum; keep the full-res request range free when fullResHigherIso is enabled.
+    std::optional<int32_t> appliedRequestSensitivity;
+    if (provenance && provenance->requestedSensitivity > 0 && frame.sensitivity > 0) {
+        if (sensitivityRatio_ && *sensitivityRatio_ > 0.0)
+            appliedRequestSensitivity =
+                int32_t(std::llround(static_cast<double>(frame.sensitivity) / *sensitivityRatio_));
+        else if (!forcedSensorMode)
+            appliedRequestSensitivity = frame.sensitivity;
+    }
+    const bool sensitivityClamped =
+        provenance && !optimizedStillResult && provenance->exposureMode == ExposureControlMode::Manual &&
+        provenance->requestedSensitivity > state.capabilities.sensitivityMin && appliedRequestSensitivity &&
+        *appliedRequestSensitivity > state.capabilities.sensitivityMin &&
+        provenance->requestedSensitivity - *appliedRequestSensitivity >
+            std::max<int32_t>(2, provenance->requestedSensitivity / 50);
+    if (sensitivityClamped) {
+        const int32_t learned = *appliedRequestSensitivity;
+        const int32_t currentMax = state.capabilities.viewfinderSensitivityMax > 0
+                                       ? state.capabilities.viewfinderSensitivityMax
+                                       : state.capabilities.sensitivityMax;
+        if (currentMax > learned && learned > 0) {
+            state.capabilities.viewfinderSensitivityMax = learned;
+            if (!state.capabilities.fullResHigherIso)
+                state.capabilities.sensitivityMax = std::min(state.capabilities.sensitivityMax, learned);
+            const int32_t requestMax =
+                state.capabilities.fullResHigherIso ? state.capabilities.sensitivityMax : learned;
+            state.requestedSensitivity =
+                std::clamp(state.requestedSensitivity, std::max(1, state.capabilities.sensitivityMin),
+                           std::max(state.capabilities.sensitivityMin, requestMax));
+            if (state.rawrAeSensitivity > learned) state.rawrAeSensitivity = learned;
+            if (learnedSensitivityMax) *learnedSensitivityMax = learned;
+        }
+    }
+
     // Learn the active sensitivity coordinate conversion only from frames whose
     // request provenance actually owns sensitivity. Camera2 Auto/S priority does
     // not own that axis and must never be used to calibrate it.
     if (provenance && provenance->requestedSensitivity > 0 && frame.sensitivity > 0 &&
-        provenance->exposureMode == ExposureControlMode::Manual &&
+        provenance->exposureMode == ExposureControlMode::Manual && !sensitivityClamped &&
         // Endpoint requests can be clamped in forced sensor modes. Their
         // result/request quotient is not a measurement of the gain scale.
         // These are REQUEST limits: Auto/report ISO may legitimately exceed

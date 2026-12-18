@@ -105,10 +105,15 @@ struct CameraControlCapabilities {
     // What the camera advertises; the bounds above may be widened by the
     // lens profile's extended exposure (extendedExposure).
     int32_t advertisedSensitivityMax = 0;
-    // Hybrid route opt-in (LensRoute::fullResHigherIso): full-res still requests may go above the DCG cap up to the
-    // sensor's advertised maximum, while the viewfinder/DCG ring stays capped at sensitivityMax.
+    // Hybrid route: still exposure inherits the applied viewfinder pair, or (fullResHigherIso) the full-res still is
+    // free to use the base/full-res ISO range.
+    bool hybridStillRoute = false;
     bool fullResHigherIso = false;
     int32_t fullResSensitivityMax = 0;
+    // Effective maximum the viewfinder/DCG ring actually honours. Starts at sensitivityMax and can be lowered by a
+    // runtime learner when the HAL clamps a requested ISO. Rawr AE and repeating requests use this bound; the UI /
+    // full-res request range uses sensitivityMax (the full-res max when fullResHigherIso is enabled).
+    int32_t viewfinderSensitivityMax = 0;
     int64_t advertisedExposureTimeMaxNs = 0;
     bool extendedExposure = false;
     int32_t priorityAeTargetFpsMin = 0;

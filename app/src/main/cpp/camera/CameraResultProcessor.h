@@ -12,6 +12,8 @@ namespace rawrcam::camera {
 struct CameraResultActions {
     std::optional<metadata::FrameMetadataSnapshot> frame;
     bool fallbackToAuto = false;
+    bool sensitivityCapLearned = false;
+    int32_t learnedSensitivityMax = 0;
     bool optimizedStill = false;
     std::optional<float> expectedStillFocus;
     std::optional<uint8_t> requestAfMode, resultAfMode, resultLensState;
