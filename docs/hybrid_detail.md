@@ -1210,8 +1210,10 @@ defects beyond the plain-merge floor. A normal capture takes ~10 s (donor merge 
   - **OFF (inherit):** the full-res burst copies the exact exposure pair applied by the viewfinder/DCG ring
     (reported ISO converted to request coordinate with `sensitivityReportedPerRequest`), regardless of the app's
     requested pair.
-  - **ON (free):** full-res uses its own base ISO range up to the advertised/full-res maximum, not the DCG viewfinder
-    cap. The viewfinder/ring stays clamped to `viewfinderSensitivityMax`.
+  - **ON (free):** rawr AE/manual can solve up to the advertised/full-res maximum (e.g. 2560), not the DCG
+    viewfinder cap; the full-res still keeps that higher ISO/shorter shutter. The repeating ring request clamps ISO to
+    `viewfinderSensitivityMax` and trades the difference into a longer shutter (up to the viewfinder shutter cap) to
+    keep the ring EV. Hybrid direct-RGB JPEG EXIF exposure/ISO follows the full-res base frame.
 - Runtime cap learner: for Manual/rawr AE frames (`AE_MODE_OFF`), if the HAL applies a lower request-coordinate ISO
   than requested, `viewfinderSensitivityMax` is lowered to the applied value (and `sensitivityMax` too when
   `fullResHigherIso` is off). Rawr AE and repeating requests use `viewfinderSensitivityMax`; the UI/full-res range uses

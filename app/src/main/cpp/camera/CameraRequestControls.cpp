@@ -124,7 +124,7 @@ CameraControlApplyResult applyCameraControlState(CameraRequest* request, const C
     // M: shutters past the viewfinder cap run only on capture (ViewfinderExposure.h).
     const auto manualPair = viewfinderManualPair(state);
     const bool manualMode = state.exposureMode == ExposureControlMode::Manual;
-    const int64_t exposure = std::clamp(rawrAe       ? state.rawrAeExposureTimeNs
+    int64_t exposure = std::clamp(rawrAe       ? state.rawrAeExposureTimeNs
                                         : manualMode ? manualPair.exposureTimeNs
                                                      : state.requestedExposureTimeNs,
                                         state.capabilities.exposureTimeMinNs,
@@ -132,11 +132,23 @@ CameraControlApplyResult applyCameraControlState(CameraRequest* request, const C
     const int32_t viewfinderSensitivityMax = state.capabilities.viewfinderSensitivityMax > 0
                                                  ? state.capabilities.viewfinderSensitivityMax
                                                  : state.capabilities.sensitivityMax;
-    const int32_t sensitivity = std::clamp(rawrAe       ? state.rawrAeSensitivity
-                                           : manualMode ? manualPair.sensitivity
-                                                        : state.requestedSensitivity,
-                                           state.capabilities.sensitivityMin,
-                                           std::max(state.capabilities.sensitivityMin, viewfinderSensitivityMax));
+    const int32_t requestedSensitivity = rawrAe       ? state.rawrAeSensitivity
+                                          : manualMode ? manualPair.sensitivity
+                                                       : state.requestedSensitivity;
+    int32_t sensitivity = std::clamp(requestedSensitivity, state.capabilities.sensitivityMin,
+                                     std::max(state.capabilities.sensitivityMin, viewfinderSensitivityMax));
+    // Free full-res ISO: the solver/manual pair may exceed the DCG ring cap. The repeating ring request
+    // keeps its exposure by trading the higher ISO for a longer shutter (clamped to the viewfinder shutter cap),
+    // so the full-res burst can keep the higher ISO/shorter shutter while the DCG ring still gets the same EV.
+    if (sensitivity > 0 && requestedSensitivity > sensitivity &&
+        (manualMode || (rawrAe && (state.exposureMode == ExposureControlMode::Auto ||
+                                   state.exposureMode == ExposureControlMode::IsoPriority)))) {
+        const double boosted = double(exposure) * double(requestedSensitivity) / double(sensitivity);
+        const int64_t shutterCap = std::min(exposureMaximum, kViewfinderShutterMaxNs);
+        exposure = int64_t(std::clamp<double>(
+            std::llround(boosted), state.capabilities.exposureTimeMinNs,
+            std::max<int64_t>(state.capabilities.exposureTimeMinNs, shutterCap)));
+    }
 
     // The repeating ACaptureRequest is reused. Normalize SENSOR_* ownership on
     // every mode so stale values from M/S/I cannot leak into a different AE mode.

@@ -1707,8 +1707,9 @@ void MfsrCaptureJob::runStages(Published& published) {
                 const uint32_t turns = rawrcam::geometry::presentationQuarterTurns(
                     camera.geometry.sensorOrientationDegrees, mergedJpeg.output.deviceRotationDegrees);
                 mergedJpeg.output.exifOrientation = turns == 1u ? 6u : (turns == 2u ? 3u : (turns == 3u ? 8u : 1u));
-                mergedJpeg.output.exposureTimeNs = job->referenceMetadata.exposureTimeNs;
-                mergedJpeg.output.sensitivity = job->referenceMetadata.sensitivity;
+                const auto& exifSource = hybridRgbReady ? job->hybridBaseMetadata : job->referenceMetadata;
+                mergedJpeg.output.exposureTimeNs = exifSource.exposureTimeNs;
+                mergedJpeg.output.sensitivity = exifSource.sensitivity;
                 mergedJpeg.output.aperture = job->referenceMetadata.aperture;
                 mergedJpeg.output.focalLengthMm = job->referenceMetadata.focalLengthMm;
                 mergedJpeg.output.digitalZoomRatio = rawrcam::encoding::jpeg::captureDigitalZoomRatio(

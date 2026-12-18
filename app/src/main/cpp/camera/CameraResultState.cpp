@@ -98,7 +98,8 @@ std::optional<CameraPriorityAudit> CameraResultState::observe(CameraControlState
             state.requestedSensitivity =
                 std::clamp(state.requestedSensitivity, std::max(1, state.capabilities.sensitivityMin),
                            std::max(state.capabilities.sensitivityMin, requestMax));
-            if (state.rawrAeSensitivity > learned) state.rawrAeSensitivity = learned;
+            if (!state.capabilities.fullResHigherIso && state.rawrAeSensitivity > learned)
+                state.rawrAeSensitivity = learned;
             if (learnedSensitivityMax) *learnedSensitivityMax = learned;
         }
     }

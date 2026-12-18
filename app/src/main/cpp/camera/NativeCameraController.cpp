@@ -570,7 +570,8 @@ struct NativeCameraController::Impl final : CameraEventSink {
         // With levels the viewfinder's black floor confirms, the still takes that checked frame's exposure. Unconfirmed
         // or mismatched levels never cancel the still: it goes out with the normal exposure and the log says so, since
         // a full-size frame with a doubtful exposure is still evidence and a cancelled one is none.
-        if (deviceSession.cameraContext()->guardStillExposure && control.exposureMode != ExposureControlMode::Manual) {
+        if (deviceSession.cameraContext()->guardStillExposure && control.exposureMode != ExposureControlMode::Manual &&
+            !(control.capabilities.hybridStillRoute && control.capabilities.fullResHigherIso)) {
             const auto checked = stillExposureGuard.checked(generation, monotonicMs());
             const auto measured = checked ? StillExposureGuard::requestExposure(*checked,
                 results.sensitivityReportedPerRequest().value_or(1.0),
@@ -2324,13 +2325,11 @@ struct NativeCameraController::Impl final : CameraEventSink {
         c.lockedShutterNs = control.requestedExposureTimeNs;
         c.lockedIso = control.requestedSensitivity;
         const auto& caps = control.capabilities;
-        const int32_t viewMax = caps.viewfinderSensitivityMax > 0 ? caps.viewfinderSensitivityMax
-                                                                  : caps.sensitivityMax;
         const int32_t sensorIsoMin = std::max(1, caps.sensitivityMin);
-        const int32_t sensorIsoMax = std::max(sensorIsoMin, viewMax);
+        const int32_t sensorIsoMax = std::max(sensorIsoMin, caps.sensitivityMax);
         const auto& context = deviceSession.cameraContext();
         // Extended ISO (lens profile opt-in) is the sensor's real gain by assertion.
-        const int32_t analog = viewMax > caps.advertisedSensitivityMax ? sensorIsoMax
+        const int32_t analog = caps.sensitivityMax > caps.advertisedSensitivityMax ? sensorIsoMax
                                : context && context->maxAnalogSensitivity > 0
                                    ? std::clamp(context->maxAnalogSensitivity, sensorIsoMin, sensorIsoMax)
                                    : sensorIsoMax;
