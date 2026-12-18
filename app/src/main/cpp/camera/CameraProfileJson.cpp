@@ -1284,35 +1284,84 @@ std::optional<LensRoute> readLens(const Json& l, std::string* error) {
     return r;
 }
 
-// A hybrid lens inherits its DCG viewfinder/ring ISO cap from the plain lens on the same camera that selects the
-// same sensor mode through a request-scope vendor key (e.g. org.codeaurora.qcamera3.sensor_meta_data.current_mode).
-// The hybrid lens itself leaves its cap at 0: the cap belongs to the DCG viewfinder mode, not the profile.
+// A hybrid lens inherits its DCG viewfinder/ring ISO cap from the plain lens on the same camera whose
+// viewfinder/session-request vendor keys select the same sensor mode. No tag name is hardcoded: a donor's keys must
+// be a subset of the hybrid lens's viewfinder-relevant keys (same tag/type/values), which matches e.g. Xiaomi's
+// current_mode and vivo's forceSensorMode while ignoring extra keys such as zoom ratios on a 4.3x route.
 void inheritHybridIsoCaps(std::vector<LensRoute>& lenses) {
-    const auto requestMode = [](const LensRoute& lens) -> std::optional<std::pair<std::string, double>> {
+    const auto viewfinderKeys = [](const LensRoute& lens) {
+        std::vector<const CameraKeySetting*> keys;
         for (const auto& key : lens.vendorKeys) {
-            if (!key.enabled || key.values.size() != 1) continue;
-            if (key.scope != CameraKeySetting::Scope::Request &&
-                key.scope != CameraKeySetting::Scope::SessionAndRequest)
-                continue;
-            if (key.tag.find("current_mode") == std::string::npos) continue;
-            return std::make_pair(key.tag, key.values.front());
+            if (!key.enabled) continue;
+            const auto scope = key.scope;
+            if (scope == CameraKeySetting::Scope::Session || scope == CameraKeySetting::Scope::Request ||
+                scope == CameraKeySetting::Scope::SessionAndRequest)
+                keys.push_back(&key);
         }
-        return std::nullopt;
+        return keys;
+    };
+    const auto sameKey = [](const CameraKeySetting& a, const CameraKeySetting& b) {
+        return a.tag == b.tag && a.type == b.type && a.values.size() == b.values.size() &&
+               std::equal(a.values.begin(), a.values.end(), b.values.begin());
     };
     for (auto& lens : lenses) {
         if (lens.stillMergeRoute == StillMergeRoute::Standard || lens.exposure.isoMax > 0) continue;
-        const auto mode = requestMode(lens);
-        if (!mode) continue;
+        const auto hybridKeys = viewfinderKeys(lens);
+        int bestScore = 0;
+        int bestIso = 0;
+        bool ambiguous = false;
         for (const auto& donor : lenses) {
             if (&donor == &lens || donor.stillMergeRoute != StillMergeRoute::Standard || donor.exposure.isoMax <= 0)
                 continue;
             if (donor.cameraId != lens.cameraId) continue;
-            const auto donorMode = requestMode(donor);
-            if (donorMode && *donorMode == *mode) {
-                lens.exposure.isoMax = donor.exposure.isoMax;
-                break;
+            const auto donorKeys = viewfinderKeys(donor);
+            if (donorKeys.empty()) continue;
+            bool subset = true;
+            for (const auto* donorKey : donorKeys) {
+                bool matched = false;
+                for (const auto* hybridKey : hybridKeys)
+                    if (sameKey(*donorKey, *hybridKey)) {
+                        matched = true;
+                        break;
+                    }
+                if (!matched) {
+                    subset = false;
+                    break;
+                }
+            }
+            if (!subset) continue;
+            const int score = int(donorKeys.size());
+            if (score > bestScore) {
+                bestScore = score;
+                bestIso = donor.exposure.isoMax;
+                ambiguous = false;
+            } else if (score == bestScore && donor.exposure.isoMax != bestIso) {
+                ambiguous = true;
             }
         }
+        if (bestScore > 0 && !ambiguous) {
+            lens.exposure.isoMax = bestIso;
+            continue;
+        }
+        // A camera whose DCG mode needs no vendor key: a donor with no viewfinder keys and a unique cap.
+        bool found = false;
+        bool conflicting = false;
+        int fallbackIso = 0;
+        if (hybridKeys.empty()) {
+            for (const auto& donor : lenses) {
+                if (&donor == &lens || donor.stillMergeRoute != StillMergeRoute::Standard ||
+                    donor.exposure.isoMax <= 0 || donor.cameraId != lens.cameraId)
+                    continue;
+                if (!viewfinderKeys(donor).empty()) continue;
+                if (!found) {
+                    fallbackIso = donor.exposure.isoMax;
+                    found = true;
+                } else if (donor.exposure.isoMax != fallbackIso) {
+                    conflicting = true;
+                }
+            }
+        }
+        if (found && !conflicting) lens.exposure.isoMax = fallbackIso;
     }
 }
 

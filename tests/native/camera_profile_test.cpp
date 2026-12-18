@@ -785,6 +785,34 @@ int main() {
         const auto again = rawrcam::camera::parseCameraProfile(rawrcam::camera::serializeCameraProfile(*profile));
         assert(again && again->lenses[1].exposure.isoMax == 797 && again->lenses[1].fullResHigherIso);
     }
+    {
+        // Vendor-neutral: a different DCG tag (vivo-like) and extra zoom keys on the hybrid lens still match by the
+        // shared viewfinder/session-request key.
+        const std::string json = R"({
+          "schema": 3,
+          "lenses": [
+            {"id": "vdcg", "camera": {"id": "4"},
+             "streams": {"raw": {"format": "RAW16", "width": 4080, "height": 3072}},
+             "vendorKeys": [{"tag": "vivo.control.forceSensorMode", "type": "int32",
+                             "scope": "request", "values": [12]}],
+             "image": {"exposure": {"isoMax": 500}}},
+            {"id": "vhyb", "camera": {"id": "4"},
+             "streams": {"raw": {"format": "RAW16", "width": 4080, "height": 3072},
+                         "photo": {"format": "RAW16", "width": 8160, "height": 6144,
+                                   "mergeRoute": "hybridRexture"}},
+             "vendorKeys": [{"tag": "vivo.control.forceSensorMode", "type": "int32",
+                             "scope": "request", "values": [12]},
+                            {"tag": "vivo.zoom.ratio", "type": "float",
+                             "scope": "request", "values": [4.3]},
+                            {"tag": "vivo.control.forceSensorMode", "type": "int32",
+                             "scope": "still", "values": [1]}],
+             "image": {"exposure": {"isoMax": 0}}}
+          ]
+        })";
+        const auto profile = rawrcam::camera::parseCameraProfile(json);
+        assert(profile && profile->lenses.size() == 2);
+        assert(profile->lenses[1].exposure.isoMax == 500);
+    }
     testGeometryGate();
     testNegotiation();
     testOppoPhotoStreams();
