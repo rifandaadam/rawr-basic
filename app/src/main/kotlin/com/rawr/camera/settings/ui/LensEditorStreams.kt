@@ -350,8 +350,8 @@ internal fun CaptureGroup(lens: LensProfile, camera: ProbedCamera?, onPickStream
                                     "Full-res keeps the higher ISO and shorter shutter; the DCG ring extends its " +
                                         "shutter to keep the same EV."
                                 FullResExposureMode.LowNoise ->
-                                    "Full-res keeps the viewfinder ISO and extends its shutter for the target EV, " +
-                                        "raising ISO only if the shutter reaches the full-res limit."
+                                    "Full-res starts at the sensor/user ISO floor, extends shutter for the target EV " +
+                                        "up to 200 ms, and raises ISO only if the shutter reaches that limit."
                                 FullResExposureMode.Balanced ->
                                     "Full-res blends ISO and shutter (50/50 in log space) between the low-noise " +
                                         "and fast-shutter pairs at the same target EV."

@@ -3,6 +3,7 @@
 #include <iostream>
 
 #include "camera/CameraRequest.h"
+#include "camera/ViewfinderExposure.h"
 
 using namespace rawrcam::camera;
 
@@ -78,7 +79,23 @@ void testTargetsContextCopy() {
 }
 }  // namespace
 
+void testLowNoiseStillPair() {
+    // 60 ms @ ISO 320 target EV -> 200 ms @ ISO 96 with a 200 ms soft shutter cap.
+    auto pair = lowNoiseStillPair(60'000'000.0 * 320.0, 20, 2560, 13638, 1'000'000'000, 200'000'000);
+    assert(pair.exposureTimeNs == 200'000'000 && pair.sensitivity == 96);
+    // 12.5 ms @ ISO 320 target EV fits ISO 20 at exactly 200 ms.
+    pair = lowNoiseStillPair(12'500'000.0 * 320.0, 20, 2560, 13638, 1'000'000'000, 200'000'000);
+    assert(pair.exposureTimeNs == 200'000'000 && pair.sensitivity == 20);
+    // Bright scene: ISO floor with a short shutter.
+    pair = lowNoiseStillPair(1'000'000.0 * 100.0, 20, 2560, 13638, 1'000'000'000, 200'000'000);
+    assert(pair.sensitivity == 20 && pair.exposureTimeNs == 5'000'000);
+    // Very dark: needed ISO exceeds the full-res max; clamp ISO and extend shutter to the hard exposure limit.
+    pair = lowNoiseStillPair(1'000'000'000'000.0, 20, 2560, 13638, 1'000'000'000, 200'000'000);
+    assert(pair.sensitivity == 2560 && pair.exposureTimeNs == 390'625'000);
+}
+
 int main() {
+    testLowNoiseStillPair();
     testSetGetClear();
     testTypes();
     testTargetsContextCopy();
