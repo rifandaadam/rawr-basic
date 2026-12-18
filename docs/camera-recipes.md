@@ -92,7 +92,7 @@ photos" in the editor); the RAW stream is then the binned viewfinder.
 | `fullResHigherIso` | false | Hybrid routes only: off copies the applied viewfinder/DCG exposure to full-res; on uses `fullResExposureMode`, with automatic level normalization. |
 | `fullResExposureMode` | fastShutter | Hybrid `fullResHigherIso` policy: `fastShutter` keeps high ISO/shorter shutter; `lowNoise` uses the low-noise ISO floor and longest shutter; `balanced` blends ISO/shutter 50/50 in log space. |
 | `lowNoiseLongestShutterNs` | 0 (Longest Safe Limit) | Low-noise full-res shutter ceiling; 0 derives it from the active lens focal length and OIS. |
-| `fastMinShutterNs` | 0 (Lowest Safe Limit) | Fast-shutter full-res duration ceiling (Minimum shutter speed); 0 derives it from the active lens focal length. |
+| `fastMinShutterNs` | 0 (Minimum Safe Limit) | Fast-shutter full-res duration ceiling (Minimum shutter speed); 0 derives it from the active lens focal length. |
 | `levels` | the lens's | Black/white levels for full-size photos. |
 
 ### Companion (`streams.companion`)
