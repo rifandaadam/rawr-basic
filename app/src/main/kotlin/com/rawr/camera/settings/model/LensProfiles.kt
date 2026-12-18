@@ -258,7 +258,10 @@ enum class FullResExposureMode(val wireName: String, val label: String) {
     FastShutter("fastShutter", "Fast shutter (higher ISO)"),
 
     /** Keep the viewfinder ISO and extend the shutter from the same target EV, raising ISO only if shutter maxes. */
-    LowNoise("lowNoise", "Low noise (longer shutter)");
+    LowNoise("lowNoise", "Low noise (longer shutter)"),
+
+    /** Blend ISO and shutter in log space (50/50) between the low-noise and fast-shutter pairs at the same EV. */
+    Balanced("balanced", "Balanced (ISO + shutter)");
 
     companion object {
         fun fromWire(value: String?): FullResExposureMode? = entries.firstOrNull { it.wireName == value }

@@ -352,6 +352,9 @@ internal fun CaptureGroup(lens: LensProfile, camera: ProbedCamera?, onPickStream
                                 FullResExposureMode.LowNoise ->
                                     "Full-res keeps the viewfinder ISO and extends its shutter for the target EV, " +
                                         "raising ISO only if the shutter reaches the full-res limit."
+                                FullResExposureMode.Balanced ->
+                                    "Full-res blends ISO and shutter (50/50 in log space) between the low-noise " +
+                                        "and fast-shutter pairs at the same target EV."
                             },
                             onSelect = { update { copy(fullResExposureMode = it) } },
                             testTag = lensEditorTag("full_res_exposure_mode")

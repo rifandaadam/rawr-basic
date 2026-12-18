@@ -626,29 +626,48 @@ struct NativeCameraController::Impl final : CameraEventSink {
                     }
                 }
             } else if (caps.fullResHigherIso) {
-                if (caps.fullResLowNoise) {
-                    // Low-noise: keep the viewfinder ISO and extend the shutter from the same target EV; only
-                    // raise ISO if the shutter would exceed the full-res exposure limit.
+                if (caps.fullResLowNoise || caps.fullResBalanced) {
+                    // Preserve the requested target EV while choosing an ISO/shutter split.
                     const int32_t isoLow = std::clamp(viewIsoMax, isoMin,
                                                       std::max(isoMin, caps.fullResSensitivityMax));
+                    const int32_t isoHigh =
+                        std::clamp(e.sensitivity, isoLow, std::max(isoLow, caps.fullResSensitivityMax));
                     const double targetEv = double(e.exposureTimeNs) * double(e.sensitivity);
                     const int64_t stillMax = std::max<int64_t>(1, caps.exposureTimeMaxNs);
-                    int64_t exposure = int64_t(std::llround(targetEv / double(isoLow)));
+                    auto exposureAt = [&](int32_t iso) {
+                        return int64_t(std::clamp<double>(std::llround(targetEv / double(std::max(1, iso))),
+                                                          double(std::max<int64_t>(1, caps.exposureTimeMinNs)),
+                                                          double(stillMax)));
+                    };
                     int32_t iso = isoLow;
-                    if (exposure > stillMax) {
-                        exposure = stillMax;
-                        iso = int32_t(std::clamp<double>(std::llround(targetEv / double(exposure)), isoMin,
-                                                         std::max(isoMin, caps.fullResSensitivityMax)));
+                    if (caps.fullResBalanced && isoHigh > isoLow) {
+                        // Weighted log-space split between the low-noise pair (weight 0) and the fast-shutter pair
+                        // (weight 1): equal 0.5 weight is the geometric mean of the two ISO limits, with shutter
+                        // derived from the same target EV.
+                        constexpr double kWeight = 0.5;
+                        const double geometric =
+                            std::exp((1.0 - kWeight) * std::log(double(isoLow)) + kWeight * std::log(double(isoHigh)));
+                        iso = int32_t(std::clamp<double>(std::llround(geometric), isoLow, isoHigh));
                     }
-                    exposure = std::clamp<int64_t>(exposure, std::max<int64_t>(1, caps.exposureTimeMinNs),
-                                                   stillMax);
+                    int64_t exposure = exposureAt(iso);
+                    if (exposure >= stillMax && iso < isoHigh) {
+                        // Shutter maxed: raise ISO only as much as needed to fit the full-res exposure limit.
+                        const int32_t needed =
+                            int32_t(std::clamp<double>(std::llround(targetEv / double(stillMax)), isoLow, isoHigh));
+                        iso = needed;
+                        exposure = exposureAt(iso);
+                    }
                     if (exposure > 0 && iso > 0) {
-                        if (exposure != e.exposureTimeNs || iso != e.sensitivity)
-                            diag("CAMERA_FULL_SIZE_EXPOSURE_LOW_NOISE targetEv=" + std::to_string(targetEv) +
+                        if (exposure != e.exposureTimeNs || iso != e.sensitivity) {
+                            diag(std::string("CAMERA_FULL_SIZE_EXPOSURE_") +
+                                 (caps.fullResBalanced ? "BALANCED" : "LOW_NOISE") +
+                                 " targetEv=" + std::to_string(targetEv) +
                                  " requestedNs=" + std::to_string(e.exposureTimeNs) +
                                  " requestedIso=" + std::to_string(e.sensitivity) +
-                                 " lowNoiseNs=" + std::to_string(exposure) +
-                                 " lowNoiseIso=" + std::to_string(iso));
+                                 " chosenNs=" + std::to_string(exposure) +
+                                 " chosenIso=" + std::to_string(iso) +
+                                 " isoRange=" + std::to_string(isoLow) + ".." + std::to_string(isoHigh));
+                        }
                         e = {exposure, iso};
                     }
                 } else {

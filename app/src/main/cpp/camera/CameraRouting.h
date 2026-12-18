@@ -113,6 +113,7 @@ inline constexpr int32_t kExtendedIsoMax = 409'600;
 enum class FullResExposureMode : uint8_t {
     FastShutter,  // full-res keeps the higher ISO/shorter shutter (ring keeps EV with a longer shutter)
     LowNoise,     // full-res keeps the viewfinder ISO and extends shutter from the same target EV
+    Balanced,     // weighted log-space blend of ISO and shutter between low-noise and fast-shutter pairs
 };
 
 enum class StillMergeRoute : uint8_t {

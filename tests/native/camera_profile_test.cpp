@@ -785,6 +785,11 @@ int main() {
         const auto again = rawrcam::camera::parseCameraProfile(rawrcam::camera::serializeCameraProfile(*profile));
         assert(again && again->lenses[1].exposure.isoMax == 0 && again->lenses[1].fullResHigherIso &&
                again->lenses[1].fullResExposureMode == rawrcam::camera::FullResExposureMode::LowNoise);
+        std::string balanced = json;
+        balanced.replace(balanced.find("\"lowNoise\""), 10, "\"balanced\"");
+        const auto balancedProfile = rawrcam::camera::parseCameraProfile(balanced);
+        assert(balancedProfile &&
+               balancedProfile->lenses[1].fullResExposureMode == rawrcam::camera::FullResExposureMode::Balanced);
     }
     testGeometryGate();
     testNegotiation();

@@ -617,7 +617,9 @@ std::string serializeCameraProfile(const CameraProfile& profile) {
             if (r.fullResHigherIso) photo.flag("fullResHigherIso", true);
             if (r.fullResExposureMode != FullResExposureMode::FastShutter)
                 photo.text("fullResExposureMode",
-                           r.fullResExposureMode == FullResExposureMode::LowNoise ? "lowNoise" : "fastShutter");
+                           r.fullResExposureMode == FullResExposureMode::LowNoise   ? "lowNoise"
+                           : r.fullResExposureMode == FullResExposureMode::Balanced ? "balanced"
+                                                                                   : "fastShutter");
             if (r.photoLevels) photo.raw("levels", levelsJson(*r.photoLevels));
             streams.raw("photo", appendStreamFields(streamJson(*r.photoStream), photo));
         }
@@ -1044,10 +1046,12 @@ std::optional<LensRoute> readLens(const Json& l, std::string* error) {
             r.fullResExposureMode = FullResExposureMode::FastShutter;
         } else if (exposureMode == "lowNoise") {
             r.fullResExposureMode = FullResExposureMode::LowNoise;
+        } else if (exposureMode == "balanced") {
+            r.fullResExposureMode = FullResExposureMode::Balanced;
         } else {
             if (error)
                 *error = "invalid fullResExposureMode \"" + exposureMode + "\" for lens " + r.lensId +
-                         " (fastShutter, lowNoise)";
+                         " (fastShutter, lowNoise, balanced)";
             return std::nullopt;
         }
         r.photoStream = photo;

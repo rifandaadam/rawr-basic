@@ -119,6 +119,8 @@ CameraControlState readInitialCameraControlState(const ACameraMetadata* characte
     caps.fullResHigherIso = route.fullResHigherIso && caps.hybridStillRoute;
     caps.fullResLowNoise =
         caps.fullResHigherIso && route.fullResExposureMode == FullResExposureMode::LowNoise;
+    caps.fullResBalanced =
+        caps.fullResHigherIso && route.fullResExposureMode == FullResExposureMode::Balanced;
     caps.viewfinderSensitivityMax = caps.sensitivityMax;
     caps.fullResSensitivityMax = caps.sensitivityMax;
     if (caps.fullResHigherIso) {

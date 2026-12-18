@@ -90,7 +90,7 @@ photos" in the editor); the RAW stream is then the binned viewfinder.
 | `mergeFrameLimit` | 0 (the app's cap) | Most full-size frames one merged photo may request (1 = single photos only). |
 | `mergeFramesOneByOne` | false | Request the frames one by one, each after the previous arrived. |
 | `fullResHigherIso` | false | Hybrid routes only: off copies the applied viewfinder/DCG exposure to full-res; on uses `fullResExposureMode`, with automatic level normalization. |
-| `fullResExposureMode` | fastShutter | Hybrid `fullResHigherIso` policy: `fastShutter` keeps high ISO/shorter shutter; `lowNoise` keeps the viewfinder ISO and extends shutter for the target EV. |
+| `fullResExposureMode` | fastShutter | Hybrid `fullResHigherIso` policy: `fastShutter` keeps high ISO/shorter shutter; `lowNoise` keeps the viewfinder ISO and extends shutter for the target EV; `balanced` blends ISO/shutter 50/50 in log space. |
 | `levels` | the lens's | Black/white levels for full-size photos. |
 
 ### Companion (`streams.companion`)

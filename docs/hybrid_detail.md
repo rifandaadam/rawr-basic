@@ -1216,6 +1216,8 @@ defects beyond the plain-merge floor. A normal capture takes ~10 s (donor merge 
       extending shutter (up to the viewfinder shutter cap) to preserve ring EV.
     - `lowNoise`: rawr AE stays capped at the viewfinder ISO; the full-res pair keeps the viewfinder ISO and extends
       shutter from the same target EV up to the full-res exposure limit, raising ISO only if the shutter maxes.
+    - `balanced`: rawr AE solves the full-res range; the full-res pair blends ISO and shutter 50/50 in log space
+      between the low-noise and fast-shutter pairs at the same target EV, raising ISO if shutter maxes.
     Hybrid direct-RGB JPEG EXIF exposure/ISO follows the full-res base frame.
 - Runtime cap learner: for Manual/rawr AE frames (`AE_MODE_OFF`), if the HAL applies a lower request-coordinate ISO
   than requested, `viewfinderSensitivityMax` is lowered to the applied value (and `sensitivityMax` too when
