@@ -178,6 +178,9 @@ struct LensRoute {
     // exposure policy below instead of the DCG viewfinder cap.
     bool fullResHigherIso = false;
     FullResExposureMode fullResExposureMode = FullResExposureMode::FastShutter;
+    // 0 = automatic (Longest Allowed / Minimum Allowed from the active lens focal length and OIS).
+    int64_t lowNoiseLongestShutterNs = 0;
+    int64_t fastMinShutterNs = 0;  // duration ceiling equivalent to Minimum shutter speed
     // Submit a burst one still at a time, each after the previous frame is in
     // (the HAL fails queued full-size stills but takes them back to back).
     bool mergeFramesOneByOne = false;

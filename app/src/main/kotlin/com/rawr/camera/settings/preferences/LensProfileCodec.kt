@@ -279,6 +279,8 @@ internal object LensProfileCodec {
                 flags(photo, "mergeFramesOneByOne", "includePreview", "fullResHigherIso")
                 choice(photo, "mergeRoute", StillMergeRoute.entries.map { it.wireName })
                 choice(photo, "fullResExposureMode", FullResExposureMode.entries.map { it.wireName })
+                number(photo, "lowNoiseLongestShutterNs", 0.0..25_000_000_000.0, true)
+                number(photo, "fastMinShutterNs", 0.0..25_000_000_000.0, true)
                 levels(photo)
             }
             objectField(streams, "companion")?.let { c ->
@@ -417,6 +419,8 @@ internal object LensProfileCodec {
                 if (photo.fullResHigherIso) put("fullResHigherIso", true)
                 if (photo.fullResExposureMode != FullResExposureMode.FastShutter)
                     put("fullResExposureMode", photo.fullResExposureMode.wireName)
+                if (photo.lowNoiseLongestShutterNs > 0) put("lowNoiseLongestShutterNs", photo.lowNoiseLongestShutterNs)
+                if (photo.fastMinShutterNs > 0) put("fastMinShutterNs", photo.fastMinShutterNs)
                 photo.levels?.let { put("levels", encodeLevels(it)) }
             })
         }
@@ -575,6 +579,10 @@ internal object LensProfileCodec {
                         fullResHigherIso = p.optBoolean("fullResHigherIso", false),
                         fullResExposureMode = FullResExposureMode.fromWire(p.optString("fullResExposureMode"))
                             ?: FullResExposureMode.FastShutter,
+                        lowNoiseLongestShutterNs = p.optLong("lowNoiseLongestShutterNs", 0L)
+                            .coerceIn(0L, EXTENDED_SHUTTER_MAX_NS),
+                        fastMinShutterNs = p.optLong("fastMinShutterNs", 0L)
+                            .coerceIn(0L, EXTENDED_SHUTTER_MAX_NS),
                         includePreview = p.optBoolean("includePreview", true),
                         bufferCount = p.optJSONObject("buffers")?.optInt("count", 0) ?: 0,
                         levels = p.optJSONObject("levels")?.let { decodeLevels(it) }

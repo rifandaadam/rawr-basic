@@ -112,6 +112,10 @@ struct CameraControlCapabilities {
     bool fullResLowNoise = false;
     bool fullResBalanced = false;
     int32_t fullResSensitivityMax = 0;
+    // Resolved full-res shutter policy bounds: longest low-noise shutter and the fast-shutter duration ceiling
+    // (equivalent to the Minimum shutter speed floor).
+    int64_t lowNoiseLongestShutterNs = 0;
+    int64_t fastShutterMaxExposureNs = 0;
     // Effective maximum the viewfinder/DCG ring actually honours. Starts at sensitivityMax and can be lowered by a
     // runtime learner when the HAL clamps a requested ISO. Rawr AE and repeating requests use this bound; the UI /
     // full-res request range uses sensitivityMax (the full-res max when fullResHigherIso is enabled).

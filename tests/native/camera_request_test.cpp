@@ -79,6 +79,15 @@ void testTargetsContextCopy() {
 }
 }  // namespace
 
+void testAutoHybridShutterBounds() {
+    auto b = autoHybridShutterBoundsNs(24.0, true, 13638, 1'000'000'000);
+    assert(b.first == 83'333'333 && b.second == 41'666'667);
+    b = autoHybridShutterBoundsNs(24.0, false, 13638, 1'000'000'000);
+    assert(b.first == 41'666'667 && b.second == 41'666'667);
+    b = autoHybridShutterBoundsNs(72.0, true, 13638, 1'000'000'000);
+    assert(b.first == 27'777'778 && b.second == 13'888'889);
+}
+
 void testLowNoiseStillPair() {
     // 60 ms @ ISO 320 target EV -> 200 ms @ ISO 96 with a 200 ms soft shutter cap.
     auto pair = lowNoiseStillPair(60'000'000.0 * 320.0, 20, 2560, 13638, 1'000'000'000, 200'000'000);
@@ -95,6 +104,7 @@ void testLowNoiseStillPair() {
 }
 
 int main() {
+    testAutoHybridShutterBounds();
     testLowNoiseStillPair();
     testSetGetClear();
     testTypes();

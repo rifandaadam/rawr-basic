@@ -1215,10 +1215,13 @@ defects beyond the plain-merge floor. A normal capture takes ~10 s (donor merge 
       higher ISO/shorter shutter, and the repeating ring request clamps ISO to `viewfinderSensitivityMax` while
       extending shutter (up to the viewfinder shutter cap) to preserve ring EV.
     - `lowNoise`: rawr AE stays capped at the viewfinder ISO; the full-res pair starts at the noise-safe ISO floor
-      (`sensitivityMin`/user minimum ISO), extends shutter from the same target EV up to 200 ms, and raises ISO only if
-      the shutter reaches that limit (or the full-res exposure max).
-    - `balanced`: rawr AE solves the full-res range; the full-res pair blends ISO and shutter 50/50 in log space
-      between the low-noise pair and the fast-shutter pair at the same target EV.
+      (`sensitivityMin`/user minimum ISO), extends shutter from the same target EV up to the resolved low-noise
+      longest shutter (profile `lowNoiseLongestShutterNs`; 0 = Longest Allowed from focal + OIS), and raises ISO
+      only if the shutter reaches that limit (or the full-res exposure max).
+    - `fastShutter`: the resolved minimum shutter speed (profile `fastMinShutterNs`; 0 = Minimum Allowed from focal)
+      caps the full-res shutter and raises ISO up to the full-res max; rawr AE's shutter ceiling is clamped to it.
+    - `balanced`: blends ISO and shutter 50/50 in log space between the low-noise pair and the fast-shutter pair at
+      the same target EV; it uses both bounds. The DCG ring keeps its independent EV-preserving 200 ms viewfinder limit.
     Hybrid direct-RGB JPEG EXIF exposure/ISO follows the full-res base frame.
 - Runtime cap learner: for Manual/rawr AE frames (`AE_MODE_OFF`), if the HAL applies a lower request-coordinate ISO
   than requested, `viewfinderSensitivityMax` is lowered to the applied value (and `sensitivityMax` too when

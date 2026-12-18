@@ -37,6 +37,23 @@ inline SensorExposurePair viewfinderManualPair(const CameraControlState& s) {
 // capture needs its own one-shot exposure.
 inline bool deferredLongExposure(int64_t exposureTimeNs) { return exposureTimeNs > kViewfinderShutterMaxNs; }
 
+// Automatic hybrid full-res shutter bounds from the active lens's 35mm-equivalent focal length and OIS availability.
+// Returns {lowNoiseLongestShutterNs, fastShutterMaxExposureNs}. Low-noise gets up to 2x the 1/focal handheld time when
+// OIS is advertised (capped at the viewfinder shutter ceiling); fast-shutter keeps 1/focal as its slowest speed.
+inline std::pair<int64_t, int64_t> autoHybridShutterBoundsNs(double focalEquivalentMm, bool oisSupported,
+                                                             int64_t exposureMinNs, int64_t exposureMaxNs) {
+    const int64_t minT = std::max<int64_t>(1, exposureMinNs);
+    const int64_t maxT = std::max<int64_t>(minT, exposureMaxNs);
+    const double focal = focalEquivalentMm >= 1.0 ? focalEquivalentMm : 28.0;
+    const auto toNs = [&](double seconds, int64_t ceiling) {
+        const int64_t cap = std::max<int64_t>(minT, std::min<int64_t>(maxT, ceiling));
+        return int64_t(std::clamp<double>(std::llround(seconds * 1.0e9), double(minT), double(cap)));
+    };
+    const int64_t lowNoise = toNs((oisSupported ? 2.0 : 1.0) / focal, kViewfinderShutterMaxNs);
+    const int64_t fast = toNs(1.0 / focal, maxT);
+    return {lowNoise, fast};
+}
+
 // Low-noise still pair: keep the target EV, start at the noise-safe ISO floor, extend the shutter up to the preferred
 // still shutter ceiling, and raise ISO only as much as needed to fit that ceiling (then the full-res exposure max).
 inline SensorExposurePair lowNoiseStillPair(double targetEv, int32_t isoFloor, int32_t isoMax,

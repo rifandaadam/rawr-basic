@@ -359,6 +359,60 @@ internal fun CaptureGroup(lens: LensProfile, camera: ProbedCamera?, onPickStream
                             onSelect = { update { copy(fullResExposureMode = it) } },
                             testTag = lensEditorTag("full_res_exposure_mode")
                         )
+                        if (capture.fullResExposureMode != FullResExposureMode.FastShutter) {
+                            val presets = listOf(0L, 33_333_333L, 66_666_667L, 125_000_000L,
+                                200_000_000L, 500_000_000L, 1_000_000_000L)
+                            val values = (presets + capture.lowNoiseLongestShutterNs).distinct()
+                            DropdownChoiceRow(
+                                title = "Low-noise longest shutter",
+                                selected = capture.lowNoiseLongestShutterNs,
+                                values = values,
+                                label = { ns ->
+                                    when {
+                                        ns == 0L -> "Longest Allowed"
+                                        ns == 33_333_333L -> "1/30 s"
+                                        ns == 66_666_667L -> "1/15 s"
+                                        ns == 125_000_000L -> "1/8 s"
+                                        ns == 200_000_000L -> "1/5 s"
+                                        ns == 500_000_000L -> "1/2 s"
+                                        ns == 1_000_000_000L -> "1 s"
+                                        else -> "1/${Math.round(1_000_000_000.0 / ns.toDouble())} s"
+                                    }
+                                },
+                                supportingText = "Longest full-res shutter allowed in low-noise mode. Longest Allowed " +
+                                    "is computed from the active lens focal length and OIS; the DCG ring keeps its " +
+                                    "own viewfinder shutter limit.",
+                                onSelect = { update { copy(lowNoiseLongestShutterNs = it) } },
+                                testTag = lensEditorTag("full_res_low_noise_longest_shutter")
+                            )
+                        }
+                        if (capture.fullResExposureMode != FullResExposureMode.LowNoise) {
+                            val presets = listOf(0L, 66_666_667L, 33_333_333L, 16_666_667L,
+                                8_000_000L, 4_000_000L, 2_000_000L)
+                            val values = (presets + capture.fastMinShutterNs).distinct()
+                            DropdownChoiceRow(
+                                title = "Minimum shutter speed",
+                                selected = capture.fastMinShutterNs,
+                                values = values,
+                                label = { ns ->
+                                    when {
+                                        ns == 0L -> "Minimum Allowed"
+                                        ns == 66_666_667L -> "1/15 s"
+                                        ns == 33_333_333L -> "1/30 s"
+                                        ns == 16_666_667L -> "1/60 s"
+                                        ns == 8_000_000L -> "1/125 s"
+                                        ns == 4_000_000L -> "1/250 s"
+                                        ns == 2_000_000L -> "1/500 s"
+                                        else -> "1/${Math.round(1_000_000_000.0 / ns.toDouble())} s"
+                                    }
+                                },
+                                supportingText = "Full-res shutter will not be slower than this speed; ISO rises to " +
+                                    "keep the target EV. Minimum Allowed is computed from the active lens focal " +
+                                    "length; the DCG ring keeps its own viewfinder shutter limit.",
+                                onSelect = { update { copy(fastMinShutterNs = it) } },
+                                testTag = lensEditorTag("full_res_fast_min_shutter")
+                            )
+                        }
                     }
                 }
                 SettingDivider()

@@ -769,7 +769,8 @@ int main() {
              "streams": {"raw": {"format": "RAW16", "width": 4096, "height": 3072},
                          "photo": {"format": "RAW16", "width": 8192, "height": 6144,
                                    "mergeRoute": "hybridRexture", "fullResHigherIso": true,
-                                   "fullResExposureMode": "lowNoise"}},
+                                   "fullResExposureMode": "lowNoise",
+                                   "lowNoiseLongestShutterNs": 125000000, "fastMinShutterNs": 16666667}},
              "vendorKeys": [{"tag": "org.codeaurora.qcamera3.sensor_meta_data.current_mode", "type": "int32",
                              "scope": "request", "values": [4]}],
              "image": {"exposure": {"isoMax": 0}}}
@@ -782,9 +783,12 @@ int main() {
         assert(hybrid.stillMergeRoute == rawrcam::camera::StillMergeRoute::HybridRexture);
         assert(hybrid.fullResHigherIso);
         assert(hybrid.fullResExposureMode == rawrcam::camera::FullResExposureMode::LowNoise);
+        assert(hybrid.lowNoiseLongestShutterNs == 125000000 && hybrid.fastMinShutterNs == 16666667);
         const auto again = rawrcam::camera::parseCameraProfile(rawrcam::camera::serializeCameraProfile(*profile));
         assert(again && again->lenses[1].exposure.isoMax == 0 && again->lenses[1].fullResHigherIso &&
-               again->lenses[1].fullResExposureMode == rawrcam::camera::FullResExposureMode::LowNoise);
+               again->lenses[1].fullResExposureMode == rawrcam::camera::FullResExposureMode::LowNoise &&
+               again->lenses[1].lowNoiseLongestShutterNs == 125000000 &&
+               again->lenses[1].fastMinShutterNs == 16666667);
         std::string balanced = json;
         balanced.replace(balanced.find("\"lowNoise\""), 10, "\"balanced\"");
         const auto balancedProfile = rawrcam::camera::parseCameraProfile(balanced);

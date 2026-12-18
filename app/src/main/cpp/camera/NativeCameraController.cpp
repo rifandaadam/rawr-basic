@@ -603,6 +603,20 @@ struct NativeCameraController::Impl final : CameraEventSink {
                     e.sensitivity = converted;
                 }
             }
+            if (caps.fullResHigherIso && !caps.fullResLowNoise && caps.fastShutterMaxExposureNs > 0 &&
+                e.exposureTimeNs > caps.fastShutterMaxExposureNs) {
+                // Minimum shutter speed floor: cap exposure and raise ISO (up to full-res max) to keep target EV.
+                const int64_t fastMax = caps.fastShutterMaxExposureNs;
+                const double ev = double(e.exposureTimeNs) * double(e.sensitivity);
+                const int32_t iso = int32_t(std::clamp<double>(
+                    std::llround(ev / double(fastMax)), double(isoMin),
+                    double(std::max(isoMin, caps.fullResSensitivityMax))));
+                diag("CAMERA_FULL_SIZE_EXPOSURE_FAST_MIN requestedNs=" + std::to_string(e.exposureTimeNs) +
+                     " requestedIso=" + std::to_string(e.sensitivity) + " minShutterNs=" +
+                     std::to_string(fastMax) + " chosenNs=" + std::to_string(fastMax) +
+                     " chosenIso=" + std::to_string(iso));
+                e = {fastMax, iso};
+            }
             if (caps.hybridStillRoute && !caps.fullResHigherIso) {
                 // Inherit mode: full-res uses the exact exposure the viewfinder/DCG ring actually applied (not the
                 // app-requested pair that may have been above the mode's cap).
@@ -635,7 +649,10 @@ struct NativeCameraController::Impl final : CameraEventSink {
                                    isoMin, std::max(isoMin, caps.fullResSensitivityMax));
                     const double targetEv = double(e.exposureTimeNs) * double(e.sensitivity);
                     const int64_t stillMax = std::max<int64_t>(1, caps.exposureTimeMaxNs);
-                    const int64_t softShutterMax = std::min<int64_t>(stillMax, kViewfinderShutterMaxNs);
+                    const int64_t configuredLongest = caps.lowNoiseLongestShutterNs > 0
+                                                          ? caps.lowNoiseLongestShutterNs
+                                                          : kViewfinderShutterMaxNs;
+                    const int64_t softShutterMax = std::min<int64_t>(stillMax, configuredLongest);
                     const auto lowPair = lowNoiseStillPair(
                         targetEv, isoFloor, caps.fullResSensitivityMax, caps.exposureTimeMinNs, stillMax,
                         softShutterMax);
@@ -1130,6 +1147,31 @@ struct NativeCameraController::Impl final : CameraEventSink {
             : sharedControls ? (hadCamera ? &previousControl : (sharedStartIntent ? &*sharedStartIntent : nullptr))
             : saved != controlByCamera.end() ? &saved->second : nullptr;
         control = deviceSession.initialControls(route);
+        if (control.capabilities.hybridStillRoute) {
+            double focalEq = 28.0;
+            if (const auto& camera = deviceSession.cameraContext()) {
+                const double diag = std::hypot(double(camera->sensorPhysicalSizeMm[0]),
+                                               double(camera->sensorPhysicalSizeMm[1]));
+                if (diag > 0.0 && !camera->availableFocalLengthsMm.empty() &&
+                    camera->availableFocalLengthsMm.front() > 0.0)
+                    focalEq = double(camera->availableFocalLengthsMm.front()) * 43.2666153 / diag;
+            }
+            const auto autoBounds = autoHybridShutterBoundsNs(
+                focalEq, control.capabilities.oisSupported, control.capabilities.exposureTimeMinNs,
+                control.capabilities.exposureTimeMaxNs);
+            const int64_t minT = std::max<int64_t>(1, control.capabilities.exposureTimeMinNs);
+            const int64_t maxT = std::max<int64_t>(minT, control.capabilities.exposureTimeMaxNs);
+            control.capabilities.lowNoiseLongestShutterNs = int64_t(std::clamp<int64_t>(
+                route.lowNoiseLongestShutterNs > 0 ? route.lowNoiseLongestShutterNs : autoBounds.first,
+                minT, maxT));
+            control.capabilities.fastShutterMaxExposureNs = int64_t(std::clamp<int64_t>(
+                route.fastMinShutterNs > 0 ? route.fastMinShutterNs : autoBounds.second, minT, maxT));
+            diag("CAMERA_SHUTTER_POLICY focalEq=" + std::to_string(focalEq) +
+                 " ois=" + std::to_string(control.capabilities.oisSupported ? 1 : 0) +
+                 " lowNoiseLongestNs=" + std::to_string(control.capabilities.lowNoiseLongestShutterNs) +
+                 " fastMinSpeedNs=" + std::to_string(control.capabilities.fastShutterMaxExposureNs) +
+                 " auto=" + std::to_string(route.lowNoiseLongestShutterNs > 0 || route.fastMinShutterNs > 0 ? 0 : 1));
+        }
         if (control.capabilities.viewfinderSensitivityMax <= 0)
             control.capabilities.viewfinderSensitivityMax = control.capabilities.sensitivityMax;
         if (const auto it = sensitivityCapCache.find(sensitivityCapCacheKey(route));
@@ -2414,6 +2456,8 @@ struct NativeCameraController::Impl final : CameraEventSink {
             // camera AE's ceiling only; rawr AE's is Longest Shutter.
             ceiling = kLongFrameMaxNs;
         }
+        if (caps.fullResHigherIso && !caps.fullResLowNoise && caps.fastShutterMaxExposureNs > 0)
+            ceiling = std::min(ceiling, caps.fastShutterMaxExposureNs);
         c.shutterMaxNs = std::clamp(ceiling, c.shutterMinNs, sensorShutterMax);
         const int64_t start = framePeriodNs > 0                ? framePeriodNs / 2
                               : rawrAeConfig.shutterStartNs > 0 ? rawrAeConfig.shutterStartNs
