@@ -332,7 +332,7 @@ internal fun CaptureGroup(lens: LensProfile, camera: ProbedCamera?, onPickStream
                 )
                 if (capture.mergeRoute != StillMergeRoute.Standard) {
                     SettingsSwitchRow(
-                        title = "Full-res higher ISO than DCG",
+                        title = "Separate full-res exposure",
                         checked = capture.fullResHigherIso,
                         supportingText = "Off: full-res copies the exact exposure the viewfinder/DCG ring applied. " +
                             "On: full-res uses the mode below while the DCG ring stays clamped; the merge measures " +
