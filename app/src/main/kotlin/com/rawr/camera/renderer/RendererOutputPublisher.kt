@@ -31,6 +31,9 @@ internal class RendererOutputPublisher(private val context: Context) {
             if (takenMillis != null) put(MediaStore.Images.Media.DATE_TAKEN, takenMillis)
             put(MediaStore.Images.Media.IS_PENDING, 0)
         }, null, null) > 0) { "JPEG publication failed" }
+        // Photo frame (ported from Rawr 17U): drawn in the background on the JPEG just published.
+        com.rawr.camera.frame.PhotoFrames.onPublished(
+            context, uri, 97, com.rawr.camera.ui.LookSheetState.label.uppercase(), merged = true)
     }
     fun delete(uri: Uri) { context.contentResolver.delete(uri, null, null) }
 }

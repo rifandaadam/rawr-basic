@@ -86,6 +86,8 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
         <activity android:name=".settings.SettingsActivity" android:exported="false" android:label="@string/settings_title" />
+        <!-- Photo frames (ported from Rawr 17U): the Frames screen. -->
+        <activity android:name=".frame.FrameActivity" android:exported="false" android:label="Rawr Frames" />
         <activity
             android:name=".MainActivity"
             android:screenOrientation="portrait"

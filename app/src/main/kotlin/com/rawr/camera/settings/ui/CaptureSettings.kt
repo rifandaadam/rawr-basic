@@ -37,6 +37,17 @@ internal fun CaptureSettings(state: SettingsUiState, dispatch: SettingsDispatch)
     val lenses = state.values.effectiveLensProfiles(LocalLensHardware.current.deviceDefaults)
     val enabledLenses = lenses.filter { it.enabled }
     SettingsPageContainer {
+        // Photo frame (ported from Rawr 17U): the row opens the Frames screen.
+        SettingsGroup {
+            val frameRevision = com.rawr.camera.frame.FrameStore.revision.intValue
+            val frame = remember(frameRevision) { com.rawr.camera.frame.FrameStore.load(context) }
+            SettingsRow(
+                title = "Photo frame",
+                value = if (frame.enabled) frame.style.label else "Off",
+                testTag = SettingsTestTags.row("Capture", "frame"),
+                onClick = { context.startActivity(com.rawr.camera.frame.FrameActivity.openIntent(context)) }
+            )
+        }
         SettingsGroup {
             SettingsRow(
                 title = "Lens",
