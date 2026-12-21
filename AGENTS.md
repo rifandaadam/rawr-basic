@@ -5,6 +5,17 @@
 - Use `uv` whenever Python or its libraries are needed.
 - Keep temporary work in `./tmp`, not in the root or system `/tmp`.
 
+## Development environment
+
+- A fresh machine is provisioned from [`docs/dev-environment.md`](docs/dev-environment.md):
+  the pinned toolchain (JDK 17, SDK 36, build-tools 36.0.0, NDK 29.0.14206865, SDK
+  CMake 3.31.6, Gradle 8.11.1) and the host-test dependencies (Ninja, glslc,
+  Vulkan headers + loader, a Vulkan implementation, FFmpeg + dev headers, `uv`).
+  `scripts/setup-dev.sh` installs all of it on Debian/Ubuntu/WSL in one shot.
+- `uv` must be on `PATH` for the Android native build, not only the tests.
+- Build in WSL on a native path: Windows `gradlew.bat` cannot use a
+  `\\wsl.localhost\...` UNC working directory and silently falls back to `C:\Windows`.
+
 ## UI testing on device
 
 - Drive the debug app with `scripts/ui`, not `uiautomator dump` + coordinates + screenshots.

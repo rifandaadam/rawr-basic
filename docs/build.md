@@ -2,6 +2,9 @@
 
 ## Toolchain
 
+A fresh-machine install guide, with the pinned versions and a one-shot
+`scripts/setup-dev.sh`, is in [development environment](dev-environment.md).
+
 macOS, Linux and Windows: JDK 17, Gradle wrapper 8.11.1, AGP 8.10.1, Kotlin/Compose
 compiler 2.2.21, SDK 36, NDK 29.0.14206865, SDK CMake 3.31.6.
 Install `uv` for Python build helpers and tools.
