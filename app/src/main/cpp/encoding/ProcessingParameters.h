@@ -118,11 +118,15 @@ inline std::string formatLocalTone(const ToneParameters& tone) {
             << "- Local contrast boost: " << (tone.localToneBoost ? "on" : "off") << '\n';
     }
     out << "Local contrast:\n";
-    if (tone.localContrastDetail == 1.0f && !(tone.localContrastThrs > 0.0f)) {
-        out << "- Detail: off (1.00 = neutral)\n";
-    } else {
-        out << std::setprecision(3) << "- Detail: " << tone.localContrastDetail << '\n'
-            << "- Radius: " << tone.localContrastRadius << '\n'
+    // Clarity (UI 0..100) and Detail (vkdt detail 1..2.5) are the same control:
+    // detail = 1 + clarity * 0.015. Print both on one line so the file names
+    // the same value both ways.
+    const float clarity = (tone.localContrastDetail - 1.0f) / 0.015f;
+    const bool off = tone.localContrastDetail == 1.0f && !(tone.localContrastThrs > 0.0f);
+    out << std::setprecision(0) << "- Clarity (Detail): " << clarity << " (" << std::setprecision(3)
+        << tone.localContrastDetail << ")" << (off ? " off" : "") << '\n';
+    if (!off) {
+        out << "- Radius: " << std::setprecision(3) << tone.localContrastRadius << '\n'
             << "- Threshold: " << std::setprecision(4) << tone.localContrastThrs << '\n'
             << std::setprecision(3) << "- Edge protection: " << tone.localContrastEdges << '\n';
     }

@@ -51,7 +51,7 @@ int main() {
     assert(contains(neutral, "- AE post-gain: 1.00x\n"));
     assert(!contains(neutral, "AgX parameters"));
     assert(contains(neutral, "- Color profile: RAWR NTRL\n\nAdaptive tone:\n- Shadow lift: off\n\nLocal tone:\n"
-                              "- Exposure fusion: off\nLocal contrast:\n- Detail: off (1.00 = neutral)\n\n"
+                              "- Exposure fusion: off\nLocal contrast:\n- Clarity (Detail): 0 (1.000) off\n\n"
                               "Tonemap parameters:\n"));
     assert(!contains(neutral, "Denoise"));
 
@@ -63,7 +63,7 @@ int main() {
     const std::string agx = jpeg::buildPublicDescription(develop, tone, "AgX Sigmoid", 98,
                                                          jpeg::ChromaSubsampling::Yuv420, false, "");
     assert(contains(agx, "- Color profile: AgX Sigmoid\n\nAdaptive tone:\n- Shadow lift: off\n\nLocal tone:\n"
-                           "- Exposure fusion: off\nLocal contrast:\n- Detail: off (1.00 = neutral)\n\nAgX parameters:\n"
+                           "- Exposure fusion: off\nLocal contrast:\n- Clarity (Detail): 0 (1.000) off\n\nAgX parameters:\n"
                            "- White Relative Exposure: 6.5 EV\n"));
     assert(contains(agx, "- Black Relative Exposure: -10.0 EV\n"));
     assert(contains(agx, "- Contrast: 3.07\n"));
@@ -85,7 +85,7 @@ int main() {
                                                             jpeg::ChromaSubsampling::Yuv420, false, "");
     assert(contains(lifted, "Adaptive tone:\n- Shadow lift: +0.42 EV\n- Scene key: -3.10 EV\n"
                             "- Highlight anchor: +1.20 EV\n\nLocal tone:\n- Exposure fusion: off\n"
-                            "Local contrast:\n- Detail: off (1.00 = neutral)\n\nAgX parameters:\n"));
+                            "Local contrast:\n- Clarity (Detail): 0 (1.000) off\n\nAgX parameters:\n"));
 
     // Local tone (fusion) and local contrast print their own sections; both
     // are independent of the adaptive curve above and report their controls.
@@ -103,7 +103,7 @@ int main() {
     assert(contains(withLocal, "Local tone:\n- Exposure fusion: on\n- Strength: 2.00 EV\n"
                                "- Highlight protection: 1.50 EV\n- Exposure selectivity: 4.00\n"
                                "- Blend scale: 7\n- Local contrast boost: on\n"
-                               "Local contrast:\n- Detail: 2.250\n- Radius: 0.015\n"
+                               "Local contrast:\n- Clarity (Detail): 83 (2.250)\n- Radius: 0.015\n"
                                "- Threshold: 0.0020\n- Edge protection: 0.040\n"));
     tone.localTone = {};
     // Film renders keep the output block and replace the tonemap with film.
@@ -111,7 +111,7 @@ int main() {
                                                           jpeg::ChromaSubsampling::Yuv420, true,
                                                           "Film simulation:\n- Stock: Gold 200");
     assert(contains(film, "- Highlight anchor: +1.20 EV\n\nLocal tone:\n- Exposure fusion: off\n"
-                           "Local contrast:\n- Detail: off (1.00 = neutral)\n\nFilm simulation:\n- Stock: Gold 200\n"));
+                           "Local contrast:\n- Clarity (Detail): 0 (1.000) off\n\nFilm simulation:\n- Stock: Gold 200\n"));
     assert(!contains(film, "AgX parameters") && !contains(film, "Tonemap parameters"));
 
     // The denoise section prints only when the stage ran.

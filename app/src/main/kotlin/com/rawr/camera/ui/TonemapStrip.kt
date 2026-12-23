@@ -966,22 +966,24 @@ private fun RangeSheetCard(quick: ViewfinderQuickState, onQuickEvent: (CaptureQu
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(gap)
                 ) {
-                    item(key = "lc_detail") {
+                    item(key = "lc_clarity") {
+                        val clarity = com.rawr.camera.settings.model.LocalContrastLimits.detailToClarity(tuning.localContrastDetail)
                         StripNumericItem(
-                            key = "local_contrast_detail",
-                            shortLabel = "DETAIL",
-                            value = tuning.localContrastDetail,
-                            display = formatLocalContrast(tuning.localContrastDetail, 2),
+                            key = "local_contrast_clarity",
+                            shortLabel = "CLARITY",
+                            value = clarity,
+                            display = formatClarity(clarity),
                             isDefault = tuning.localContrastDetail == 1f,
-                            defaultValue = 1f,
-                            min = com.rawr.camera.settings.model.LocalContrastLimits.MIN_DETAIL,
-                            max = com.rawr.camera.settings.model.LocalContrastLimits.MAX_DETAIL,
-                            step = 0.05f,
-                            decimals = 2,
+                            defaultValue = 0f,
+                            min = com.rawr.camera.settings.model.LocalContrastLimits.MIN_CLARITY,
+                            max = com.rawr.camera.settings.model.LocalContrastLimits.MAX_CLARITY,
+                            step = com.rawr.camera.settings.model.LocalContrastLimits.CLARITY_STEP,
+                            decimals = 0,
                             modifier = Modifier.width(widths[0]),
-                            testTag = CaptureTestTags.tonemapParam("local_contrast_detail"),
-                            help = "Local contrast (vkdt): 1 is neutral, below 1 smooths, above 1 adds detail. Sharpens texture and leaves edges alone; before the tone curve, so it applies under every look.",
-                            onScrub = { onQuickEvent(CaptureQuickEvent.SetLocalContrastTuning(tuning.copy(localContrastDetail = it))) },
+                            testTag = CaptureTestTags.tonemapParam("local_contrast_clarity"),
+                            help = "Local contrast clarity: 0 is off, higher adds more of the guided detail (vkdt detail 1 + clarity x 0.015). Sharpens texture and leaves edges alone; before the tone curve, so it applies under every look.",
+                            onScrub = { onQuickEvent(CaptureQuickEvent.SetLocalContrastTuning(tuning.copy(
+                                localContrastDetail = com.rawr.camera.settings.model.LocalContrastLimits.clarityToDetail(it)))) },
                             onReset = { onQuickEvent(CaptureQuickEvent.SetLocalContrastTuning(tuning.copy(localContrastDetail = 1f))) }
                         )
                     }
@@ -995,7 +997,7 @@ private fun RangeSheetCard(quick: ViewfinderQuickState, onQuickEvent: (CaptureQu
                             defaultValue = 0.02f,
                             min = com.rawr.camera.settings.model.LocalContrastLimits.MIN_RADIUS,
                             max = com.rawr.camera.settings.model.LocalContrastLimits.MAX_RADIUS,
-                            step = 0.001f,
+                            step = com.rawr.camera.settings.model.LocalContrastLimits.RADIUS_STEP,
                             decimals = 3,
                             modifier = Modifier.width(widths[1]),
                             testTag = CaptureTestTags.tonemapParam("local_contrast_radius"),
@@ -1014,7 +1016,7 @@ private fun RangeSheetCard(quick: ViewfinderQuickState, onQuickEvent: (CaptureQu
                             defaultValue = 0f,
                             min = com.rawr.camera.settings.model.LocalContrastLimits.MIN_THRS,
                             max = com.rawr.camera.settings.model.LocalContrastLimits.MAX_THRS,
-                            step = 0.0005f,
+                            step = com.rawr.camera.settings.model.LocalContrastLimits.THRS_STEP,
                             decimals = 4,
                             modifier = Modifier.width(widths[2]),
                             testTag = CaptureTestTags.tonemapParam("local_contrast_thrs"),
@@ -1033,7 +1035,7 @@ private fun RangeSheetCard(quick: ViewfinderQuickState, onQuickEvent: (CaptureQu
                             defaultValue = 0.03f,
                             min = com.rawr.camera.settings.model.LocalContrastLimits.MIN_EDGES,
                             max = com.rawr.camera.settings.model.LocalContrastLimits.MAX_EDGES,
-                            step = 0.001f,
+                            step = com.rawr.camera.settings.model.LocalContrastLimits.EDGES_STEP,
                             decimals = 3,
                             modifier = Modifier.width(widths[3]),
                             testTag = CaptureTestTags.tonemapParam("local_contrast_edges"),
@@ -1051,6 +1053,9 @@ private fun RangeSheetCard(quick: ViewfinderQuickState, onQuickEvent: (CaptureQu
 
 private fun formatLocalContrast(value: Float, decimals: Int): String =
     String.format(java.util.Locale.US, "%.${decimals}f", value)
+
+private fun formatClarity(clarity: Float): String =
+    if (clarity.roundToInt() <= 0) "OFF" else "+${clarity.roundToInt()}"
 
 /** The tone controls by stage, as the look sheet's PARAMS tabs (catalog order inside each). */
 private val LookToneTabs: List<Pair<String, List<TonemapParam>>> = listOf(

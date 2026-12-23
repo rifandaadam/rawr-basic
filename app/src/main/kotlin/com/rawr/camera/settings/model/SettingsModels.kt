@@ -351,23 +351,48 @@ data class LocalToneTuning(
         highlightsEv = if (highlightsEv.isFinite()) (highlightsEv.coerceIn(.5f, 2f) * 10f).roundToInt() / 10f else 2f,
         sigma = if (sigma.isFinite()) (sigma.coerceIn(3f, 5f) * 10f).roundToInt() / 10f else 5f,
         coarsestMip = coarsestMip.coerceIn(6, 8),
-        localContrastDetail = if (localContrastDetail.isFinite()) (localContrastDetail.coerceIn(0f, 5f) * 100f).roundToInt() / 100f else 1f,
-        localContrastRadius = if (localContrastRadius.isFinite()) (localContrastRadius.coerceIn(0.001f, 0.1f) * 1000f).roundToInt() / 1000f else 0.02f,
-        localContrastEdges = if (localContrastEdges.isFinite()) (localContrastEdges.coerceIn(0.001f, 10f) * 1000f).roundToInt() / 1000f else 0.03f,
-        localContrastThrs = if (localContrastThrs.isFinite()) (localContrastThrs.coerceIn(0f, 0.01f) * 10000f).roundToInt() / 10000f else 0f
+        localContrastDetail = if (localContrastDetail.isFinite())
+            (localContrastDetail.coerceIn(LocalContrastLimits.MIN_DETAIL, LocalContrastLimits.MAX_DETAIL) * 1000f).roundToInt() / 1000f
+        else LocalContrastLimits.DEFAULT_DETAIL,
+        localContrastRadius = if (localContrastRadius.isFinite())
+            (localContrastRadius.coerceIn(LocalContrastLimits.MIN_RADIUS, LocalContrastLimits.MAX_RADIUS) * 1000f).roundToInt() / 1000f
+        else 0.02f,
+        localContrastEdges = if (localContrastEdges.isFinite())
+            (localContrastEdges.coerceIn(LocalContrastLimits.MIN_EDGES, LocalContrastLimits.MAX_EDGES) * 1000f).roundToInt() / 1000f
+        else 0.03f,
+        localContrastThrs = if (localContrastThrs.isFinite())
+            (localContrastThrs.coerceIn(LocalContrastLimits.MIN_THRS, LocalContrastLimits.MAX_THRS) * 10000f).roundToInt() / 10000f
+        else 0f
     )
 }
 
 /** vkdt local contrast ranges, shared with native local_contrast/LocalContrast.h. */
 object LocalContrastLimits {
+    // UI strength "Clarity" 0..100 (0 = off). vkdt detail = 1 + clarity * 0.015
+    // (clarity 0 = detail 1.0 neutral, clarity 100 = detail 2.5). Detail is the
+    // native/EXIF name of the same value.
+    const val MIN_CLARITY = 0f
+    const val MAX_CLARITY = 100f
+    const val CLARITY_STEP = 1f
+    const val DETAIL_PER_CLARITY = 0.015f
+    const val DEFAULT_DETAIL = 1f
     const val MIN_DETAIL = 0f
-    const val MAX_DETAIL = 5f
-    const val MIN_RADIUS = 0.001f
-    const val MAX_RADIUS = 0.1f
-    const val MIN_EDGES = 0.001f
-    const val MAX_EDGES = 10f
+    const val MAX_DETAIL = 2.5f
+    const val MIN_RADIUS = 0.005f
+    const val MAX_RADIUS = 0.04f
+    const val RADIUS_STEP = 0.002f
     const val MIN_THRS = 0f
     const val MAX_THRS = 0.01f
+    const val THRS_STEP = 0.001f
+    const val MIN_EDGES = 0.005f
+    const val MAX_EDGES = 0.2f
+    const val EDGES_STEP = 0.005f
+
+    fun clarityToDetail(clarity: Float): Float =
+        DEFAULT_DETAIL + clarity.coerceIn(MIN_CLARITY, MAX_CLARITY) * DETAIL_PER_CLARITY
+
+    fun detailToClarity(detail: Float): Float =
+        ((detail - DEFAULT_DETAIL) / DETAIL_PER_CLARITY).coerceIn(MIN_CLARITY, MAX_CLARITY)
 }
 
 /** Local tone mapping shadows range, shared with native local_tone/ExposureFusion.h. */

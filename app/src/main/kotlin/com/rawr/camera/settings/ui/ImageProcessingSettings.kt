@@ -221,16 +221,17 @@ internal fun DynamicRangeSettings(state: SettingsUiState, dispatch: SettingsDisp
         ) {
             val tuning = v.localToneTuning
             StandaloneNumericSliderRow(
-                identity = "local_contrast_detail",
-                label = "Detail",
-                supportingText = "1 is neutral, below 1 smooths, above 1 adds detail.",
-                minimum = LocalContrastLimits.MIN_DETAIL,
-                maximum = LocalContrastLimits.MAX_DETAIL,
-                step = 0.05f,
-                decimals = 2,
-                value = tuning.localContrastDetail,
-                defaultValue = 1f
-            ) { dispatch.invoke(SetLocalTone(tuning = tuning.copy(localContrastDetail = it))) }
+                identity = "local_contrast_clarity",
+                label = "Clarity",
+                supportingText = "0 is off, higher adds more of the guided detail (vkdt detail = 1 + clarity x 0.015).",
+                minimum = LocalContrastLimits.MIN_CLARITY,
+                maximum = LocalContrastLimits.MAX_CLARITY,
+                step = LocalContrastLimits.CLARITY_STEP,
+                decimals = 0,
+                value = LocalContrastLimits.detailToClarity(tuning.localContrastDetail),
+                defaultValue = 0f
+            ) { dispatch.invoke(SetLocalTone(tuning = tuning.copy(
+                localContrastDetail = LocalContrastLimits.clarityToDetail(it)))) }
             if (tuning.localContrastDetail != 1f || tuning.localContrastThrs > 0f) {
                 SettingDivider()
                 StandaloneNumericSliderRow(
@@ -239,7 +240,7 @@ internal fun DynamicRangeSettings(state: SettingsUiState, dispatch: SettingsDisp
                     supportingText = "Guided-filter radius, as a fraction of the width.",
                     minimum = LocalContrastLimits.MIN_RADIUS,
                     maximum = LocalContrastLimits.MAX_RADIUS,
-                    step = 0.001f,
+                    step = LocalContrastLimits.RADIUS_STEP,
                     decimals = 3,
                     value = tuning.localContrastRadius,
                     defaultValue = 0.02f
@@ -251,7 +252,7 @@ internal fun DynamicRangeSettings(state: SettingsUiState, dispatch: SettingsDisp
                     supportingText = "Detail below this amplitude is left alone.",
                     minimum = LocalContrastLimits.MIN_THRS,
                     maximum = LocalContrastLimits.MAX_THRS,
-                    step = 0.0005f,
+                    step = LocalContrastLimits.THRS_STEP,
                     decimals = 4,
                     value = tuning.localContrastThrs,
                     defaultValue = 0f
@@ -263,7 +264,7 @@ internal fun DynamicRangeSettings(state: SettingsUiState, dispatch: SettingsDisp
                     supportingText = "Higher treats more of the image as an edge and leaves it alone.",
                     minimum = LocalContrastLimits.MIN_EDGES,
                     maximum = LocalContrastLimits.MAX_EDGES,
-                    step = 0.001f,
+                    step = LocalContrastLimits.EDGES_STEP,
                     decimals = 3,
                     value = tuning.localContrastEdges,
                     defaultValue = 0.03f
