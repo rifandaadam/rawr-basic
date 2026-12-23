@@ -408,21 +408,29 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
                 is CaptureQuickEvent.SetLensBarSize -> c.copy(lensBarSize = event.value)
                 is CaptureQuickEvent.SetDynamicRangeMethod -> when (event.method) {
                     com.rawr.camera.settings.model.DynamicRangeMethod.Off -> c.copy(
-                        photoToneMapping = com.rawr.camera.settings.model.PhotoToneMapping.Adaptive,
+                        dynamicRangeLocal = false,
                         autoKeyExposure = com.rawr.camera.settings.model.AutoKeyExposure.Off)
                     com.rawr.camera.settings.model.DynamicRangeMethod.Global -> c.copy(
-                        photoToneMapping = com.rawr.camera.settings.model.PhotoToneMapping.Adaptive,
+                        dynamicRangeLocal = false,
                         autoKeyExposure = if (c.autoKeyExposure == com.rawr.camera.settings.model.AutoKeyExposure.Off)
                             com.rawr.camera.settings.model.AutoKeyExposure.Medium else c.autoKeyExposure)
                     com.rawr.camera.settings.model.DynamicRangeMethod.Local ->
-                        c.copy(photoToneMapping = com.rawr.camera.settings.model.PhotoToneMapping.Local)
+                        c.copy(dynamicRangeLocal = true)
+                    com.rawr.camera.settings.model.DynamicRangeMethod.Both ->
+                        c.copy(dynamicRangeLocal = true,
+                            autoKeyExposure = if (c.autoKeyExposure == com.rawr.camera.settings.model.AutoKeyExposure.Off)
+                                com.rawr.camera.settings.model.AutoKeyExposure.Medium else c.autoKeyExposure)
                 }
                 is CaptureQuickEvent.SetLocalContrastTuning ->
                     c.copy(localToneTuning = event.tuning.sanitized())
                 is CaptureQuickEvent.SetDynamicRangeStrength ->
-                    c.copy(
-                        photoToneMapping = com.rawr.camera.settings.model.PhotoToneMapping.Adaptive,
-                        autoKeyExposure = event.strength)
+                    c.copy(autoKeyExposure = event.strength)
+                is CaptureQuickEvent.SetDynamicRangeLocal ->
+                    c.copy(dynamicRangeLocal = event.enabled)
+                is CaptureQuickEvent.SetLocalToneShadowsEv ->
+                    c.copy(localToneShadowsEv = com.rawr.camera.settings.model.LocalToneLimits.shadowsEv(event.shadowsEv))
+                is CaptureQuickEvent.SetLocalToneTuning ->
+                    c.copy(localToneTuning = event.tuning.sanitized())
                 CaptureQuickEvent.ToggleDenoise ->
                     if (video) c.copy(videoDenoiseEnabled = !c.videoDenoiseEnabled)
                     else c.copy(photoDenoise = c.photoDenoise.withMaster(

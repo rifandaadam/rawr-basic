@@ -42,6 +42,17 @@ struct ToneParameters {
     float adaptiveLiftEv = 0.0f;
     float adaptiveKeyEv = -4.0f;
     float adaptiveHighlightEv = 0.0f;
+    // Local tone mapping (exposure fusion, localTone::LocalToneParams). shadowsEv 0 = off.
+    float localToneShadowsEv = 0.0f;
+    float localToneHighlightsEv = 2.0f;
+    float localToneSigma = 5.0f;
+    unsigned localToneCoarsestMip = 6;
+    bool localToneBoost = false;
+    // vkdt local contrast (guided clarity): detail 1 = identity, below 1 smooths, above 1 adds.
+    float localContrastDetail = 1.0f;
+    float localContrastRadius = 0.02f;
+    float localContrastEdges = 0.03f;
+    float localContrastThrs = 0.0f;
     // "- Label: value" AgX lines; empty unless the colour render profile is AgX.
     std::string agxControls;
 };
@@ -86,6 +97,34 @@ inline std::string formatAdaptiveTone(const ToneParameters& tone) {
         out << "- Shadow lift: " << tone.adaptiveLiftEv << " EV\n"
             << "- Scene key: " << tone.adaptiveKeyEv << " EV\n"
             << "- Highlight anchor: " << tone.adaptiveHighlightEv << " EV\n";
+    }
+    return out.str();
+}
+
+// "Local tone:" (exposure fusion) and "Local contrast:" (vkdt guided clarity) sections.
+// Both are independent of the adaptive curve above; the sections are always printed
+// so the file states whether each was off or which strength it ran with.
+inline std::string formatLocalTone(const ToneParameters& tone) {
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(2) << "Local tone:\n";
+    if (!(tone.localToneShadowsEv > 0.0f)) {
+        out << "- Exposure fusion: off\n";
+    } else {
+        out << "- Exposure fusion: on\n"
+            << "- Strength: " << tone.localToneShadowsEv << " EV\n"
+            << "- Highlight protection: " << tone.localToneHighlightsEv << " EV\n"
+            << "- Exposure selectivity: " << tone.localToneSigma << '\n'
+            << "- Blend scale: " << tone.localToneCoarsestMip << '\n'
+            << "- Local contrast boost: " << (tone.localToneBoost ? "on" : "off") << '\n';
+    }
+    out << "Local contrast:\n";
+    if (tone.localContrastDetail == 1.0f && !(tone.localContrastThrs > 0.0f)) {
+        out << "- Detail: off (1.00 = neutral)\n";
+    } else {
+        out << std::setprecision(3) << "- Detail: " << tone.localContrastDetail << '\n'
+            << "- Radius: " << tone.localContrastRadius << '\n'
+            << "- Threshold: " << std::setprecision(4) << tone.localContrastThrs << '\n'
+            << std::setprecision(3) << "- Edge protection: " << tone.localContrastEdges << '\n';
     }
     return out.str();
 }

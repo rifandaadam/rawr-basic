@@ -74,9 +74,9 @@ internal class CaptureSettingsSync(
         syncSetting({ if (it.isVideo) it.videoAutoKeyExposure else it.autoKeyExposure }) {
             previewCoordinator.setAutoKeyMode(it.nativeId)
         }
-        // Photo local tone mapping; video always takes the adaptive curve.
+        // Photo local tone mapping (the independent Local switch); video always takes the adaptive curve.
         syncSetting({
-            (if (!it.isVideo && it.photoToneMapping == PhotoToneMapping.Local) it.localToneShadowsEv else 0f) to it.localToneTuning
+            (if (!it.isVideo && it.dynamicRangeLocal) it.localToneShadowsEv else 0f) to it.localToneTuning
         }) { (shadows, tuning) -> previewCoordinator.setLocalTone(shadows, tuning) }
         // vkdt local contrast (guided-filter clarity): its own gate (detail 1 = identity, photo only).
         syncSetting({

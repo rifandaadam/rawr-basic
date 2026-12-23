@@ -391,6 +391,11 @@ set(LOCAL_CONTRAST_BUILD_TESTS ON CACHE BOOL "" FORCE)
 add_subdirectory("${RAWR_ROOT}/native/local_contrast" "${CMAKE_CURRENT_BINARY_DIR}/local_contrast")
 add_test(NAME local_contrast_vulkan_test COMMAND local_contrast_vulkan_test)
 
+# Adaptive scene-key tone curve applied before the local fusion (host Vulkan).
+set(ADAPTIVE_TONE_BUILD_TESTS ON CACHE BOOL "" FORCE)
+add_subdirectory("${RAWR_ROOT}/native/adaptive_tone" "${CMAKE_CURRENT_BINARY_DIR}/adaptive_tone")
+add_test(NAME adaptive_tone_vulkan_test COMMAND adaptive_tone_vulkan_test)
+
 # The production DCP shader, exercised on a host Vulkan device.
 find_program(GLSLC glslc REQUIRED)
 include("${RAWR_ROOT}/native/vk_common/cmake/EmbedSpirv.cmake")

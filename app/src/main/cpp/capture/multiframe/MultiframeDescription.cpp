@@ -56,7 +56,8 @@ std::string buildParametersBlock(const MultiframeTuningView& tuning, const Multi
     out << "\nMultiframe Reconstruction inputs:\n"
         << "- Noise profile: " << output.noiseProfile << '\n'
         << "- JPEG input: " << output.jpegInput << '\n';
-    out << '\n' << encoding::formatOutputParameters(output) << '\n' << encoding::formatAdaptiveTone(tonemap);
+    out << '\n' << encoding::formatOutputParameters(output) << '\n' << encoding::formatAdaptiveTone(tonemap) << '\n'
+        << encoding::formatLocalTone(tonemap);
     if (filmRendered && !filmDescription.empty()) {
         // Kotlin-curated film summary (stock/paper names live there); kept
         // verbatim so EXIF matches the app's film vocabulary.

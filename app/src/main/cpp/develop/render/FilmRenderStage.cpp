@@ -24,6 +24,9 @@ FilmRenderOutcome renderFilmOrTone(RenderResources& resources, RenderCommandSess
     tri.frameSlot = 0;
     tri.cameraToWorkingColumnMajor3x3 = rendered.cameraToWorkingColumnMajor.data();
     tri.params = rendered.tonemapParams;
+    // The adaptive scene-key curve already ran before the fusion (recordAdaptiveTone
+    // in StillRenderSequence); the tone/film stages must not apply it again.
+    tri.params.adaptiveTone = {};
     tonemap_integration::applyRenderProfile(rendered.colorRenderProfile, tri.params);
     if (tri.params.renderTransform != tonemap::RenderTransform::Existing)
         tri.input.view = resources.postDemosaic().outputView();
@@ -108,8 +111,8 @@ FilmRenderOutcome renderFilmOrTone(RenderResources& resources, RenderCommandSess
         // the RAW here would normalize away camera EV compensation.
         fri.look.filmExposureEv = rawrcam::color::filmExposureEv(rendered.filmLook, rendered.tonemapParams.aePostGain,
                                                                 rendered.tonemapParams.exposureEV);
-        fri.adaptiveTone = {rendered.tonemapParams.adaptiveTone.liftEv, rendered.tonemapParams.adaptiveTone.keyEv,
-                            rendered.tonemapParams.adaptiveTone.highlightEv, rendered.tonemapParams.aePostGain};
+        // The adaptive curve already ran before the fusion; identity here.
+        fri.adaptiveTone = {0.0f, -4.0f, 0.0f, rendered.tonemapParams.aePostGain};
         __android_log_print(ANDROID_LOG_INFO, "RawrCamNative", "STILL_FILM_EXPOSURE mode=fold gain=%.3f finalEv=%.2f",
                             rendered.tonemapParams.aePostGain, fri.look.filmExposureEv);
         fri.timeSec = static_cast<double>(rendered.timestampNs) / 1e9;

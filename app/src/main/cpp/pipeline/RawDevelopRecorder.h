@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 
+#include "adaptive_tone/AdaptiveTone.h"
 #include "local_contrast/LocalContrast.h"
 #include "local_tone/ExposureFusion.h"
 #include "diagnostics/timing/GpuTimingTracker.h"
@@ -136,7 +137,8 @@ class RawDevelopRecorder final {
                        rawrcam::presentation::SwapchainRenderer& presentation,
                        rawrcam::diagnostics::GpuTimingTracker& performance, Audit audit,
                        rawr::local_tone::ExposureFusionProcessor* localTone = nullptr,
-                       rawr::local_contrast::LocalContrastProcessor* localContrast = nullptr);
+                       rawr::local_contrast::LocalContrastProcessor* localContrast = nullptr,
+                       rawr::adaptive_tone::AdaptiveToneProcessor* adaptiveTone = nullptr);
 
     RawDevelopRecordResult record(const RawDevelopRecordInput& input, uint32_t auditSubmitCount) const;
     // Rawr 17U fork: split compare in the film sheet - while a card is held, the second half of the film frame
@@ -176,6 +178,7 @@ class RawDevelopRecorder final {
     // Owned by RealtimePipeline (one low-res set per frame slot); null = off.
     rawr::local_tone::ExposureFusionProcessor* localTone_ = nullptr;
     rawr::local_contrast::LocalContrastProcessor* localContrast_ = nullptr;
+    rawr::adaptive_tone::AdaptiveToneProcessor* adaptiveTone_ = nullptr;
 };
 
 }  // namespace rawrcam::pipeline

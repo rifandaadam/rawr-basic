@@ -73,7 +73,11 @@ data class ViewfinderQuickState(
     /** Photo Dynamic Range Global strength (Low / Medium / Strong). */
     val dynamicRangeStrength: com.rawr.camera.settings.model.AutoKeyExposure =
         com.rawr.camera.settings.model.AutoKeyExposure.Off,
-    /** vkdt local contrast (guided-filter clarity) tuning; detail 0 = off. */
+    /** Photo Dynamic Range local switch (exposure fusion), independent from the global curve. */
+    val dynamicRangeLocal: Boolean = false,
+    /** Local tonemapping strength (EV), 1..3. */
+    val localToneShadowsEv: Float = com.rawr.camera.settings.model.LocalToneLimits.DEFAULT_SHADOWS_EV,
+    /** vkdt local contrast (guided-filter clarity) tuning; detail 1 = identity. */
     val localToneTuning: LocalToneTuning = LocalToneTuning()
 ) {
     // Rawr 17U fork: LOOK is no longer a viewfinder control (LookSheet.kt), so a saved hidden LOOK does not count.
@@ -127,6 +131,8 @@ internal fun SettingsValues.toViewfinderQuickState(
         lensBarSize = lensBarSize,
         dynamicRange = photoDynamicRange(),
         dynamicRangeStrength = autoKeyExposure,
+        dynamicRangeLocal = dynamicRangeLocal,
+        localToneShadowsEv = localToneShadowsEv,
         localToneTuning = localToneTuning
     )
 }

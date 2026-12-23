@@ -490,10 +490,9 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
             autoKeyExposure = enumOrDefault(p[Keys.autoKeyExposure], d.autoKeyExposure),
             // Until set, video keeps the strength it shared with photos.
             videoAutoKeyExposure = enumOrDefault(p[Keys.videoAutoKeyExposure] ?: p[Keys.autoKeyExposure], d.videoAutoKeyExposure),
-            // Do not leave hidden local processing enabled in camera preferences.
-            // Saved renderer recipes are independent and remain replayable.
-            photoToneMapping = if (LOCAL_TONE_CONTROLS_VISIBLE)
-                enumOrDefault(p[Keys.photoToneMapping], d.photoToneMapping) else PhotoToneMapping.Adaptive,
+            // Dynamic Range local switch: new key, else the legacy photoToneMapping=Local value.
+            dynamicRangeLocal = p[Keys.dynamicRangeLocal]
+                ?: (enumOrDefault(p[Keys.photoToneMapping], PhotoToneMapping.Adaptive) == PhotoToneMapping.Local),
             localToneShadowsEv = LocalToneLimits.shadowsEv(p[Keys.localToneShadowsEv] ?: d.localToneShadowsEv),
             localToneTuning = LocalToneTuning(
                 p[Keys.localToneHighlightsEv] ?: 2f, p[Keys.localToneSigma] ?: 5f,
@@ -716,7 +715,8 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         p[Keys.highlightProtection] = v.highlightProtection.name
         p[Keys.autoKeyExposure] = v.autoKeyExposure.name
         p[Keys.videoAutoKeyExposure] = v.videoAutoKeyExposure.name
-        p[Keys.photoToneMapping] = v.photoToneMapping.name
+        p[Keys.dynamicRangeLocal] = v.dynamicRangeLocal
+        p[Keys.photoToneMapping] = if (v.dynamicRangeLocal) PhotoToneMapping.Local.name else PhotoToneMapping.Adaptive.name
         p[Keys.localToneShadowsEv] = v.localToneShadowsEv
         p[Keys.localToneHighlightsEv] = v.localToneTuning.highlightsEv
         p[Keys.localToneSigma] = v.localToneTuning.sigma
@@ -1096,6 +1096,7 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         val autoKeyExposure = stringPreferencesKey("auto_key_exposure")
         val videoAutoKeyExposure = stringPreferencesKey("video_auto_key_exposure")
         val photoToneMapping = stringPreferencesKey("photo_tone_mapping")
+        val dynamicRangeLocal = booleanPreferencesKey("dynamic_range_local")
         val localToneShadowsEv = floatPreferencesKey("local_tone_shadows_ev")
         val localToneHighlightsEv = floatPreferencesKey("local_tone_highlights_ev")
         val localToneSigma = floatPreferencesKey("local_tone_sigma")

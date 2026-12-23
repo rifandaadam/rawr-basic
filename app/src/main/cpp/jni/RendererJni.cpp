@@ -83,11 +83,8 @@ std::shared_ptr<Session> get(jlong id) {
 // the stored key when the camera metered, else from this DNG's own meter.
 // No override keeps the captured adaptive tone exactly.
 void resolveAdaptiveTone(Session& s, rawrcam::renderer::RenderOptions& o) {
-    // Local tone mapping replaces the adaptive curve, as at capture.
-    if (rawr::local_tone::fusionActive(o.context.tonemapParams.localTone.shadowsEv)) {
-        o.context.tonemapParams.adaptiveTone = {};
-        return;
-    }
+    // Global (adaptive curve) and Local (exposure fusion) are independent
+    // switches; the fusion no longer suppresses the adaptive curve.
     if (o.adaptiveToneMode.empty()) return;
     const auto mode = rawrcam::color::autoKeyModeFromName(o.adaptiveToneMode);
     if (!mode) throw std::runtime_error("Unsupported shadow lift mode");

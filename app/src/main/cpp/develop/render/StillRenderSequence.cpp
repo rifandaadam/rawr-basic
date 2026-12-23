@@ -153,6 +153,41 @@ void closeSpareTimings(RenderCommandSession& commands) {
     for (uint32_t i : {12u, 13u, 14u, 15u})
         vkCmdWriteTimestamp(commands.command(), VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, commands.timingPool(), i);
 }
+// Adaptive scene-key tone curve: applied in place on the scene-linear images
+// BEFORE the local fusion, so its scene-measured anchors act on the image the
+// meter saw. Downstream stages (film/tonemap/gainmap) no longer apply it.
+void recordAdaptiveTone(RenderResources& resources, RenderCommandSession& commands, const RenderedStillContext& rendered,
+                        const RenderResources::Diagnostic& emit) {
+    const auto& at = rendered.tonemapParams.adaptiveTone;
+    if (!(at.liftEv > 0.0f) || rendered.tonemapParams.renderTransform == tonemap::RenderTransform::Log) return;
+    resources.ensureAdaptiveTone();
+    VkMemoryBarrier written{};
+    written.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    written.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    written.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(commands.command(), VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+                         1, &written, 0, nullptr, 0, nullptr);
+    rawr::adaptive_tone::RecordInfo info{};
+    info.commandBuffer = commands.command();
+    info.width = rendered.width;
+    info.height = rendered.height;
+    const VkImage hdr = resources.postDemosaic().outputImage(), sdr = resources.postDemosaic().sdrOutputImage();
+    info.targets[0] = {hdr, resources.postDemosaic().outputView()};
+    info.targetCount = 1;
+    if (sdr != VK_NULL_HANDLE && sdr != hdr) {
+        info.targets[1] = {sdr, resources.postDemosaic().sdrOutputView()};
+        info.targetCount = 2;
+    }
+    info.cameraToWorking = rendered.cameraToWorkingColumnMajor;
+    info.aePostGain = rendered.tonemapParams.aePostGain;
+    info.liftEv = at.liftEv;
+    info.keyEv = at.keyEv;
+    info.highlightEv = at.highlightEv;
+    const bool recorded = resources.adaptiveTone().record(info);
+    emit("ADAPTIVE_TONE requestId=" + std::to_string(rendered.requestId) + " liftEv=" + std::to_string(at.liftEv) +
+         " targets=" + std::to_string(info.targetCount) + " recorded=" + (recorded ? "1" : "0"));
+}
+
 // Local tone mapping (exposure fusion): a regional gain applied in
 // place to the scene-linear images every later stage reads (tone/film read
 // the SDR image, the gain map's HDR tap the post-demosaic output), measured
@@ -319,16 +354,9 @@ GainmapRecording recordGainmapAndReadback(RenderResources& resources, RenderComm
         gri.params = rendered.gainmapParams;
         gri.params.writeHdrChromaticity =
             resources.gainmapStorageHeight() == 2u * resources.outputView().gainmapHeight;
-        // The SDR base carries the adaptive tone lift (tonemap or film
-        // exposure stage); give the HDR tap the same luminance gain. Both
-        // stages evaluate the curve at Y * aePostGain of the unexposed input.
-        const auto& adaptive = rendered.tonemapParams.adaptiveTone;
-        if (rendered.filmEnabled || rendered.tonemapParams.renderTransform != tonemap::RenderTransform::Log) {
-            gri.params.adaptiveTone[0] = adaptive.liftEv;
-            gri.params.adaptiveTone[1] = adaptive.keyEv;
-            gri.params.adaptiveTone[2] = adaptive.highlightEv;
-            gri.params.adaptiveToneLumaScale = rendered.tonemapParams.aePostGain / gri.params.hdrExposure;
-        }
+        // The adaptive tone curve now runs before the fusion on the HDR image
+        // itself (recordAdaptiveTone), so the gain map's HDR tap already carries
+        // it. Its own curve stays identity: applying it again would double-lift.
         // The SDR base also carries the Grade sliders (before the render);
         // grade the tap the same way so HDR displays keep them (Highlights-
         // would otherwise be undone). The engine knows its grade space.
@@ -505,6 +533,7 @@ RenderedStillCompletion executeStillRender(RenderResources& resources, RenderCom
                     resources.postDemosaic().outputView(), resources.postDemosaic().sdrOutputView());
             }
             closeSpareTimings(commands);
+            recordAdaptiveTone(resources, commands, rendered, emit);
             recordLocalTone(resources, commands, rendered, emit);
             recordLocalContrast(resources, commands, rendered, emit);
         } else if (commands.timingPool()) {

@@ -1,0 +1,36 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Adaptive scene-key tone curve applied in place on the scene-linear image,
+// before the exposure fusion. Mirrors tonemap.comp's pre-fusion application:
+//   work = cameraToWorking * rgb
+//   baselineY = luma(work) * exp2(aePostGainEV)
+//   rgb *= rawrAdaptiveToneGain(baselineY, p)
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(push_constant) uniform AtPush {
+    vec4 size;       // width, height, targetCount, unused
+    vec4 m0;         // cameraToWorking column 0 (x renderGain)
+    vec4 m1;         // column 1
+    vec4 m2;         // column 2
+    vec4 curve;      // liftEv, keyEv, highlightEv, aePostGain
+} pc;
+layout(binding = 0, rgba16f) uniform image2D target;
+layout(binding = 1, rgba16f) uniform image2D secondTarget;
+#include "adaptive_tone.glsl"
+
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= int(pc.size.x) || q.y >= int(pc.size.y)) return;
+    const mat3 cameraToWorking = mat3(pc.m0.xyz, pc.m1.xyz, pc.m2.xyz);
+    const vec4 px = imageLoad(target, q);
+    const vec3 work = cameraToWorking * px.rgb;
+    const float baselineY = dot(vec3(0.2722287168, 0.6740817658, 0.0536895174), work) * exp2(pc.curve.w);
+    const float gain = rawrAdaptiveToneGain(baselineY, pc.curve.xyz);
+    imageStore(target, q, vec4(px.rgb * gain, px.a));
+    if (pc.size.z > 1.5) {
+        const vec4 p2 = imageLoad(secondTarget, q);
+        const vec3 work2 = cameraToWorking * p2.rgb;
+        const float baselineY2 = dot(vec3(0.2722287168, 0.6740817658, 0.0536895174), work2) * exp2(pc.curve.w);
+        const float gain2 = rawrAdaptiveToneGain(baselineY2, pc.curve.xyz);
+        imageStore(secondTarget, q, vec4(p2.rgb * gain2, p2.a));
+    }
+}

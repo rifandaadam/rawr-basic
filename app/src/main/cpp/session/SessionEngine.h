@@ -224,10 +224,11 @@ class SessionEngine {
     }
     // A default noise (unknown model) applies no limit.
     void applyAutoKey(tonemap::TonemapParams& tone, const rawr::local_tone::LiftNoise& noise = {}) const {
+        // Global (adaptive scene-key curve) and Local (exposure fusion) are independent
+        // switches: the fusion no longer suppresses the global curve, so both can run.
         tone.localTone = localToneFor(tone, noise);
-        const bool local = tone.localTone.shadowsEv > 0.0f;
         std::lock_guard<std::mutex> lock(autoKeyMutex_);
-        tone.adaptiveTone = local || autoKeyMode() == rawrcam::color::AutoKeyMode::Off ||
+        tone.adaptiveTone = autoKeyMode() == rawrcam::color::AutoKeyMode::Off ||
                                     sceneReferredRender_.load(std::memory_order_relaxed) ||
                                     tone.renderTransform == tonemap::RenderTransform::Log
                                 ? tonemap::AdaptiveToneParams{}

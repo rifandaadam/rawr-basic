@@ -748,16 +748,14 @@ internal fun LookSheetPanel(
 
 private const val LOOK_SHEET_LOOKS = "LOOKS"
 private const val LOOK_SHEET_ADV = "ADV"
-private const val LOOK_SHEET_RANGE = "RANGE"
+private const val LOOK_SHEET_RANGE = "TONEMAP"
 
-private const val RANGE_TAB_DYNAMIC = "DYNAMIC RANGE"
-private const val RANGE_TAB_LOCAL = "LOCAL CONTRAST"
+private const val RANGE_TAB_GLOBAL = "GLOBAL TONEMAP"
+private const val RANGE_TAB_LOCAL = "LOCAL TONEMAP"
+private const val RANGE_TAB_CONTRAST = "LOCAL CONTRAST"
 
-/**
- * The photo Dynamic Range choices as one row: Off, Low, Medium, High (= AutoKeyExposure Off/Natural/Medium/Strong).
- * Picking Low/Medium/High turns Global on at that strength; Off disables Dynamic Range.
- */
-private val RangeDynamicChips: List<Pair<String, com.rawr.camera.settings.model.AutoKeyExposure>> = listOf(
+/** Global tonemap choices: Off, Low, Medium, High (= AutoKeyExposure Off/Natural/Medium/Strong). */
+private val GlobalToneChips: List<Pair<String, com.rawr.camera.settings.model.AutoKeyExposure>> = listOf(
     "Off" to com.rawr.camera.settings.model.AutoKeyExposure.Off,
     "Low" to com.rawr.camera.settings.model.AutoKeyExposure.Natural,
     "Medium" to com.rawr.camera.settings.model.AutoKeyExposure.Medium,
@@ -765,15 +763,16 @@ private val RangeDynamicChips: List<Pair<String, com.rawr.camera.settings.model.
 )
 
 /**
- * The RANGE tab, split in two sub-tabs: DYNAMIC RANGE (Off / Low / Medium / High) and LOCAL CONTRAST (the vkdt
- * guided-filter clarity: Detail / Radius / Thresh / Edges; detail 0 = off), both live on the viewfinder.
+ * The RANGE tab, split in three sub-tabs: GLOBAL TONEMAP (Off / Low / Medium / High = the adaptive scene-key
+ * curve), LOCAL TONEMAP (exposure fusion: Off / On + strength) and LOCAL CONTRAST (vkdt guided clarity:
+ * Detail / Radius / Thresh / Edges). Global and Local are independent switches and can both be on.
  */
 @Composable
 private fun RangeSheetCard(quick: ViewfinderQuickState, onQuickEvent: (CaptureQuickEvent) -> Unit, gap: Dp) {
     val tuning = quick.localToneTuning
     val haptics = LocalCaptureHaptics.current
     val showHelp = rememberControlHelp()
-    var rangeTab by remember { mutableStateOf(RANGE_TAB_DYNAMIC) }
+    var rangeTab by remember { mutableStateOf(RANGE_TAB_GLOBAL) }
     Column(verticalArrangement = Arrangement.spacedBy(gap)) {
         BoxWithConstraints(
             Modifier
@@ -792,13 +791,16 @@ private fun RangeSheetCard(quick: ViewfinderQuickState, onQuickEvent: (CaptureQu
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    items(listOf(RANGE_TAB_DYNAMIC, RANGE_TAB_LOCAL), key = { it }) { t ->
+                    items(listOf(RANGE_TAB_GLOBAL, RANGE_TAB_LOCAL, RANGE_TAB_CONTRAST), key = { it }) { t ->
                         LookSheetChip(
                             t,
                             active = t == rangeTab,
                             tag = "look_sheet_range_subtab:$t",
-                            help = if (t == RANGE_TAB_DYNAMIC) "Dynamic Range: fits a high-contrast scene by brightening shadows; the raw is untouched."
-                            else "Local contrast: vkdt guided-filter clarity; sharpens texture and leaves edges alone.",
+                            help = when (t) {
+                                RANGE_TAB_GLOBAL -> "Global tonemap: one adaptive curve for the whole image (Off / Low / Medium / High); the raw is untouched."
+                                RANGE_TAB_LOCAL -> "Local tonemap: region-by-region exposure fusion; shadows are brightened locally."
+                                else -> "Local contrast: vkdt guided-filter clarity; sharpens texture and leaves edges alone."
+                            },
                             onHelp = showHelp
                         ) {
                             haptics.selection()
@@ -806,7 +808,8 @@ private fun RangeSheetCard(quick: ViewfinderQuickState, onQuickEvent: (CaptureQu
                         }
                     }
                 }
-                if (rangeTab == RANGE_TAB_DYNAMIC) {
+                if (rangeTab == RANGE_TAB_GLOBAL) {
+                    // Global tonemap: Off / Low / Medium / High (AutoKeyExposure).
                     LazyRow(
                         Modifier
                             .fillMaxWidth()
@@ -814,17 +817,143 @@ private fun RangeSheetCard(quick: ViewfinderQuickState, onQuickEvent: (CaptureQu
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(gap)
                     ) {
-                        items(RangeDynamicChips.size, key = { "dr_${RangeDynamicChips[it].second.name}" }) { i ->
-                            val (label, strength) = RangeDynamicChips[i]
+                        items(GlobalToneChips.size, key = { "gt_${GlobalToneChips[it].second.name}" }) { i ->
+                            val (label, strength) = GlobalToneChips[i]
                             LookSheetChip(
                                 label,
                                 active = strength == quick.dynamicRangeStrength,
-                                tag = "look_sheet_range_dr_${strength.name}",
-                                help = "Dynamic Range ${label.lowercase()}: ${strength.summary.lowercase()}.",
+                                tag = "look_sheet_range_global_${strength.name}",
+                                help = "Global tonemap ${label.lowercase()}: ${strength.summary.lowercase()}.",
                                 onHelp = showHelp
                             ) {
                                 haptics.selection()
                                 onQuickEvent(CaptureQuickEvent.SetDynamicRangeStrength(strength))
+                            }
+                        }
+                    }
+                } else if (rangeTab == RANGE_TAB_LOCAL) {
+                    // Local tonemap: Off / On, plus Strength when On (exposure fusion shadows EV).
+                    LazyRow(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(StripDimens.ParamRowHeight),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(gap)
+                    ) {
+                        item(key = "lt_off") {
+                            LookSheetChip(
+                                "Off",
+                                active = !quick.dynamicRangeLocal,
+                                tag = "look_sheet_range_local_off",
+                                help = "Local tonemap off: no region-by-region exposure fusion.",
+                                onHelp = showHelp
+                            ) {
+                                haptics.selection()
+                                onQuickEvent(CaptureQuickEvent.SetDynamicRangeLocal(false))
+                            }
+                        }
+                        item(key = "lt_on") {
+                            LookSheetChip(
+                                "On",
+                                active = quick.dynamicRangeLocal,
+                                tag = "look_sheet_range_local_on",
+                                help = "Local tonemap on: region-by-region exposure fusion brightens shadows locally.",
+                                onHelp = showHelp
+                            ) {
+                                haptics.selection()
+                                onQuickEvent(CaptureQuickEvent.SetDynamicRangeLocal(true))
+                            }
+                        }
+                        if (quick.dynamicRangeLocal) {
+                            item(key = "lt_strength") {
+                                StripNumericItem(
+                                    key = "local_tone_shadows_ev",
+                                    shortLabel = "STRENGTH",
+                                    value = quick.localToneShadowsEv,
+                                    display = formatLocalContrast(quick.localToneShadowsEv, 1) + " EV",
+                                    isDefault = quick.localToneShadowsEv == com.rawr.camera.settings.model.LocalToneLimits.DEFAULT_SHADOWS_EV,
+                                    defaultValue = com.rawr.camera.settings.model.LocalToneLimits.DEFAULT_SHADOWS_EV,
+                                    min = com.rawr.camera.settings.model.LocalToneLimits.MIN_SHADOWS_EV,
+                                    max = com.rawr.camera.settings.model.LocalToneLimits.MAX_SHADOWS_EV,
+                                    step = 0.1f,
+                                    decimals = 1,
+                                    modifier = Modifier.width(widths[0]),
+                                    testTag = CaptureTestTags.tonemapParam("local_tone_shadows_ev"),
+                                    help = "Local tonemap strength: how far dark regions may be brightened. Lowered automatically when the frame is too noisy for it.",
+                                    onScrub = { onQuickEvent(CaptureQuickEvent.SetLocalToneShadowsEv(it)) },
+                                    onReset = { onQuickEvent(CaptureQuickEvent.SetLocalToneShadowsEv(
+                                        com.rawr.camera.settings.model.LocalToneLimits.DEFAULT_SHADOWS_EV)) }
+                                )
+                            }
+                            item(key = "lt_highlights") {
+                                StripNumericItem(
+                                    key = "local_tone_highlights",
+                                    shortLabel = "HIGHLIGHT",
+                                    value = tuning.highlightsEv,
+                                    display = formatLocalContrast(tuning.highlightsEv, 1) + " EV",
+                                    isDefault = tuning.highlightsEv == 2f,
+                                    defaultValue = 2f,
+                                    min = 0.5f,
+                                    max = 2f,
+                                    step = 0.1f,
+                                    decimals = 1,
+                                    modifier = Modifier.width(widths[1]),
+                                    testTag = CaptureTestTags.tonemapParam("local_tone_highlights"),
+                                    help = "Highlight protection: uses a darker exposure for bright areas. Higher: stronger highlight reduction.",
+                                    onScrub = { onQuickEvent(CaptureQuickEvent.SetLocalToneTuning(tuning.copy(highlightsEv = it))) },
+                                    onReset = { onQuickEvent(CaptureQuickEvent.SetLocalToneTuning(tuning.copy(highlightsEv = 2f))) }
+                                )
+                            }
+                            item(key = "lt_selectivity") {
+                                StripNumericItem(
+                                    key = "local_tone_selectivity",
+                                    shortLabel = "SELECTIV",
+                                    value = tuning.sigma,
+                                    display = formatLocalContrast(tuning.sigma, 1),
+                                    isDefault = tuning.sigma == 5f,
+                                    defaultValue = 5f,
+                                    min = 3f,
+                                    max = 5f,
+                                    step = 0.1f,
+                                    decimals = 1,
+                                    modifier = Modifier.width(widths[2]),
+                                    testTag = CaptureTestTags.tonemapParam("local_tone_selectivity"),
+                                    help = "Exposure selectivity: higher gives stronger separation of shadows and highlights; lower is gentler blending.",
+                                    onScrub = { onQuickEvent(CaptureQuickEvent.SetLocalToneTuning(tuning.copy(sigma = it))) },
+                                    onReset = { onQuickEvent(CaptureQuickEvent.SetLocalToneTuning(tuning.copy(sigma = 5f))) }
+                                )
+                            }
+                            item(key = "lt_scale") {
+                                StripNumericItem(
+                                    key = "local_tone_scale",
+                                    shortLabel = "SCALE",
+                                    value = (tuning.coarsestMip - 5).toFloat(),
+                                    display = formatLocalContrast((tuning.coarsestMip - 5).toFloat(), 0),
+                                    isDefault = tuning.coarsestMip == 6,
+                                    defaultValue = 1f,
+                                    min = 1f,
+                                    max = 3f,
+                                    step = 1f,
+                                    decimals = 0,
+                                    modifier = Modifier.width(widths[3]),
+                                    testTag = CaptureTestTags.tonemapParam("local_tone_scale"),
+                                    help = "Blend scale: higher blends brightness across larger areas and changes local contrast.",
+                                    onScrub = { onQuickEvent(CaptureQuickEvent.SetLocalToneTuning(tuning.copy(coarsestMip = it.toInt() + 5))) },
+                                    onReset = { onQuickEvent(CaptureQuickEvent.SetLocalToneTuning(tuning.copy(coarsestMip = 6))) }
+                                )
+                            }
+                            item(key = "lt_boost") {
+                                LookSheetChip(
+                                    "Boost",
+                                    active = tuning.boostLocalContrast,
+                                    tag = "look_sheet_range_local_boost",
+                                    help = "Local contrast boost: weights the fusion's Laplacians by their magnitude for more local contrast.",
+                                    onHelp = showHelp
+                                ) {
+                                    haptics.selection()
+                                    onQuickEvent(CaptureQuickEvent.SetLocalToneTuning(
+                                        tuning.copy(boostLocalContrast = !tuning.boostLocalContrast)))
+                                }
                             }
                         }
                     }

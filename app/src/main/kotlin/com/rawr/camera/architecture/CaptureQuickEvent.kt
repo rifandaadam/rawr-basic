@@ -41,6 +41,12 @@ sealed interface CaptureQuickEvent {
     data class SetDynamicRangeMethod(val method: DynamicRangeMethod) : CaptureQuickEvent
     /** Photo Dynamic Range Global strength (Low / Medium / Strong = AutoKeyExposure). */
     data class SetDynamicRangeStrength(val strength: com.rawr.camera.settings.model.AutoKeyExposure) : CaptureQuickEvent
+    /** Photo Dynamic Range local switch (exposure fusion), independent from the global curve. */
+    data class SetDynamicRangeLocal(val enabled: Boolean) : CaptureQuickEvent
+    /** Local tonemapping strength: how far shadows may be brightened (EV), 1..3. */
+    data class SetLocalToneShadowsEv(val shadowsEv: Float) : CaptureQuickEvent
+    /** Local tonemapping (exposure fusion) tuning: highlights, sigma, blend scale, contrast boost. */
+    data class SetLocalToneTuning(val tuning: LocalToneTuning) : CaptureQuickEvent
     /** vkdt local contrast (guided-filter clarity): the tuning this changes rides in LocalToneTuning. */
     data class SetLocalContrastTuning(val tuning: LocalToneTuning) : CaptureQuickEvent
 }

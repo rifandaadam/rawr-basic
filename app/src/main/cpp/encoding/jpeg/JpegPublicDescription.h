@@ -72,6 +72,15 @@ inline ToneParameters toneParametersFrom(const tonemap::TonemapParams& tone,
     out.adaptiveLiftEv = tone.adaptiveTone.liftEv;
     out.adaptiveKeyEv = tone.adaptiveTone.keyEv;
     out.adaptiveHighlightEv = tone.adaptiveTone.highlightEv;
+    out.localToneShadowsEv = tone.localTone.shadowsEv;
+    out.localToneHighlightsEv = tone.localTone.highlightsEv;
+    out.localToneSigma = tone.localTone.sigma;
+    out.localToneCoarsestMip = tone.localTone.coarsestMip;
+    out.localToneBoost = tone.localTone.boostLocalContrast != 0;
+    out.localContrastDetail = tone.localTone.localContrastDetail;
+    out.localContrastRadius = tone.localTone.localContrastRadius;
+    out.localContrastEdges = tone.localTone.localContrastEdges;
+    out.localContrastThrs = tone.localTone.localContrastThrs;
     if (tonemap_integration::isAgxProfile(profile)) out.agxControls = formatAgxControls(tone.agx, "- ");
     return out;
 }
@@ -103,7 +112,7 @@ inline std::string buildPublicDescription(const develop::DevelopSettings& develo
             << std::setprecision(2);
     }
     const ToneParameters described = toneParametersFrom(tone, develop.colorRenderProfile);
-    out << '\n' << formatAdaptiveTone(described) << '\n';
+    out << '\n' << formatAdaptiveTone(described) << '\n' << formatLocalTone(described) << '\n';
     if (filmRendered)
         out << (filmDescription.empty() ? std::string("Film simulation") : filmDescription) << '\n';
     else

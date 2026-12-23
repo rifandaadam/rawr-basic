@@ -10,6 +10,7 @@
 #include "develop/render/RenderedStillTypes.h"
 #include "develop/render/DcpRenderStage.h"
 #include "capture_sharpening/CaptureSharpening.h"
+#include "adaptive_tone/AdaptiveTone.h"
 #include "local_contrast/LocalContrast.h"
 #include "local_tone/ExposureFusion.h"
 #include "post_demosaic/PostDemosaicProcessor.h"
@@ -41,6 +42,7 @@ class RenderResources final {
     spektrafilm_native::SpektraFilm& film() { return *film_; }
     rawr::local_tone::ExposureFusionProcessor& localTone() { return *localTone_; }
     rawr::local_contrast::LocalContrastProcessor& localContrast() { return *localContrast_; }
+    rawr::adaptive_tone::AdaptiveToneProcessor& adaptiveTone() { return *adaptiveTone_; }
     rawr::capsharp::CaptureSharpening& captureSharpening() { return *captureSharpening_; }
     gainmap::GainmapCompute& gainmap() { return *gainmap_; }
     RenderImageView output() const noexcept { return {output_.image, output_.view}; }
@@ -58,6 +60,7 @@ class RenderResources final {
 
     void ensureLocalTone();
     void ensureLocalContrast();
+    void ensureAdaptiveTone();
     DcpRenderStage& dcpStage() {
         if (!dcpStage_) dcpStage_ = std::make_unique<DcpRenderStage>(physicalDevice_, device_);
         return *dcpStage_;
@@ -118,6 +121,9 @@ class RenderResources final {
     // vkdt local contrast (guided-filter clarity), rebuilt on a device change.
     std::unique_ptr<rawr::local_contrast::LocalContrastProcessor> localContrast_;
     VkDevice localContrastDevice_ = VK_NULL_HANDLE;
+    // Adaptive scene-key tone curve, applied scene-linear before the fusion.
+    std::unique_ptr<rawr::adaptive_tone::AdaptiveToneProcessor> adaptiveTone_;
+    VkDevice adaptiveToneDevice_ = VK_NULL_HANDLE;
     // Pipelines persist like local tone; the scratch is pixel memory and is
     // released with the other per-capture pixels.
     std::unique_ptr<rawr::capsharp::CaptureSharpening> captureSharpening_;

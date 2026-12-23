@@ -299,24 +299,33 @@ enum class PhotoToneMapping { Adaptive, Local }
 /**
  * Dynamic Range as the UI presents it (Image > Rendering > Dynamic Range,
  * Renderer > Render): fitting the scene's range before Tone Mapping.
- * Off and Global are the adaptive curve's strength (Off / the rest).
+ * Global (adaptive scene-key curve) and Local (exposure fusion) are independent
+ * toggles now; this enum is the combined view and legacy/recipe spelling.
  */
 enum class DynamicRangeMethod(val label: String, val summary: String) {
     Off("Off", "No shadow brightening: the image as exposed"),
     Global("Global", "One curve for the whole image"),
-    Local("Local", "Region by region (exposure fusion): keeps local contrast")
+    Local("Local", "Region by region (exposure fusion): keeps local contrast"),
+    Both("Both", "Global curve and local exposure fusion together")
 }
 
-// Keep the experimental implementation and recipe support, but hide its controls.
-const val LOCAL_TONE_CONTROLS_VISIBLE = false
+// Local tone controls can be shown again now that Local is independent from Global.
+const val LOCAL_TONE_CONTROLS_VISIBLE = true
 val visibleDynamicRangeMethods: List<DynamicRangeMethod> = DynamicRangeMethod.entries.filter {
     LOCAL_TONE_CONTROLS_VISIBLE || it != DynamicRangeMethod.Local
 }
 
+/** Global toggle: the adaptive curve runs when autoKeyExposure is not Off. */
+fun SettingsValues.globalDynamicRangeOn(): Boolean = autoKeyExposure != AutoKeyExposure.Off
+
+/** Local toggle: exposure fusion runs when the Local switch is on. */
+fun SettingsValues.localDynamicRangeOn(): Boolean = dynamicRangeLocal
+
 fun SettingsValues.photoDynamicRange(): DynamicRangeMethod = when {
-    photoToneMapping == PhotoToneMapping.Local -> DynamicRangeMethod.Local
-    autoKeyExposure == AutoKeyExposure.Off -> DynamicRangeMethod.Off
-    else -> DynamicRangeMethod.Global
+    localDynamicRangeOn() && globalDynamicRangeOn() -> DynamicRangeMethod.Both
+    localDynamicRangeOn() -> DynamicRangeMethod.Local
+    globalDynamicRangeOn() -> DynamicRangeMethod.Global
+    else -> DynamicRangeMethod.Off
 }
 
 fun SettingsValues.videoDynamicRange(): DynamicRangeMethod =
@@ -681,8 +690,8 @@ data class SettingsValues(
     val autoKeyExposure: AutoKeyExposure = AutoKeyExposure.Medium,
     /** Adaptive shadow-lift strength for video (always adaptive). */
     val videoAutoKeyExposure: AutoKeyExposure = AutoKeyExposure.Medium,
-    /** Photo tone mapping (JPEG/viewfinder only; video always Adaptive). */
-    val photoToneMapping: PhotoToneMapping = PhotoToneMapping.Adaptive,
+    /** Photo Dynamic Range local switch (exposure fusion); independent from the global curve. */
+    val dynamicRangeLocal: Boolean = false,
     /** Local tone mapping: how far shadows may be brightened (EV), noise-limited natively. */
     val localToneShadowsEv: Float = LocalToneLimits.DEFAULT_SHADOWS_EV,
     val localToneTuning: LocalToneTuning = LocalToneTuning(),

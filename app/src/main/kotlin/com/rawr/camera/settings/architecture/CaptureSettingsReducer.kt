@@ -48,7 +48,9 @@ internal fun reduceCaptureSettings(
     is SetLocalTone -> {
         state.withValues(
             state.values.copy(
-                photoToneMapping = action.mode ?: state.values.photoToneMapping,
+                dynamicRangeLocal = action.local
+                    ?: action.mode?.let { it == PhotoToneMapping.Local }
+                    ?: state.values.dynamicRangeLocal,
                 localToneShadowsEv = action.shadowsEv?.let(LocalToneLimits::shadowsEv) ?: state.values.localToneShadowsEv,
                 localToneTuning = action.tuning?.sanitized() ?: state.values.localToneTuning
             )

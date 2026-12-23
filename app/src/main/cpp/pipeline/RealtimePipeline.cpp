@@ -166,7 +166,7 @@ void RealtimePipeline::createFrameProcessor() {
         [this](const std::string& line) {
             if (audit_) audit_(line);
         },
-        localTone_.get(), localContrast_.get());
+        localTone_.get(), localContrast_.get(), adaptiveTone_.get());
     frameProcessor_->setFilmCompareSource([this] {
         auto compare = look_.acquireCompare();
         return RawDevelopRecorder::FilmCompare{std::move(compare.engine), compare.look, compare.mode};
@@ -284,6 +284,15 @@ bool RealtimePipeline::configureGeometry(uint64_t generation, uint32_t width, ui
         } catch (const std::exception& e) {
             localContrast_.reset();  // The viewfinder runs without local contrast.
             SESSION_LOGI("LOCAL_CONTRAST_PREVIEW_UNAVAILABLE %s", e.what());
+        }
+        try {
+            adaptiveTone_ = std::make_unique<rawr::adaptive_tone::AdaptiveToneProcessor>(
+                rawr::vk::GpuContext{vulkanContext_.physicalDevice(), vulkanContext_.device(),
+                                     vulkanContext_.queueFamily()},
+                imaging::kRealtimeFramesInFlight);
+        } catch (const std::exception& e) {
+            adaptiveTone_.reset();  // The viewfinder runs without the adaptive curve pre-pass.
+            SESSION_LOGI("ADAPTIVE_TONE_PREVIEW_UNAVAILABLE %s", e.what());
         }
         SESSION_LOGI("RAW_PREVIEW_HIGHLIGHT_PREDICATE conditionalRendering=%d",
                      rawCreate.conditionalRendering ? 1 : 0);
@@ -440,6 +449,7 @@ void RealtimePipeline::destroyCameraResources(bool preserveHqStill, bool teardow
     frameProcessor_.reset();
     localContrast_.reset();
     localTone_.reset();
+    adaptiveTone_.reset();
     swapchainRenderer_.clearFrameSources();
     rawIntegrityProbe_.reset();
     pipelineDiagnostics_.reset();

@@ -296,59 +296,46 @@ internal fun RendererControls(stage: RendererStage, v: SettingsValues, dispatch:
                     tone(ImageToneNumericParameter.WbTemperature);tone(ImageToneNumericParameter.WbTint)
                 }
                 EditorSection("Dynamic range") {
-                // Dynamic Range, as the camera's: local (exposure fusion), the global
-                // curve or off. It runs before the Tone Mapping below (RAWR, AgX, film).
+                // Global (adaptive scene-key curve) and Local (exposure fusion) are
+                // independent switches; both can be on. They run before the Tone
+                // Mapping below (RAWR, AgX, film).
                 val shadows = RendererRecipe.localToneShadows(job.draft)
                 val lift = RendererRecipe.adaptiveToneMode(job.draft)  // null: older capture, "as captured"
-                val method = when {
-                    shadows > 0f -> DynamicRangeMethod.Local
-                    lift == AutoKeyExposure.Off -> DynamicRangeMethod.Off
-                    else -> DynamicRangeMethod.Global
+                val globalOn = lift != AutoKeyExposure.Off
+                val localOn = shadows > 0f
+                EditorToggle("Global tonemap", globalOn) {
+                    if (it) {
+                        if (lift == AutoKeyExposure.Off || lift == null) shadowLift(AutoKeyExposure.Medium)
+                    } else shadowLift(AutoKeyExposure.Off)
                 }
-                // Preserve historical local recipes without exposing experimental controls.
-                val methodLabel = if (method == DynamicRangeMethod.Local && !LOCAL_TONE_CONTROLS_VISIBLE)
-                    "As captured" else method.label
-                EditorChoice("Dynamic Range", methodLabel, visibleDynamicRangeMethods.map { it.label }) {
-                    when (visibleDynamicRangeMethods[it]) {
-                        DynamicRangeMethod.Local -> localTone(LocalToneLimits.DEFAULT_SHADOWS_EV)
-                        DynamicRangeMethod.Global -> {
-                            localTone(0f)
-                            if (lift == AutoKeyExposure.Off) shadowLift(AutoKeyExposure.Medium)
-                        }
-                        DynamicRangeMethod.Off -> {
-                            localTone(0f)
-                            shadowLift(AutoKeyExposure.Off)
-                        }
+                if (globalOn) EditorNested {
+                    EditorChoice("Strength", lift?.label ?: "As captured", globalDynamicRangeStrengths.map { it.label }) {
+                        shadowLift(globalDynamicRangeStrengths[it])
                     }
                 }
-                when (method) {
-                    DynamicRangeMethod.Local -> if (LOCAL_TONE_CONTROLS_VISIBLE) EditorNested {
-                        EditorNumber("Strength", shadows, LocalToneLimits.MIN_SHADOWS_EV, LocalToneLimits.MAX_SHADOWS_EV,
-                            .1f, LocalToneLimits.DEFAULT_SHADOWS_EV) { localTone(it) }
-                        val tuning = v.localToneTuning
-                        EditorNumber("Highlight protection (EV)", tuning.highlightsEv, .5f, 2f, .1f, 2f) {
-                            send(SetLocalTone(tuning = tuning.copy(highlightsEv = it)))
-                        }
-                        EditorNumber("Exposure selectivity", tuning.sigma, 3f, 5f, .1f, 5f) {
-                            send(SetLocalTone(tuning = tuning.copy(sigma = it)))
-                        }
-                        EditorNumber("Blend scale", (tuning.coarsestMip - 5).toFloat(), 1f, 3f, 1f, 1f) {
-                            send(SetLocalTone(tuning = tuning.copy(coarsestMip = it.toInt() + 5)))
-                        }
-                        EditorToggle("Local contrast boost", tuning.boostLocalContrast) {
-                            send(SetLocalTone(tuning = tuning.copy(boostLocalContrast = it)))
-                        }
-                        TextButton(onClick = {
-                            localTone(LocalToneLimits.DEFAULT_SHADOWS_EV)
-                            send(SetLocalTone(tuning = LocalToneTuning()))
-                        }) { Text("Reset local tone") }
+                EditorToggle("Local tonemap", localOn) {
+                    if (it) localTone(LocalToneLimits.DEFAULT_SHADOWS_EV) else localTone(0f)
+                }
+                if (localOn) EditorNested {
+                    EditorNumber("Strength", shadows, LocalToneLimits.MIN_SHADOWS_EV, LocalToneLimits.MAX_SHADOWS_EV,
+                        .1f, LocalToneLimits.DEFAULT_SHADOWS_EV) { localTone(it) }
+                    val tuning = v.localToneTuning
+                    EditorNumber("Highlight protection (EV)", tuning.highlightsEv, .5f, 2f, .1f, 2f) {
+                        send(SetLocalTone(tuning = tuning.copy(highlightsEv = it)))
                     }
-                    DynamicRangeMethod.Global -> EditorNested {
-                        EditorChoice("Strength", lift?.label ?: "As captured", globalDynamicRangeStrengths.map { it.label }) {
-                            shadowLift(globalDynamicRangeStrengths[it])
-                        }
+                    EditorNumber("Exposure selectivity", tuning.sigma, 3f, 5f, .1f, 5f) {
+                        send(SetLocalTone(tuning = tuning.copy(sigma = it)))
                     }
-                    DynamicRangeMethod.Off -> Unit
+                    EditorNumber("Blend scale", (tuning.coarsestMip - 5).toFloat(), 1f, 3f, 1f, 1f) {
+                        send(SetLocalTone(tuning = tuning.copy(coarsestMip = it.toInt() + 5)))
+                    }
+                    EditorToggle("Local contrast boost", tuning.boostLocalContrast) {
+                        send(SetLocalTone(tuning = tuning.copy(boostLocalContrast = it)))
+                    }
+                    TextButton(onClick = {
+                        localTone(LocalToneLimits.DEFAULT_SHADOWS_EV)
+                        send(SetLocalTone(tuning = LocalToneTuning()))
+                    }) { Text("Reset local tone") }
                 }
                 }
                 EditorSection("Highlight recovery") {
