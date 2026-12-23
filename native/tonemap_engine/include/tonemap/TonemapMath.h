@@ -35,8 +35,8 @@ struct LocalToneParams {
     unsigned boostLocalContrast = 0;
     // vkdt local contrast (guided-filter clarity, local_contrast/LocalContrast.h).
     // Runs on the scene-linear image before the tone curve, like the fusion.
-    // detail 0 = off (the default), so the shorter journal layouts still mean off.
-    float localContrastDetail = 0.0f;  // detail amount (0 = off, 1 = identity at thrs 0)
+    // detail 1 (vkdt's default) is the identity, so the shorter journal layouts still mean off.
+    float localContrastDetail = 1.0f;  // vkdt detail (1 = identity at thrs 0; below 1 smooths, above 1 adds)
     float localContrastRadius = 0.02f; // guided-filter radius, fraction of width
     float localContrastEdges = 0.03f;  // guided-filter epsilon
     float localContrastThrs = 0.0f;    // detail threshold

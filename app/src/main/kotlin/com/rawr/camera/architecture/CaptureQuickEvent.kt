@@ -2,6 +2,8 @@ package com.rawr.camera.architecture
 
 import com.rawr.camera.model.HighlightQuickMode
 import com.rawr.camera.settings.model.CaptureSharpeningLevel
+import com.rawr.camera.settings.model.DynamicRangeMethod
+import com.rawr.camera.settings.model.LocalToneTuning
 import com.rawr.camera.settings.model.RawrMaxShutter
 import com.rawr.camera.settings.model.RawrMetering
 
@@ -35,4 +37,10 @@ sealed interface CaptureQuickEvent {
     data class SetLensBarGrouping(val value: com.rawr.camera.settings.model.LensBarGrouping) :
         CaptureQuickEvent
     data class SetLensBarSize(val value: com.rawr.camera.settings.model.LensBarSize) : CaptureQuickEvent
+    /** Photo Dynamic Range method (Off / Global / Local), as the look sheet's RANGE tab offers it. */
+    data class SetDynamicRangeMethod(val method: DynamicRangeMethod) : CaptureQuickEvent
+    /** Photo Dynamic Range Global strength (Low / Medium / Strong = AutoKeyExposure). */
+    data class SetDynamicRangeStrength(val strength: com.rawr.camera.settings.model.AutoKeyExposure) : CaptureQuickEvent
+    /** vkdt local contrast (guided-filter clarity): the tuning this changes rides in LocalToneTuning. */
+    data class SetLocalContrastTuning(val tuning: LocalToneTuning) : CaptureQuickEvent
 }

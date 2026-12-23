@@ -2,6 +2,8 @@ package com.rawr.camera.model
 
 import com.rawr.camera.settings.model.CaptureSharpeningLevel
 import com.rawr.camera.settings.model.DenoiseConfig
+import com.rawr.camera.settings.model.DynamicRangeMethod
+import com.rawr.camera.settings.model.LocalToneTuning
 import com.rawr.camera.settings.model.RawrMaxShutter
 import com.rawr.camera.settings.model.RawrMetering
 import com.rawr.camera.settings.model.SettingsValues
@@ -10,6 +12,7 @@ import com.rawr.camera.settings.model.activeLensHasOwnMultiframeTuning
 import com.rawr.camera.settings.model.activeLensForcedMergeAlgorithm
 import com.rawr.camera.settings.model.activeLensMergeFrameLimit
 import com.rawr.camera.settings.model.activeMultiframeTuning
+import com.rawr.camera.settings.model.photoDynamicRange
 
 /** Highlight reconstruction as the viewfinder rail presents it: off, or one of the two methods. */
 enum class HighlightQuickMode { Off, Propagation, Opposed }
@@ -64,7 +67,14 @@ data class ViewfinderQuickState(
     val lensBarGrouping: com.rawr.camera.settings.model.LensBarGrouping =
         com.rawr.camera.settings.model.LensBarGrouping.Auto,
     val lensBarSize: com.rawr.camera.settings.model.LensBarSize =
-        com.rawr.camera.settings.model.LensBarSize.Normal
+        com.rawr.camera.settings.model.LensBarSize.Normal,
+    /** Photo Dynamic Range method (Off / Global / Local), the look sheet's RANGE tab. */
+    val dynamicRange: DynamicRangeMethod = DynamicRangeMethod.Off,
+    /** Photo Dynamic Range Global strength (Low / Medium / Strong). */
+    val dynamicRangeStrength: com.rawr.camera.settings.model.AutoKeyExposure =
+        com.rawr.camera.settings.model.AutoKeyExposure.Off,
+    /** vkdt local contrast (guided-filter clarity) tuning; detail 0 = off. */
+    val localToneTuning: LocalToneTuning = LocalToneTuning()
 ) {
     // Rawr 17U fork: LOOK is no longer a viewfinder control (LookSheet.kt), so a saved hidden LOOK does not count.
     val anyVfControlHidden: Boolean get() = !showExposure || !showInfoBar
@@ -114,6 +124,9 @@ internal fun SettingsValues.toViewfinderQuickState(
         showInfoBar = vfShowInfoBar,
         eyeControls = vfEyeControls,
         lensBarGrouping = lensBarGrouping,
-        lensBarSize = lensBarSize
+        lensBarSize = lensBarSize,
+        dynamicRange = photoDynamicRange(),
+        dynamicRangeStrength = autoKeyExposure,
+        localToneTuning = localToneTuning
     )
 }

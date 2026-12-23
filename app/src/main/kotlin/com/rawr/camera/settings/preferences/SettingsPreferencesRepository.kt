@@ -498,7 +498,7 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
             localToneTuning = LocalToneTuning(
                 p[Keys.localToneHighlightsEv] ?: 2f, p[Keys.localToneSigma] ?: 5f,
                 p[Keys.localToneMip] ?: 6, p[Keys.localToneBoost] ?: false,
-                p[Keys.localContrastDetail] ?: 0f, p[Keys.localContrastRadius] ?: 0.02f,
+                p[Keys.localContrastDetail] ?: 1f, p[Keys.localContrastRadius] ?: 0.02f,
                 p[Keys.localContrastEdges] ?: 0.03f, p[Keys.localContrastThrs] ?: 0f
             ).sanitized(),
             maxPostGainId = p[Keys.maxPostGainId] ?: d.maxPostGainId,

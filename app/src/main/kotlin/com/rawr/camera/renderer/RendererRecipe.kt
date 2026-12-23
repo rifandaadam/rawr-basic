@@ -342,7 +342,7 @@ internal object RendererRecipe {
         val tuning = LocalToneTuning(local.optDouble("highlightsEv", 2.0).toFloat(),
             local.optDouble("sigma", 5.0).toFloat(), local.optInt("coarsestMip", 6),
             local.optBoolean("boostLocalContrast", false),
-            local.optDouble("localContrastDetail", 0.0).toFloat(),
+            local.optDouble("localContrastDetail", 1.0).toFloat(),
             local.optDouble("localContrastRadius", 0.02).toFloat(),
             local.optDouble("localContrastEdges", 0.03).toFloat(),
             local.optDouble("localContrastThrs", 0.0).toFloat()).sanitized()

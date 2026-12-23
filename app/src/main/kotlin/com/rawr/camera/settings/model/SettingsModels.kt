@@ -331,8 +331,9 @@ data class LocalToneTuning(
     val sigma: Float = 5f,
     val coarsestMip: Int = 6,
     val boostLocalContrast: Boolean = false,
-    // vkdt local contrast (guided-filter clarity, native local_contrast). detail 0 = off.
-    val localContrastDetail: Float = 0f,
+    // vkdt local contrast (guided-filter clarity, native local_contrast). detail 1 = identity,
+    // below 1 smooths, above 1 adds (vkdt's contrast module).
+    val localContrastDetail: Float = 1f,
     val localContrastRadius: Float = 0.02f,
     val localContrastEdges: Float = 0.03f,
     val localContrastThrs: Float = 0f
@@ -341,7 +342,7 @@ data class LocalToneTuning(
         highlightsEv = if (highlightsEv.isFinite()) (highlightsEv.coerceIn(.5f, 2f) * 10f).roundToInt() / 10f else 2f,
         sigma = if (sigma.isFinite()) (sigma.coerceIn(3f, 5f) * 10f).roundToInt() / 10f else 5f,
         coarsestMip = coarsestMip.coerceIn(6, 8),
-        localContrastDetail = if (localContrastDetail.isFinite()) (localContrastDetail.coerceIn(0f, 5f) * 100f).roundToInt() / 100f else 0f,
+        localContrastDetail = if (localContrastDetail.isFinite()) (localContrastDetail.coerceIn(0f, 5f) * 100f).roundToInt() / 100f else 1f,
         localContrastRadius = if (localContrastRadius.isFinite()) (localContrastRadius.coerceIn(0.001f, 0.1f) * 1000f).roundToInt() / 1000f else 0.02f,
         localContrastEdges = if (localContrastEdges.isFinite()) (localContrastEdges.coerceIn(0.001f, 10f) * 1000f).roundToInt() / 1000f else 0.03f,
         localContrastThrs = if (localContrastThrs.isFinite()) (localContrastThrs.coerceIn(0f, 0.01f) * 10000f).roundToInt() / 10000f else 0f

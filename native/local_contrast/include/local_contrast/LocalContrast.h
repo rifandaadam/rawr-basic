@@ -10,17 +10,20 @@
 
 #include "rawr/vk/GpuContext.h"
 
-// vkdt local contrast (src/pipe/modules/contrast, hanatos/vkdt): a self-guided
-// filter extracts a coarse luminance, and the difference (the detail) is added
-// back with a threshold, sharpening texture while leaving edges alone.
+// Local contrast after vkdt's contrast module (src/pipe/modules/contrast,
+// hanatos/vkdt): a self-guided filter extracts a coarse luminance, and the
+// difference (the detail) is added back with a threshold, sharpening texture
+// while leaving edges alone.
 //   l0 = luminance(rgb)
 //   l1 = guided(I = l0, p = l0)     (coarse luma)
 //   d  = l0 - l1
 //   lum = l1 + sign(d) * detail * max(0, |d| - thrs)
 //   rgb *= clamp(lum / max(l0, 0.01), 0, 4)
+// detail 1 (vkdt's default) is the identity at thrs 0; below 1 smooths, above 1
+// adds local contrast; 0 leaves only the coarse luma.
 // Runs on the scene-linear image before the tone curve (like the exposure
 // fusion), so it is neutral to the Grade sliders and applies under every
-// render profile. detail 0 = off.
+// render profile.
 namespace rawr::local_contrast {
 
 struct ImageRef {
@@ -32,7 +35,7 @@ struct ImageRef {
 struct Params {
     float radius = 0.02f;  // guided-filter radius, fraction of width
     float edges = 0.03f;   // guided-filter epsilon (edge threshold)
-    float detail = 0.0f;   // detail amount (0 = off)
+    float detail = 1.0f;   // vkdt detail: 1 = identity (at thrs 0), below 1 smooths, above 1 adds
     float thrs = 0.0f;     // detail threshold
 };
 
@@ -41,8 +44,10 @@ inline constexpr float kMinEdges = 0.001f, kMaxEdges = 10.0f;
 inline constexpr float kMinDetail = 0.0f, kMaxDetail = 5.0f;
 inline constexpr float kMinThrs = 0.0f, kMaxThrs = 0.01f;
 
-// detail 0 leaves the image untouched (the feature is off).
-inline bool active(const Params& p) noexcept { return std::isfinite(p.detail) && p.detail > 0.0f; }
+// Active when the effect is not the identity: detail 1 with thrs 0 is the identity.
+inline bool active(const Params& p) noexcept {
+    return std::isfinite(p.detail) && (p.detail != 1.0f || (std::isfinite(p.thrs) && p.thrs > 0.0f));
+}
 
 inline bool validParams(const Params& p) noexcept {
     return std::isfinite(p.radius) && p.radius >= kMinRadius && p.radius <= kMaxRadius &&

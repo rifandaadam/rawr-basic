@@ -920,7 +920,8 @@ std::vector<uint8_t> RendererEngine::render(DngSource& source, const std::string
                   << ',' << context.tonemapParams.localTone.sigma << ',' << context.tonemapParams.localTone.coarsestMip
                   << ',' << context.tonemapParams.localTone.boostLocalContrast
                   << ',' << context.tonemapParams.aePostGain << ',' << context.tonemapParams.exposureEV;
-    if (context.tonemapParams.localTone.localContrastDetail > 0.0f)
+    if (context.tonemapParams.localTone.localContrastDetail != 1.0f ||
+        context.tonemapParams.localTone.localContrastThrs > 0.0f)
         linearKey << ",lc:" << context.tonemapParams.localTone.localContrastDetail << ','
                   << context.tonemapParams.localTone.localContrastRadius << ','
                   << context.tonemapParams.localTone.localContrastEdges << ','

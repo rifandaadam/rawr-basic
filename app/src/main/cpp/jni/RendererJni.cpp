@@ -166,7 +166,7 @@ rawrcam::renderer::RenderOptions options(JNIEnv* env, jstring recipe, int workin
                        float(localTone.number("highlightsEv", rawr::local_tone::kDefaultHighlightsEv)),
                        float(localTone.number("sigma", 5)), unsigned(localTone.number("coarsestMip", 6)),
                        unsigned(localTone.flag("boostLocalContrast", false)),
-                       float(localTone.number("localContrastDetail", 0)),
+                       float(localTone.number("localContrastDetail", 1)),
                        float(localTone.number("localContrastRadius", 0.02)),
                        float(localTone.number("localContrastEdges", 0.03)),
                        float(localTone.number("localContrastThrs", 0))};

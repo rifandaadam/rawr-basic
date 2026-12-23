@@ -108,9 +108,11 @@ std::vector<float> reference(const std::vector<float>& rgba, int w, int h, const
 }  // namespace
 
 int main() {
-    // Parameter gating.
-    assert(active(Params{0.02f, 0.03f, 1.0f, 0.0f}));
-    assert(!active(Params{0.02f, 0.03f, 0.0f, 0.0f}));    // detail 0 = off
+    // Parameter gating: detail 1 at thrs 0 is the identity (off).
+    assert(!active(Params{0.02f, 0.03f, 1.0f, 0.0f}));
+    assert(active(Params{0.02f, 0.03f, 2.0f, 0.0f}));
+    assert(active(Params{0.02f, 0.03f, 0.5f, 0.0f}));
+    assert(active(Params{0.02f, 0.03f, 1.0f, 0.001f}));   // thrs alone breaks identity
     assert(!validParams(Params{0.0f, 0.03f, 1.0f, 0.0f})); // radius out of range
     assert(!validParams(Params{0.02f, 0.03f, 99.0f, 0.0f}));
 
@@ -158,7 +160,7 @@ int main() {
     Params params{};
     params.radius = 0.02f;
     params.edges = 0.03f;
-    params.detail = 2.0f;  // > 1 adds detail (1.0 is identity at thrs 0, as in vkdt)
+    params.detail = 2.0f;  // vkdt detail: 1 = identity, 2 adds 100 % of the guided detail
     params.thrs = 0.0f;
     {
         LocalContrastProcessor processor({c.pd, c.dev, c.qf}, 1);
@@ -192,8 +194,8 @@ int main() {
         info.targetCount = 1;
         info.params = params;
         LocalContrastRecordInfo bad = info;
-        bad.params.detail = 0.0f;
-        assert(!processor.record(bad));  // off records nothing
+        bad.params.detail = 1.0f;
+        assert(!processor.record(bad));  // the identity records nothing
         bad = info;
         bad.params.radius = 0.0f;
         assert(!processor.record(bad));  // invalid

@@ -5,6 +5,8 @@
 //   d = l0 - l1
 //   lum = l1 + sign(d) * detail * max(0, |d| - thrs)
 //   rgb *= clamp(lum / max(l0, 0.01), 0, 4)
+// detail 1 is the identity (at thrs 0): lum = l1 + d = l0. Below 1 smooths,
+// above 1 adds local contrast; 0 leaves only the coarse luma.
 layout(local_size_x = 16, local_size_y = 16) in;
 layout(binding = 0, rgba16f) uniform image2D target;
 layout(binding = 1, rgba16f) uniform image2D secondTarget;

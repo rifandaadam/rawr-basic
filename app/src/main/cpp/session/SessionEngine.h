@@ -449,8 +449,8 @@ class SessionEngine {
     std::atomic<float> localToneHighlightsEv_{2.0f}, localToneSigma_{5.0f};
     std::atomic<unsigned> localToneMip_{6};
     std::atomic<bool> localToneBoost_{false};
-    // Image > Local contrast (vkdt guided-filter clarity); detail 0 = off.
-    std::atomic<float> localContrastDetail_{0.0f};
+    // Image > Local contrast (vkdt guided-filter clarity); detail 1 = identity.
+    std::atomic<float> localContrastDetail_{1.0f};
     std::atomic<float> localContrastRadius_{0.02f};
     std::atomic<float> localContrastEdges_{0.03f};
     std::atomic<float> localContrastThrs_{0.0f};

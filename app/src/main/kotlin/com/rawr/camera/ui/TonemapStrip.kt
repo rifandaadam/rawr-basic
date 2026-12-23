@@ -57,6 +57,8 @@ import com.rawr.camera.model.agxStripState
 import com.rawr.camera.settings.model.AgxCatalog
 import com.rawr.camera.model.CaptureUiState
 import com.rawr.camera.model.RenderProfileQuickState
+import com.rawr.camera.model.ViewfinderQuickState
+import com.rawr.camera.architecture.CaptureQuickEvent
 import com.rawr.camera.model.TonemapCatalog
 import com.rawr.camera.model.TonemapParam
 import com.rawr.camera.model.renderExposureTenthsOf
@@ -541,7 +543,9 @@ internal fun LookSheetPanel(
     onSelectProfile: (com.rawr.camera.model.RenderProfileSelection) -> Unit,
     dispatch: CaptureDispatch,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    quick: ViewfinderQuickState = ViewfinderQuickState(),
+    onQuickEvent: (CaptureQuickEvent) -> Unit = {}
 ) {
     val haptics = LocalCaptureHaptics.current
     val showHelp = rememberControlHelp()
@@ -550,8 +554,8 @@ internal fun LookSheetPanel(
     val agxQuick = profiles.agx?.let { agxStripState(it, state.renderExposureTenths, profileLabel) }
     val paramTabs: List<String> = when {
         profiles.log -> emptyList()
-        agxQuick != null -> AgxQuickGroups.map { it.first } + LOOK_SHEET_ADV
-        else -> LookToneTabs.map { it.first }
+        agxQuick != null -> AgxQuickGroups.map { it.first } + listOf(LOOK_SHEET_RANGE, LOOK_SHEET_ADV)
+        else -> LookToneTabs.map { it.first } + LOOK_SHEET_RANGE
     }
     var tab by remember { mutableStateOf(LOOK_SHEET_LOOKS) }
     if (tab != LOOK_SHEET_LOOKS && tab !in paramTabs) tab = LOOK_SHEET_LOOKS
@@ -578,7 +582,9 @@ internal fun LookSheetPanel(
     ) {
         // The open PARAMS group, above the sheet.
         val toneGroup = LookToneTabs.firstOrNull { it.first == tab }
-        if (toneGroup != null && agxQuick == null && !profiles.log) {
+        if (tab == LOOK_SHEET_RANGE && !profiles.log) {
+            RangeSheetCard(quick = quick, onQuickEvent = onQuickEvent, gap = gap)
+        } else if (toneGroup != null && agxQuick == null && !profiles.log) {
             BoxWithConstraints(
                 Modifier
                     .fillMaxWidth()
@@ -742,6 +748,180 @@ internal fun LookSheetPanel(
 
 private const val LOOK_SHEET_LOOKS = "LOOKS"
 private const val LOOK_SHEET_ADV = "ADV"
+private const val LOOK_SHEET_RANGE = "RANGE"
+
+private const val RANGE_TAB_DYNAMIC = "DYNAMIC RANGE"
+private const val RANGE_TAB_LOCAL = "LOCAL CONTRAST"
+
+/**
+ * The photo Dynamic Range choices as one row: Off, Low, Medium, High (= AutoKeyExposure Off/Natural/Medium/Strong).
+ * Picking Low/Medium/High turns Global on at that strength; Off disables Dynamic Range.
+ */
+private val RangeDynamicChips: List<Pair<String, com.rawr.camera.settings.model.AutoKeyExposure>> = listOf(
+    "Off" to com.rawr.camera.settings.model.AutoKeyExposure.Off,
+    "Low" to com.rawr.camera.settings.model.AutoKeyExposure.Natural,
+    "Medium" to com.rawr.camera.settings.model.AutoKeyExposure.Medium,
+    "High" to com.rawr.camera.settings.model.AutoKeyExposure.Strong
+)
+
+/**
+ * The RANGE tab, split in two sub-tabs: DYNAMIC RANGE (Off / Low / Medium / High) and LOCAL CONTRAST (the vkdt
+ * guided-filter clarity: Detail / Radius / Thresh / Edges; detail 0 = off), both live on the viewfinder.
+ */
+@Composable
+private fun RangeSheetCard(quick: ViewfinderQuickState, onQuickEvent: (CaptureQuickEvent) -> Unit, gap: Dp) {
+    val tuning = quick.localToneTuning
+    val haptics = LocalCaptureHaptics.current
+    val showHelp = rememberControlHelp()
+    var rangeTab by remember { mutableStateOf(RANGE_TAB_DYNAMIC) }
+    Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+        BoxWithConstraints(
+            Modifier
+                .fillMaxWidth()
+                .background(Color.Black.copy(alpha = .62f), RoundedCornerShape(14.dp))
+                .padding(gap)
+        ) {
+            val widths = paramsCellWidths(maxWidth)
+            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                // Sub-tabs inside RANGE.
+                LazyRow(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(26.dp)
+                        .testTag(CaptureTestTags.TONEMAP_STRIP_PARAMS),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(listOf(RANGE_TAB_DYNAMIC, RANGE_TAB_LOCAL), key = { it }) { t ->
+                        LookSheetChip(
+                            t,
+                            active = t == rangeTab,
+                            tag = "look_sheet_range_subtab:$t",
+                            help = if (t == RANGE_TAB_DYNAMIC) "Dynamic Range: fits a high-contrast scene by brightening shadows; the raw is untouched."
+                            else "Local contrast: vkdt guided-filter clarity; sharpens texture and leaves edges alone.",
+                            onHelp = showHelp
+                        ) {
+                            haptics.selection()
+                            rangeTab = t
+                        }
+                    }
+                }
+                if (rangeTab == RANGE_TAB_DYNAMIC) {
+                    LazyRow(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(StripDimens.ParamRowHeight),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(gap)
+                    ) {
+                        items(RangeDynamicChips.size, key = { "dr_${RangeDynamicChips[it].second.name}" }) { i ->
+                            val (label, strength) = RangeDynamicChips[i]
+                            LookSheetChip(
+                                label,
+                                active = strength == quick.dynamicRangeStrength,
+                                tag = "look_sheet_range_dr_${strength.name}",
+                                help = "Dynamic Range ${label.lowercase()}: ${strength.summary.lowercase()}.",
+                                onHelp = showHelp
+                            ) {
+                                haptics.selection()
+                                onQuickEvent(CaptureQuickEvent.SetDynamicRangeStrength(strength))
+                            }
+                        }
+                    }
+                } else {
+                LazyRow(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(StripDimens.ParamRowHeight)
+                        .testTag(CaptureTestTags.TONEMAP_STRIP_PARAMS),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(gap)
+                ) {
+                    item(key = "lc_detail") {
+                        StripNumericItem(
+                            key = "local_contrast_detail",
+                            shortLabel = "DETAIL",
+                            value = tuning.localContrastDetail,
+                            display = formatLocalContrast(tuning.localContrastDetail, 2),
+                            isDefault = tuning.localContrastDetail == 1f,
+                            defaultValue = 1f,
+                            min = com.rawr.camera.settings.model.LocalContrastLimits.MIN_DETAIL,
+                            max = com.rawr.camera.settings.model.LocalContrastLimits.MAX_DETAIL,
+                            step = 0.05f,
+                            decimals = 2,
+                            modifier = Modifier.width(widths[0]),
+                            testTag = CaptureTestTags.tonemapParam("local_contrast_detail"),
+                            help = "Local contrast (vkdt): 1 is neutral, below 1 smooths, above 1 adds detail. Sharpens texture and leaves edges alone; before the tone curve, so it applies under every look.",
+                            onScrub = { onQuickEvent(CaptureQuickEvent.SetLocalContrastTuning(tuning.copy(localContrastDetail = it))) },
+                            onReset = { onQuickEvent(CaptureQuickEvent.SetLocalContrastTuning(tuning.copy(localContrastDetail = 1f))) }
+                        )
+                    }
+                    item(key = "lc_radius") {
+                        StripNumericItem(
+                            key = "local_contrast_radius",
+                            shortLabel = "RADIUS",
+                            value = tuning.localContrastRadius,
+                            display = formatLocalContrast(tuning.localContrastRadius, 3),
+                            isDefault = tuning.localContrastRadius == 0.02f,
+                            defaultValue = 0.02f,
+                            min = com.rawr.camera.settings.model.LocalContrastLimits.MIN_RADIUS,
+                            max = com.rawr.camera.settings.model.LocalContrastLimits.MAX_RADIUS,
+                            step = 0.001f,
+                            decimals = 3,
+                            modifier = Modifier.width(widths[1]),
+                            testTag = CaptureTestTags.tonemapParam("local_contrast_radius"),
+                            help = "Local contrast radius: the guided-filter size, as a fraction of the image width. Larger blends over wider areas.",
+                            onScrub = { onQuickEvent(CaptureQuickEvent.SetLocalContrastTuning(tuning.copy(localContrastRadius = it))) },
+                            onReset = { onQuickEvent(CaptureQuickEvent.SetLocalContrastTuning(tuning.copy(localContrastRadius = 0.02f))) }
+                        )
+                    }
+                    item(key = "lc_thrs") {
+                        StripNumericItem(
+                            key = "local_contrast_thrs",
+                            shortLabel = "THRESH",
+                            value = tuning.localContrastThrs,
+                            display = formatLocalContrast(tuning.localContrastThrs, 4),
+                            isDefault = tuning.localContrastThrs == 0f,
+                            defaultValue = 0f,
+                            min = com.rawr.camera.settings.model.LocalContrastLimits.MIN_THRS,
+                            max = com.rawr.camera.settings.model.LocalContrastLimits.MAX_THRS,
+                            step = 0.0005f,
+                            decimals = 4,
+                            modifier = Modifier.width(widths[2]),
+                            testTag = CaptureTestTags.tonemapParam("local_contrast_thrs"),
+                            help = "Local contrast threshold: detail below this amplitude is left alone, so noise is not sharpened.",
+                            onScrub = { onQuickEvent(CaptureQuickEvent.SetLocalContrastTuning(tuning.copy(localContrastThrs = it))) },
+                            onReset = { onQuickEvent(CaptureQuickEvent.SetLocalContrastTuning(tuning.copy(localContrastThrs = 0f))) }
+                        )
+                    }
+                    item(key = "lc_edges") {
+                        StripNumericItem(
+                            key = "local_contrast_edges",
+                            shortLabel = "EDGES",
+                            value = tuning.localContrastEdges,
+                            display = formatLocalContrast(tuning.localContrastEdges, 3),
+                            isDefault = tuning.localContrastEdges == 0.03f,
+                            defaultValue = 0.03f,
+                            min = com.rawr.camera.settings.model.LocalContrastLimits.MIN_EDGES,
+                            max = com.rawr.camera.settings.model.LocalContrastLimits.MAX_EDGES,
+                            step = 0.001f,
+                            decimals = 3,
+                            modifier = Modifier.width(widths[3]),
+                            testTag = CaptureTestTags.tonemapParam("local_contrast_edges"),
+                            help = "Local contrast edge protection: higher treats more of the image as an edge and leaves it alone.",
+                            onScrub = { onQuickEvent(CaptureQuickEvent.SetLocalContrastTuning(tuning.copy(localContrastEdges = it))) },
+                            onReset = { onQuickEvent(CaptureQuickEvent.SetLocalContrastTuning(tuning.copy(localContrastEdges = 0.03f))) }
+                        )
+                    }
+                }
+                }
+            }
+        }
+    }
+}
+
+private fun formatLocalContrast(value: Float, decimals: Int): String =
+    String.format(java.util.Locale.US, "%.${decimals}f", value)
 
 /** The tone controls by stage, as the look sheet's PARAMS tabs (catalog order inside each). */
 private val LookToneTabs: List<Pair<String, List<TonemapParam>>> = listOf(

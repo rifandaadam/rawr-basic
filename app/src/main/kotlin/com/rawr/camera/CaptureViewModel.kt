@@ -406,6 +406,23 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
                 CaptureQuickEvent.ShowAllVfControls -> c.copy(vfShowLook = true, vfShowExposure = true, vfShowInfoBar = true)
                 is CaptureQuickEvent.SetLensBarGrouping -> c.copy(lensBarGrouping = event.value)
                 is CaptureQuickEvent.SetLensBarSize -> c.copy(lensBarSize = event.value)
+                is CaptureQuickEvent.SetDynamicRangeMethod -> when (event.method) {
+                    com.rawr.camera.settings.model.DynamicRangeMethod.Off -> c.copy(
+                        photoToneMapping = com.rawr.camera.settings.model.PhotoToneMapping.Adaptive,
+                        autoKeyExposure = com.rawr.camera.settings.model.AutoKeyExposure.Off)
+                    com.rawr.camera.settings.model.DynamicRangeMethod.Global -> c.copy(
+                        photoToneMapping = com.rawr.camera.settings.model.PhotoToneMapping.Adaptive,
+                        autoKeyExposure = if (c.autoKeyExposure == com.rawr.camera.settings.model.AutoKeyExposure.Off)
+                            com.rawr.camera.settings.model.AutoKeyExposure.Medium else c.autoKeyExposure)
+                    com.rawr.camera.settings.model.DynamicRangeMethod.Local ->
+                        c.copy(photoToneMapping = com.rawr.camera.settings.model.PhotoToneMapping.Local)
+                }
+                is CaptureQuickEvent.SetLocalContrastTuning ->
+                    c.copy(localToneTuning = event.tuning.sanitized())
+                is CaptureQuickEvent.SetDynamicRangeStrength ->
+                    c.copy(
+                        photoToneMapping = com.rawr.camera.settings.model.PhotoToneMapping.Adaptive,
+                        autoKeyExposure = event.strength)
                 CaptureQuickEvent.ToggleDenoise ->
                     if (video) c.copy(videoDenoiseEnabled = !c.videoDenoiseEnabled)
                     else c.copy(photoDenoise = c.photoDenoise.withMaster(

@@ -228,15 +228,15 @@ internal fun DynamicRangeSettings(state: SettingsUiState, dispatch: SettingsDisp
             StandaloneNumericSliderRow(
                 identity = "local_contrast_detail",
                 label = "Detail",
-                supportingText = "0 is off, 1 keeps the detail as measured, above 1 adds it.",
+                supportingText = "1 is neutral, below 1 smooths, above 1 adds detail.",
                 minimum = LocalContrastLimits.MIN_DETAIL,
                 maximum = LocalContrastLimits.MAX_DETAIL,
                 step = 0.05f,
                 decimals = 2,
                 value = tuning.localContrastDetail,
-                defaultValue = 0f
+                defaultValue = 1f
             ) { dispatch.invoke(SetLocalTone(tuning = tuning.copy(localContrastDetail = it))) }
-            if (tuning.localContrastDetail > 0f) {
+            if (tuning.localContrastDetail != 1f || tuning.localContrastThrs > 0f) {
                 SettingDivider()
                 StandaloneNumericSliderRow(
                     identity = "local_contrast_radius",

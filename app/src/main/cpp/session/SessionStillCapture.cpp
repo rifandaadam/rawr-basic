@@ -185,7 +185,7 @@ void SessionEngine::setLocalTone(float shadowsEv, float highlightsEv, float sigm
     LOGI("LOCAL_TONE shadowsEv=%.2f", ev);
 }
 void SessionEngine::setLocalContrast(float detail, float radius, float edges, float thrs) {
-    const float d = std::isfinite(detail) ? std::clamp(detail, rawr::local_contrast::kMinDetail, rawr::local_contrast::kMaxDetail) : 0.0f;
+    const float d = std::isfinite(detail) ? std::clamp(detail, rawr::local_contrast::kMinDetail, rawr::local_contrast::kMaxDetail) : 1.0f;
     const float r = std::isfinite(radius) ? std::clamp(radius, rawr::local_contrast::kMinRadius, rawr::local_contrast::kMaxRadius) : 0.02f;
     const float e = std::isfinite(edges) ? std::clamp(edges, rawr::local_contrast::kMinEdges, rawr::local_contrast::kMaxEdges) : 0.03f;
     const float t = std::isfinite(thrs) ? std::clamp(thrs, rawr::local_contrast::kMinThrs, rawr::local_contrast::kMaxThrs) : 0.0f;

@@ -71,7 +71,7 @@ internal fun CompactViewfinderStrip(
     Box(modifier) {
         Layout(
             content = {
-                CompactStripStack(state, dispatch, forceTonemapStrip, renderProfiles, onSelectRenderProfile, filmQuick, onFilmEvent, quick)
+                CompactStripStack(state, dispatch, forceTonemapStrip, renderProfiles, onSelectRenderProfile, filmQuick, onFilmEvent, quick, onQuickEvent)
                 // MTR / AE / HL moved to the swipe-down quick panel (ViewfinderQuickPanel); the rail slot stays
                 // empty so the stack layout is unchanged.
                 Box(Modifier)
@@ -103,7 +103,8 @@ private fun CompactStripStack(
     onSelectRenderProfile: (com.rawr.camera.model.RenderProfileSelection) -> Unit,
     filmQuick: FilmSimQuickState?,
     onFilmEvent: (CaptureFilmEvent) -> Unit,
-    quick: ViewfinderQuickState
+    quick: ViewfinderQuickState,
+    onQuickEvent: (CaptureQuickEvent) -> Unit
 ) {
     // No scrim: legibility on bright and dark scenes comes from drop shadows
     // on every glyph instead of a background wash.
@@ -173,6 +174,8 @@ private fun CompactStripStack(
                 onSelectProfile = onSelectRenderProfile,
                 dispatch = dispatch,
                 onClose = { LookSheetState.open = false },
+                quick = quick,
+                onQuickEvent = onQuickEvent,
                 modifier = Modifier.fillMaxWidth()
             )
         }

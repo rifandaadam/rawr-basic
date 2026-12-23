@@ -141,8 +141,8 @@ int main(int argc, char** argv) {
         assert(old.tone.localTone.sigma == (hadTuning ? 3.5f : 5.0f));
         assert(old.tone.localTone.coarsestMip == (hadTuning ? 8u : 6u));
         assert(old.tone.localTone.boostLocalContrast == (hadTuning ? 1u : 0u));
-        // Shorter layouts never carried local contrast: it stays off (detail 0) at its defaults.
-        assert(old.tone.localTone.localContrastDetail == 0.0f && old.tone.localTone.localContrastRadius == 0.02f);
+        // Shorter layouts never carried local contrast: it stays off (identity detail 1) at its defaults.
+        assert(old.tone.localTone.localContrastDetail == 1.0f && old.tone.localTone.localContrastRadius == 0.02f);
         assert(old.tone.localTone.localContrastEdges == 0.03f && old.tone.localTone.localContrastThrs == 0.0f);
         std::filesystem::remove(oldPath);
     }
