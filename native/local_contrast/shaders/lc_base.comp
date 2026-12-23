@@ -1,0 +1,27 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Base level: downsampled luminance (I, I^2) for the self-guided filter.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba16f) uniform writeonly image2D dst;
+layout(binding = 2, rgba16f) uniform readonly image2D source;  // full-res linear image
+#include "lc_common.glsl"
+
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= int(pc.full.z) || q.y >= int(pc.full.w)) return;
+    const int f = int(pc.pass.y);
+    const ivec2 origin = q * f;
+    const ivec2 limit = min(origin + ivec2(f), ivec2(pc.full.xy));
+    const ivec2 size = ivec2(pc.full.xy);
+    float s = 0.0, s2 = 0.0, n = 0.0;
+    for (int y = origin.y; y < limit.y; ++y)
+        for (int x = origin.x; x < limit.x; ++x) {
+            const vec3 rgb = imageLoad(source, clamp(ivec2(x, y), ivec2(0), size - 1)).rgb;
+            const float I = max(lcLuma(rgb), 0.0);
+            s += I;
+            s2 += I * I;
+            n += 1.0;
+        }
+    n = max(n, 1.0);
+    imageStore(dst, q, vec4(s / n, s2 / n, 0.0, 1.0));
+}

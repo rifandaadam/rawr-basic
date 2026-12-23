@@ -191,6 +191,40 @@ void recordLocalTone(RenderResources& resources, RenderCommandSession& commands,
          " recorded=" + (recorded ? "1" : "0"));
 }
 
+// vkdt local contrast (guided-filter clarity): after the exposure fusion, on
+// the same scene-linear images, before the tone curve.
+void recordLocalContrast(RenderResources& resources, RenderCommandSession& commands, const RenderedStillContext& rendered,
+                         const RenderResources::Diagnostic& emit) {
+    const auto& lt = rendered.tonemapParams.localTone;
+    const rawr::local_contrast::Params params{lt.localContrastRadius, lt.localContrastEdges, lt.localContrastDetail,
+                                              lt.localContrastThrs};
+    if (!rawr::local_contrast::active(params) || !rawr::local_contrast::validParams(params)) return;
+    resources.ensureLocalContrast();
+    VkMemoryBarrier written{};
+    written.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    written.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    written.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(commands.command(), VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+                         1, &written, 0, nullptr, 0, nullptr);
+    rawr::local_contrast::LocalContrastRecordInfo info{};
+    info.commandBuffer = commands.command();
+    info.width = rendered.width;
+    info.height = rendered.height;
+    const VkImage hdr = resources.postDemosaic().outputImage(), sdr = resources.postDemosaic().sdrOutputImage();
+    info.measure = {hdr, resources.postDemosaic().outputView()};
+    info.targets[0] = info.measure;
+    info.targetCount = 1;
+    if (sdr != VK_NULL_HANDLE && sdr != hdr) {
+        info.targets[1] = {sdr, resources.postDemosaic().sdrOutputView()};
+        info.targetCount = 2;
+    }
+    info.cameraToWorking = rendered.cameraToWorkingColumnMajor;
+    info.params = params;
+    const bool recorded = resources.localContrast().record(info);
+    emit("LOCAL_CONTRAST requestId=" + std::to_string(rendered.requestId) + " detail=" + std::to_string(params.detail) +
+         " targets=" + std::to_string(info.targetCount) + " recorded=" + (recorded ? "1" : "0"));
+}
+
 struct GainmapRecording {
     bool clipUsed;
     float clipBoost;
@@ -472,6 +506,7 @@ RenderedStillCompletion executeStillRender(RenderResources& resources, RenderCom
             }
             closeSpareTimings(commands);
             recordLocalTone(resources, commands, rendered, emit);
+            recordLocalContrast(resources, commands, rendered, emit);
         } else if (commands.timingPool()) {
             // Skipped stages still own valid adjacent zero-duration timestamp pairs.
             for (uint32_t i : {0u,1u,2u,3u,4u,5u,10u,11u,12u,13u,14u,15u,16u,17u})

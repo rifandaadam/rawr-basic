@@ -386,6 +386,11 @@ target_link_libraries(hybrid_detail_check PRIVATE Vulkan::Vulkan rawr_tinydng)
 # The pure decision logic behind the 50 MP injection (no Vulkan, no Android).
 rawr_test(hybrid_detail_plan_test native/hybrid_detail_plan_test.cpp)
 
+# vkdt local contrast (guided-filter clarity) on a host Vulkan device.
+set(LOCAL_CONTRAST_BUILD_TESTS ON CACHE BOOL "" FORCE)
+add_subdirectory("${RAWR_ROOT}/native/local_contrast" "${CMAKE_CURRENT_BINARY_DIR}/local_contrast")
+add_test(NAME local_contrast_vulkan_test COMMAND local_contrast_vulkan_test)
+
 # The production DCP shader, exercised on a host Vulkan device.
 find_program(GLSLC glslc REQUIRED)
 include("${RAWR_ROOT}/native/vk_common/cmake/EmbedSpirv.cmake")

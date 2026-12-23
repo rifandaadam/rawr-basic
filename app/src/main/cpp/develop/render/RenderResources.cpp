@@ -226,6 +226,13 @@ void RenderResources::ensureLocalTone() {
         rawr::vk::GpuContext{physicalDevice_, device_, queueFamily_}, 1u);
     localToneDevice_ = device_;
 }
+void RenderResources::ensureLocalContrast() {
+    if (localContrast_ && localContrastDevice_ == device_) return;
+    localContrast_.reset();
+    localContrast_ = std::make_unique<rawr::local_contrast::LocalContrastProcessor>(
+        rawr::vk::GpuContext{physicalDevice_, device_, queueFamily_}, 1u);
+    localContrastDevice_ = device_;
+}
 void RenderResources::ensureCaptureSharpening() {
     if (captureSharpening_ && captureSharpeningDevice_ == device_) return;
     // A device change means the old one is gone; the caller has no work in flight.
@@ -498,6 +505,8 @@ void RenderResources::releaseCompletedProcessing() {
     postDemosaic_.reset();
     localTone_.reset();
     localToneDevice_ = VK_NULL_HANDLE;
+    localContrast_.reset();
+    localContrastDevice_ = VK_NULL_HANDLE;
     captureSharpening_.reset();
     captureSharpeningDevice_ = VK_NULL_HANDLE;
     dcpStage_.reset();
@@ -514,6 +523,8 @@ void RenderResources::releasePixels() noexcept {
         postDemosaic_.reset();
         localTone_.reset();
         localToneDevice_ = VK_NULL_HANDLE;
+        localContrast_.reset();
+        localContrastDevice_ = VK_NULL_HANDLE;
         captureSharpening_.reset();
         captureSharpeningDevice_ = VK_NULL_HANDLE;
     }
@@ -567,6 +578,8 @@ void RenderResources::reset() noexcept {
     // below (destroyResources keeps it alive under persistence).
     localTone_.reset();
     localToneDevice_ = VK_NULL_HANDLE;
+    localContrast_.reset();
+    localContrastDevice_ = VK_NULL_HANDLE;
     captureSharpening_.reset();
     captureSharpeningDevice_ = VK_NULL_HANDLE;
     releasePixels();

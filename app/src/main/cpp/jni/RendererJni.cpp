@@ -18,6 +18,7 @@
 #include <type_traits>
 #include <unordered_map>
 
+#include "local_contrast/LocalContrast.h"
 #include "local_tone/ExposureFusion.h"
 #include "capture/multiframe/mfsr/MfsrCaptureJob.h"
 #include "capture/persistence/CaptureJob.h"
@@ -164,7 +165,11 @@ rawrcam::renderer::RenderOptions options(JNIEnv* env, jstring recipe, int workin
         t.localTone = {float(localTone.number("shadowsEv", 0)),
                        float(localTone.number("highlightsEv", rawr::local_tone::kDefaultHighlightsEv)),
                        float(localTone.number("sigma", 5)), unsigned(localTone.number("coarsestMip", 6)),
-                       unsigned(localTone.flag("boostLocalContrast", false))};
+                       unsigned(localTone.flag("boostLocalContrast", false)),
+                       float(localTone.number("localContrastDetail", 0)),
+                       float(localTone.number("localContrastRadius", 0.02)),
+                       float(localTone.number("localContrastEdges", 0.03)),
+                       float(localTone.number("localContrastThrs", 0))};
     } else {
         t.localTone = localTone.number("strength", 0) > 0
                           ? tonemap::LocalToneParams{rawr::local_tone::kDefaultShadowsEv,
@@ -179,6 +184,14 @@ rawrcam::renderer::RenderOptions options(JNIEnv* env, jstring recipe, int workin
     t.localTone.sigma = float(tuning.number("sigma", t.localTone.sigma));
     t.localTone.coarsestMip = unsigned(tuning.number("coarsestMip", t.localTone.coarsestMip));
     t.localTone.boostLocalContrast = unsigned(tuning.flag("boostLocalContrast", t.localTone.boostLocalContrast != 0));
+    t.localTone.localContrastDetail = float(tuning.number("localContrastDetail", t.localTone.localContrastDetail));
+    t.localTone.localContrastRadius = float(tuning.number("localContrastRadius", t.localTone.localContrastRadius));
+    t.localTone.localContrastEdges = float(tuning.number("localContrastEdges", t.localTone.localContrastEdges));
+    t.localTone.localContrastThrs = float(tuning.number("localContrastThrs", t.localTone.localContrastThrs));
+    const rawr::local_contrast::Params lcParams{t.localTone.localContrastRadius, t.localTone.localContrastEdges,
+                                               t.localTone.localContrastDetail, t.localTone.localContrastThrs};
+    if (rawr::local_contrast::active(lcParams) && !rawr::local_contrast::validParams(lcParams))
+        throw std::runtime_error("Invalid local contrast recipe");
     if (rawr::local_tone::fusionActive(t.localTone.shadowsEv) &&
         !rawr::local_tone::validParams(rawr::local_tone::fusionParams(t.localTone.shadowsEv, t.localTone.highlightsEv, t.localTone.sigma, t.localTone.coarsestMip, t.localTone.boostLocalContrast != 0)))
         throw std::runtime_error("Invalid local tone recipe");

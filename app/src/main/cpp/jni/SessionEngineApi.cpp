@@ -178,6 +178,9 @@ void setPostGainKneeWidthEv(EngineHandle h, float widthEv) noexcept {
 void setLocalTone(EngineHandle h, float shadowsEv, float highlightsEv, float sigma, unsigned coarsestMip, bool boostLocalContrast) noexcept {
     if (h) engine(h)->setLocalTone(shadowsEv, highlightsEv, sigma, coarsestMip, boostLocalContrast);
 }
+void setLocalContrast(EngineHandle h, float detail, float radius, float edges, float thrs) noexcept {
+    if (h) engine(h)->setLocalContrast(detail, radius, edges, thrs);
+}
 void setExpectedMergeFrames(EngineHandle h, uint32_t frames) noexcept {
     if (h) engine(h)->setExpectedMergeFrames(frames);
 }

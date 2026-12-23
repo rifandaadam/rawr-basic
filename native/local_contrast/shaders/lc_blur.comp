@@ -1,0 +1,24 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Separable box blur of the base-level buffers (the guided filter's mean_I,
+// mean_I^2 and then mean_a, mean_b).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba16f) uniform writeonly image2D dst;
+layout(binding = 4) uniform sampler2D src;
+#include "lc_common.glsl"
+
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= int(pc.full.z) || q.y >= int(pc.full.w)) return;
+    const int radius = int(pc.pass.x);
+    const int dx = int(pc.pass.z), dy = int(pc.pass.w);
+    const ivec2 limit = ivec2(int(pc.full.z), int(pc.full.w));
+    vec4 sum = vec4(0.0);
+    float n = 0.0;
+    for (int i = -radius; i <= radius; ++i) {
+        const ivec2 s = clamp(q + ivec2(i * dx, i * dy), ivec2(0), limit - 1);
+        sum += texelFetch(src, s, 0);
+        n += 1.0;
+    }
+    imageStore(dst, q, sum / max(n, 1.0));
+}

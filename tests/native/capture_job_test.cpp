@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
     j.tone.adaptiveTone = {1.25f, -5.0f, -0.5f};
     j.tone.renderTransform = tonemap::RenderTransform::Rec709;
     j.tone.agx.whiteEv = 9.25f;
-    j.tone.localTone = {2.5f, 1.5f, 3.5f, 8u, 1u};
+    j.tone.localTone = {2.5f, 1.5f, 3.5f, 8u, 1u, 1.75f, 0.015f, 0.04f, 0.002f};
     j.filmEnabled = true;
     j.film.film = 14;
     j.film.paper = 5;
@@ -111,7 +111,8 @@ int main(int argc, char** argv) {
     for (const uint32_t oldSize : {uint32_t(offsetof(tonemap::TonemapParams, adaptiveTone)),
                                    uint32_t(offsetof(tonemap::TonemapParams, agx)),
                                    uint32_t(offsetof(tonemap::TonemapParams, localTone)),
-                                   uint32_t(offsetof(tonemap::TonemapParams, localTone) + offsetof(tonemap::LocalToneParams, sigma))}) {
+                                   uint32_t(offsetof(tonemap::TonemapParams, localTone) + offsetof(tonemap::LocalToneParams, sigma)),
+                                   uint32_t(offsetof(tonemap::TonemapParams, localTone) + offsetof(tonemap::LocalToneParams, localContrastDetail))}) {
         std::ifstream in(path, std::ios::binary);
         std::string bytes((std::istreambuf_iterator<char>(in)), {});
         uint32_t fullSize = sizeof(j.tone);
@@ -135,7 +136,14 @@ int main(int argc, char** argv) {
         const bool hadLocal = oldSize > offsetof(tonemap::TonemapParams, localTone);
         assert(old.tone.localTone.shadowsEv == (hadLocal ? 2.5f : 0.0f));
         assert(old.tone.localTone.highlightsEv == (hadLocal ? 1.5f : 2.0f));
-        assert(old.tone.localTone.sigma == 5.0f && old.tone.localTone.coarsestMip == 6u && !old.tone.localTone.boostLocalContrast);
+        const bool hadTuning = oldSize >
+            offsetof(tonemap::TonemapParams, localTone) + offsetof(tonemap::LocalToneParams, sigma);
+        assert(old.tone.localTone.sigma == (hadTuning ? 3.5f : 5.0f));
+        assert(old.tone.localTone.coarsestMip == (hadTuning ? 8u : 6u));
+        assert(old.tone.localTone.boostLocalContrast == (hadTuning ? 1u : 0u));
+        // Shorter layouts never carried local contrast: it stays off (detail 0) at its defaults.
+        assert(old.tone.localTone.localContrastDetail == 0.0f && old.tone.localTone.localContrastRadius == 0.02f);
+        assert(old.tone.localTone.localContrastEdges == 0.03f && old.tone.localTone.localContrastThrs == 0.0f);
         std::filesystem::remove(oldPath);
     }
 
@@ -178,6 +186,8 @@ int main(int argc, char** argv) {
     assert(restored.tone.renderTransform == tonemap::RenderTransform::Rec709 && restored.tone.agx.whiteEv == 9.25f);
     assert(restored.tone.localTone.shadowsEv == 2.5f && restored.tone.localTone.highlightsEv == 1.5f);
     assert(restored.tone.localTone.sigma == 3.5f && restored.tone.localTone.coarsestMip == 8u && restored.tone.localTone.boostLocalContrast == 1u);
+    assert(restored.tone.localTone.localContrastDetail == 1.75f && restored.tone.localTone.localContrastRadius == 0.015f);
+    assert(restored.tone.localTone.localContrastEdges == 0.04f && restored.tone.localTone.localContrastThrs == 0.002f);
     assert(restored.tone.adaptiveTone.liftEv == 1.25f && restored.tone.adaptiveTone.keyEv == -5.0f &&
            restored.tone.adaptiveTone.highlightEv == -0.5f);
     assert(restored.sharpnessScores.empty());
@@ -186,7 +196,7 @@ int main(int argc, char** argv) {
     assert(restored.dng.resolvedRecipe.find("\"aePostGain\":1.25") != std::string::npos);
     assert(restored.dng.resolvedRecipe.find("\"autoKeyEv\":1.25") != std::string::npos);
     assert(resolvedRecipe(j.tone, 2.5f, j.filmEnabled, j.film).find("\"autoKeyEv\":1.25") != std::string::npos);
-    assert(restored.dng.resolvedRecipe.find("\"localTone\":{\"version\":3,\"method\":\"exposureFusion\",\"shadowsEv\":2.5,\"highlightsEv\":1.5") != std::string::npos);
+    assert(restored.dng.resolvedRecipe.find("\"localTone\":{\"version\":4,\"method\":\"exposureFusion\",\"shadowsEv\":2.5,\"highlightsEv\":1.5") != std::string::npos);
     assert(restored.jpeg.develop.defringeStrength == .37f && restored.jpeg.develop.fccEdgeSigma == .12f);
     assert(restored.jpeg.output.ultraHdr.enabled && restored.jpeg.output.ultraHdr.mapBlurSigma == 1.5f);
     assert(restored.jpeg.develop.highlightReconstructionMethod == 1 && restored.jpeg.develop.highlightThreshold == .9f);

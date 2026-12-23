@@ -8,6 +8,7 @@
 #include "capture/multiframe/MergeExposure.h"
 #include "capture/persistence/CaptureJob.h"
 #include "develop/render/DenoiseProfile.h"
+#include "local_contrast/LocalContrast.h"
 #include "local_tone/ExposureFusion.h"
 // Still + multiframe capture routing.
 #include "camera/NativeCameraController.h"
@@ -182,6 +183,17 @@ void SessionEngine::setLocalTone(float shadowsEv, float highlightsEv, float sigm
     localToneBoost_.store(boostLocalContrast, std::memory_order_relaxed);
     localToneShadowsEv_.store(ev, std::memory_order_relaxed);
     LOGI("LOCAL_TONE shadowsEv=%.2f", ev);
+}
+void SessionEngine::setLocalContrast(float detail, float radius, float edges, float thrs) {
+    const float d = std::isfinite(detail) ? std::clamp(detail, rawr::local_contrast::kMinDetail, rawr::local_contrast::kMaxDetail) : 0.0f;
+    const float r = std::isfinite(radius) ? std::clamp(radius, rawr::local_contrast::kMinRadius, rawr::local_contrast::kMaxRadius) : 0.02f;
+    const float e = std::isfinite(edges) ? std::clamp(edges, rawr::local_contrast::kMinEdges, rawr::local_contrast::kMaxEdges) : 0.03f;
+    const float t = std::isfinite(thrs) ? std::clamp(thrs, rawr::local_contrast::kMinThrs, rawr::local_contrast::kMaxThrs) : 0.0f;
+    localContrastDetail_.store(d, std::memory_order_relaxed);
+    localContrastRadius_.store(r, std::memory_order_relaxed);
+    localContrastEdges_.store(e, std::memory_order_relaxed);
+    localContrastThrs_.store(t, std::memory_order_relaxed);
+    LOGI("LOCAL_CONTRAST detail=%.2f radius=%.3f edges=%.2f thrs=%.4f", d, r, e, t);
 }
 void SessionEngine::setPersistentEngineEnabled(bool enabled) {
     std::lock_guard<std::mutex> lock(mu_);

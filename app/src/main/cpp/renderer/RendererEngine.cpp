@@ -920,6 +920,11 @@ std::vector<uint8_t> RendererEngine::render(DngSource& source, const std::string
                   << ',' << context.tonemapParams.localTone.sigma << ',' << context.tonemapParams.localTone.coarsestMip
                   << ',' << context.tonemapParams.localTone.boostLocalContrast
                   << ',' << context.tonemapParams.aePostGain << ',' << context.tonemapParams.exposureEV;
+    if (context.tonemapParams.localTone.localContrastDetail > 0.0f)
+        linearKey << ",lc:" << context.tonemapParams.localTone.localContrastDetail << ','
+                  << context.tonemapParams.localTone.localContrastRadius << ','
+                  << context.tonemapParams.localTone.localContrastEdges << ','
+                  << context.tonemapParams.localTone.localContrastThrs;
     context.reuseLinearResult = options.overview && linearResultKey_ == linearKey.str();
     linearResultKey_.clear();
     if (options.overview && !context.reuseLinearResult) {

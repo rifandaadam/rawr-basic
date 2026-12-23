@@ -102,6 +102,10 @@ internal object CaptureRecipe {
             put("sigma", v.localToneTuning.sigma)
             put("coarsestMip", v.localToneTuning.coarsestMip)
             put("boostLocalContrast", v.localToneTuning.boostLocalContrast)
+            put("localContrastDetail", v.localToneTuning.localContrastDetail)
+            put("localContrastRadius", v.localToneTuning.localContrastRadius)
+            put("localContrastEdges", v.localToneTuning.localContrastEdges)
+            put("localContrastThrs", v.localToneTuning.localContrastThrs)
         })
         put("tone", JSONObject().apply {
             val value = v.activeImageTone()

@@ -347,6 +347,11 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
     fun setLocalTone(shadowsEv: Float, tuning: com.rawr.camera.settings.model.LocalToneTuning) = postNative {
         native.setLocalTone(nativeHandle, shadowsEv, tuning.highlightsEv, tuning.sigma, tuning.coarsestMip, tuning.boostLocalContrast)
     }
+    /** vkdt local contrast (guided-filter clarity); detail 0 = off. */
+    fun setLocalContrast(tuning: com.rawr.camera.settings.model.LocalToneTuning) = postNative {
+        native.setLocalContrast(nativeHandle, tuning.localContrastDetail, tuning.localContrastRadius,
+            tuning.localContrastEdges, tuning.localContrastThrs)
+    }
     fun setExpectedMergeFrames(frames: Int) = postNative { native.setExpectedMergeFrames(nativeHandle, frames.coerceIn(1, 30)) }
 
     fun setAutoMinFps(fps: Int) = postNative { native.setAutoMinFps(nativeHandle, fps) }

@@ -40,6 +40,7 @@
 #include "presentation/PresentationSurface.h"
 #include "presentation/SwapchainRenderer.h"
 #include "session/SessionFrameCallbacks.h"
+#include "local_contrast/LocalContrast.h"
 #include "local_tone/ExposureFusion.h"
 #include "video/VideoSession.h"
 #include "vulkan/VulkanContext.h"
@@ -171,6 +172,7 @@ class SessionEngine {
     // adaptive shadow-lift curve; 0 keeps the curve. The app sends 0 in video.
     // LOG stays scene-referred.
     void setLocalTone(float shadowsEv, float highlightsEv, float sigma, unsigned coarsestMip, bool boostLocalContrast);
+    void setLocalContrast(float detail, float radius, float edges, float thrs);
     // Frames the next photo merges (1 = single frame): the viewfinder's
     // noise limit then matches the still's.
     void setExpectedMergeFrames(std::uint32_t frames) noexcept {
@@ -198,10 +200,27 @@ class SessionEngine {
         const float shadows = localToneShadowsEv_.load(std::memory_order_relaxed);
         if (!(shadows > 0.0f) || sceneReferredRender_.load(std::memory_order_relaxed) ||
             tone.renderTransform == tonemap::RenderTransform::Log)
-            return {};
+            return localContrastFor(tone);
         return {rawr::local_tone::noiseLimitedShadowsEv(shadows, noise),
                 localToneHighlightsEv_.load(std::memory_order_relaxed), localToneSigma_.load(std::memory_order_relaxed),
-                localToneMip_.load(std::memory_order_relaxed), unsigned(localToneBoost_.load(std::memory_order_relaxed))};
+                localToneMip_.load(std::memory_order_relaxed), unsigned(localToneBoost_.load(std::memory_order_relaxed)),
+                localContrastDetail_.load(std::memory_order_relaxed),
+                localContrastRadius_.load(std::memory_order_relaxed),
+                localContrastEdges_.load(std::memory_order_relaxed),
+                localContrastThrs_.load(std::memory_order_relaxed)};
+    }
+    // Local contrast survives on its own (independent of the local tone lift);
+    // LOG profiles stay scene-referred like the fusion.
+    [[nodiscard]] tonemap::LocalToneParams localContrastFor(const tonemap::TonemapParams& tone) const noexcept {
+        tonemap::LocalToneParams p{};
+        if (sceneReferredRender_.load(std::memory_order_relaxed) ||
+            tone.renderTransform == tonemap::RenderTransform::Log)
+            return p;
+        p.localContrastDetail = localContrastDetail_.load(std::memory_order_relaxed);
+        p.localContrastRadius = localContrastRadius_.load(std::memory_order_relaxed);
+        p.localContrastEdges = localContrastEdges_.load(std::memory_order_relaxed);
+        p.localContrastThrs = localContrastThrs_.load(std::memory_order_relaxed);
+        return p;
     }
     // A default noise (unknown model) applies no limit.
     void applyAutoKey(tonemap::TonemapParams& tone, const rawr::local_tone::LiftNoise& noise = {}) const {
@@ -430,6 +449,11 @@ class SessionEngine {
     std::atomic<float> localToneHighlightsEv_{2.0f}, localToneSigma_{5.0f};
     std::atomic<unsigned> localToneMip_{6};
     std::atomic<bool> localToneBoost_{false};
+    // Image > Local contrast (vkdt guided-filter clarity); detail 0 = off.
+    std::atomic<float> localContrastDetail_{0.0f};
+    std::atomic<float> localContrastRadius_{0.02f};
+    std::atomic<float> localContrastEdges_{0.03f};
+    std::atomic<float> localContrastThrs_{0.0f};
     std::atomic<std::uint32_t> expectedMergeFrames_{1u};
     std::atomic<std::uint64_t> preparedHybridPair_{0};
     std::atomic<float> latestNoiseShot_{0.0f}, latestNoiseRead_{0.0f};

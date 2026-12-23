@@ -1,0 +1,21 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Guided-filter coefficients from the blurred (mean_I, mean_I^2). For the
+// self-guided filter cov = var, so a = clamp(var / (var + eps^2), -5, 5) and
+// b = mean_I - a * mean_I (vkdt shared/guided2f.comp).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba16f) uniform writeonly image2D dst;
+layout(binding = 4) uniform sampler2D src;  // blurred (mean_I, mean_I^2)
+#include "lc_common.glsl"
+
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= int(pc.full.z) || q.y >= int(pc.full.w)) return;
+    const vec4 m = texelFetch(src, q, 0);
+    const float meanI = m.x;
+    const float var = max(m.y - meanI * meanI, 0.0);
+    const float eps = pc.params.y;
+    const float a = clamp(var / (var + 1e-8 + eps * eps), -5.0, 5.0);
+    const float b = meanI - a * meanI;
+    imageStore(dst, q, vec4(a, b, 0.0, 1.0));
+}

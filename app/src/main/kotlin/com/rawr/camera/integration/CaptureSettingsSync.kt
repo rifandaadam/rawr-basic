@@ -78,6 +78,11 @@ internal class CaptureSettingsSync(
         syncSetting({
             (if (!it.isVideo && it.photoToneMapping == PhotoToneMapping.Local) it.localToneShadowsEv else 0f) to it.localToneTuning
         }) { (shadows, tuning) -> previewCoordinator.setLocalTone(shadows, tuning) }
+        // vkdt local contrast (guided-filter clarity): its own gate (detail 0 = off, photo only).
+        syncSetting({
+            if (!it.isVideo && it.localToneTuning.localContrastDetail > 0f) it.localToneTuning else
+                it.localToneTuning.copy(localContrastDetail = 0f)
+        }) { tuning -> previewCoordinator.setLocalContrast(tuning) }
         // The next photo's merged frame count: the viewfinder's noise limit
         // on the local tone lift matches the still's.
         syncSetting({

@@ -1,0 +1,30 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Full resolution: guided coarse luma l1 = mean_a * l0 + mean_b, then the
+// vkdt contrast combine (combine.comp):
+//   d = l0 - l1
+//   lum = l1 + sign(d) * detail * max(0, |d| - thrs)
+//   rgb *= clamp(lum / max(l0, 0.01), 0, 4)
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(binding = 0, rgba16f) uniform image2D target;
+layout(binding = 1, rgba16f) uniform image2D secondTarget;
+layout(binding = 5) uniform sampler2D ab;  // blurred (mean_a, mean_b), base res
+#include "lc_common.glsl"
+
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= int(pc.full.x) || q.y >= int(pc.full.y)) return;
+    const vec4 px = imageLoad(target, q);
+    const float l0 = lcLuma(px.rgb);
+    const vec2 uv = (vec2(q) + 0.5) / vec2(pc.full.xy);
+    const vec2 coef = texture(ab, uv).rg;
+    const float l1 = coef.x * l0 + coef.y;
+    const float d = l0 - l1;
+    const float lum = l1 + sign(d) * pc.params.z * max(0.0, abs(d) - pc.params.w);
+    const float gain = clamp(lum / max(l0, 0.01), 0.0, 4.0);
+    imageStore(target, q, vec4(px.rgb * gain, px.a));
+    if (pc.pass.x > 1u) {
+        const vec4 p2 = imageLoad(secondTarget, q);
+        imageStore(secondTarget, q, vec4(p2.rgb * gain, p2.a));
+    }
+}

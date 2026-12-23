@@ -330,13 +330,34 @@ data class LocalToneTuning(
     val highlightsEv: Float = 2f,
     val sigma: Float = 5f,
     val coarsestMip: Int = 6,
-    val boostLocalContrast: Boolean = false
+    val boostLocalContrast: Boolean = false,
+    // vkdt local contrast (guided-filter clarity, native local_contrast). detail 0 = off.
+    val localContrastDetail: Float = 0f,
+    val localContrastRadius: Float = 0.02f,
+    val localContrastEdges: Float = 0.03f,
+    val localContrastThrs: Float = 0f
 ) {
     fun sanitized() = copy(
         highlightsEv = if (highlightsEv.isFinite()) (highlightsEv.coerceIn(.5f, 2f) * 10f).roundToInt() / 10f else 2f,
         sigma = if (sigma.isFinite()) (sigma.coerceIn(3f, 5f) * 10f).roundToInt() / 10f else 5f,
-        coarsestMip = coarsestMip.coerceIn(6, 8)
+        coarsestMip = coarsestMip.coerceIn(6, 8),
+        localContrastDetail = if (localContrastDetail.isFinite()) (localContrastDetail.coerceIn(0f, 5f) * 100f).roundToInt() / 100f else 0f,
+        localContrastRadius = if (localContrastRadius.isFinite()) (localContrastRadius.coerceIn(0.001f, 0.1f) * 1000f).roundToInt() / 1000f else 0.02f,
+        localContrastEdges = if (localContrastEdges.isFinite()) (localContrastEdges.coerceIn(0.001f, 10f) * 1000f).roundToInt() / 1000f else 0.03f,
+        localContrastThrs = if (localContrastThrs.isFinite()) (localContrastThrs.coerceIn(0f, 0.01f) * 10000f).roundToInt() / 10000f else 0f
     )
+}
+
+/** vkdt local contrast ranges, shared with native local_contrast/LocalContrast.h. */
+object LocalContrastLimits {
+    const val MIN_DETAIL = 0f
+    const val MAX_DETAIL = 5f
+    const val MIN_RADIUS = 0.001f
+    const val MAX_RADIUS = 0.1f
+    const val MIN_EDGES = 0.001f
+    const val MAX_EDGES = 10f
+    const val MIN_THRS = 0f
+    const val MAX_THRS = 0.01f
 }
 
 /** Local tone mapping shadows range, shared with native local_tone/ExposureFusion.h. */

@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 
+#include "local_contrast/LocalContrast.h"
 #include "local_tone/ExposureFusion.h"
 #include "diagnostics/timing/GpuTimingTracker.h"
 #include "metadata/CameraContextMetadata.h"
@@ -85,6 +86,7 @@ class RealtimePipeline final : public RealtimeResources {
     std::unique_ptr<raw_preview::RawPreview> rawPreview_;
     std::unique_ptr<RawDevelopRecorder> frameProcessor_;
     std::unique_ptr<rawr::local_tone::ExposureFusionProcessor> localTone_;
+    std::unique_ptr<rawr::local_contrast::LocalContrastProcessor> localContrast_;
     FrameSubmitCoordinator realtime_;
     bool configured_ = false;
     uint64_t generation_ = 0;

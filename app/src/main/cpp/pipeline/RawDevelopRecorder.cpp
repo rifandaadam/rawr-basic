@@ -134,7 +134,8 @@ RawDevelopRecorder::RawDevelopRecorder(raw_preview::RawPreview& rawPreview, tone
                                        rawrcam::monitoring::ImageScopesProcessor& imageScopes,
                                        rawrcam::presentation::SwapchainRenderer& presentation,
                                        rawrcam::diagnostics::GpuTimingTracker& performance, Audit audit,
-                                       rawr::local_tone::ExposureFusionProcessor* localTone)
+                                       rawr::local_tone::ExposureFusionProcessor* localTone,
+                                       rawr::local_contrast::LocalContrastProcessor* localContrast)
     : rawPreview_(rawPreview),
       tonemap_(tonemap),
       acquireFilm_(std::move(acquireFilm)),
@@ -143,7 +144,7 @@ RawDevelopRecorder::RawDevelopRecorder(raw_preview::RawPreview& rawPreview, tone
       monitor_(monitoringOverlay, imageScopes, presentation, performance),
       performance_(performance),
       audit_(std::move(audit)),
-      localTone_(localTone) {}
+      localTone_(localTone), localContrast_(localContrast) {}
 
 RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& in, uint32_t auditSubmitCount) const {
     auto& slot = in.slot;
@@ -516,6 +517,35 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
         lt.params = rawr::local_tone::fusionParams(localTone.shadowsEv, localTone.highlightsEv, localTone.sigma, localTone.coarsestMip, localTone.boostLocalContrast != 0);
         lt.slot = in.slotIndex;
         localTone_->record(lt);
+    }
+
+    // vkdt local contrast (guided-filter clarity): same scene-linear images,
+    // after the fusion, before film/tonemap. detail 0 = off.
+    const rawr::local_contrast::Params localContrast{localTone.localContrastRadius, localTone.localContrastEdges,
+                                                     localTone.localContrastDetail, localTone.localContrastThrs};
+    if (localContrast_ && in.diagnosticMode == 0u && rawr::local_contrast::active(localContrast) &&
+        rawr::local_contrast::validParams(localContrast)) {
+        VkMemoryBarrier readDone{};
+        readDone.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        readDone.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        readDone.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(slot.command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+                             1, &readDone, 0, nullptr, 0, nullptr);
+        rawr::local_contrast::LocalContrastRecordInfo lc{};
+        lc.commandBuffer = slot.command;
+        lc.width = in.previewWidth;
+        lc.height = in.previewHeight;
+        lc.measure = {slot.linear.image, slot.linear.view};
+        lc.targets[0] = lc.measure;
+        lc.targetCount = 1;
+        if (displayImage != slot.linear.image) {
+            lc.targets[1] = {displayImage, displayView};
+            lc.targetCount = 2;
+        }
+        lc.cameraToWorking = composeCameraToAp1(in.sensorToLinearSrgb);
+        lc.params = localContrast;
+        lc.slot = in.slotIndex;
+        localContrast_->record(lc);
     }
 
     performance_.markTonemapInputReady(slot.command, in.slotIndex);

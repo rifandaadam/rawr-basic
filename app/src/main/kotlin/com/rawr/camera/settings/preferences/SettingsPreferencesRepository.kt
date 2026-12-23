@@ -497,7 +497,9 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
             localToneShadowsEv = LocalToneLimits.shadowsEv(p[Keys.localToneShadowsEv] ?: d.localToneShadowsEv),
             localToneTuning = LocalToneTuning(
                 p[Keys.localToneHighlightsEv] ?: 2f, p[Keys.localToneSigma] ?: 5f,
-                p[Keys.localToneMip] ?: 6, p[Keys.localToneBoost] ?: false
+                p[Keys.localToneMip] ?: 6, p[Keys.localToneBoost] ?: false,
+                p[Keys.localContrastDetail] ?: 0f, p[Keys.localContrastRadius] ?: 0.02f,
+                p[Keys.localContrastEdges] ?: 0.03f, p[Keys.localContrastThrs] ?: 0f
             ).sanitized(),
             maxPostGainId = p[Keys.maxPostGainId] ?: d.maxPostGainId,
             autoMinFpsId = p[Keys.autoMinFpsId] ?: d.autoMinFpsId,
@@ -720,6 +722,10 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         p[Keys.localToneSigma] = v.localToneTuning.sigma
         p[Keys.localToneMip] = v.localToneTuning.coarsestMip
         p[Keys.localToneBoost] = v.localToneTuning.boostLocalContrast
+        p[Keys.localContrastDetail] = v.localToneTuning.localContrastDetail
+        p[Keys.localContrastRadius] = v.localToneTuning.localContrastRadius
+        p[Keys.localContrastEdges] = v.localToneTuning.localContrastEdges
+        p[Keys.localContrastThrs] = v.localToneTuning.localContrastThrs
         p[Keys.maxPostGainId] = v.maxPostGainId
         p[Keys.autoMinFpsId] = v.autoMinFpsId
         p[Keys.controlSurfaceStyle] = v.controlSurfaceStyle.name
@@ -1095,6 +1101,10 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         val localToneSigma = floatPreferencesKey("local_tone_sigma")
         val localToneMip = intPreferencesKey("local_tone_mip")
         val localToneBoost = booleanPreferencesKey("local_tone_boost")
+        val localContrastDetail = floatPreferencesKey("local_contrast_detail")
+        val localContrastRadius = floatPreferencesKey("local_contrast_radius")
+        val localContrastEdges = floatPreferencesKey("local_contrast_edges")
+        val localContrastThrs = floatPreferencesKey("local_contrast_thrs")
         val maxPostGainId = stringPreferencesKey("max_post_gain_id")
         val autoMinFpsId = stringPreferencesKey("auto_min_fps_id")
         val controlSurfaceStyle = stringPreferencesKey("control_surface_style")

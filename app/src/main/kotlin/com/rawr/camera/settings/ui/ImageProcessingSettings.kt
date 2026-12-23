@@ -219,6 +219,62 @@ internal fun DynamicRangeSettings(state: SettingsUiState, dispatch: SettingsDisp
                 ChoiceSummary(v.videoAutoKeyExposure.summary)
             }
         }
+        // vkdt local contrast (guided-filter clarity): its own control, independent of the Dynamic Range method.
+        SettingsGroup(
+            title = "Local contrast",
+            description = "Sharpens texture while leaving edges alone (guided-filter clarity, vkdt). Photo only; off at 0."
+        ) {
+            val tuning = v.localToneTuning
+            StandaloneNumericSliderRow(
+                identity = "local_contrast_detail",
+                label = "Detail",
+                supportingText = "0 is off, 1 keeps the detail as measured, above 1 adds it.",
+                minimum = LocalContrastLimits.MIN_DETAIL,
+                maximum = LocalContrastLimits.MAX_DETAIL,
+                step = 0.05f,
+                decimals = 2,
+                value = tuning.localContrastDetail,
+                defaultValue = 0f
+            ) { dispatch.invoke(SetLocalTone(tuning = tuning.copy(localContrastDetail = it))) }
+            if (tuning.localContrastDetail > 0f) {
+                SettingDivider()
+                StandaloneNumericSliderRow(
+                    identity = "local_contrast_radius",
+                    label = "Radius",
+                    supportingText = "Guided-filter radius, as a fraction of the width.",
+                    minimum = LocalContrastLimits.MIN_RADIUS,
+                    maximum = LocalContrastLimits.MAX_RADIUS,
+                    step = 0.001f,
+                    decimals = 3,
+                    value = tuning.localContrastRadius,
+                    defaultValue = 0.02f
+                ) { dispatch.invoke(SetLocalTone(tuning = tuning.copy(localContrastRadius = it))) }
+                SettingDivider()
+                StandaloneNumericSliderRow(
+                    identity = "local_contrast_thrs",
+                    label = "Threshold",
+                    supportingText = "Detail below this amplitude is left alone.",
+                    minimum = LocalContrastLimits.MIN_THRS,
+                    maximum = LocalContrastLimits.MAX_THRS,
+                    step = 0.0005f,
+                    decimals = 4,
+                    value = tuning.localContrastThrs,
+                    defaultValue = 0f
+                ) { dispatch.invoke(SetLocalTone(tuning = tuning.copy(localContrastThrs = it))) }
+                SettingDivider()
+                StandaloneNumericSliderRow(
+                    identity = "local_contrast_edges",
+                    label = "Edge protection",
+                    supportingText = "Higher treats more of the image as an edge and leaves it alone.",
+                    minimum = LocalContrastLimits.MIN_EDGES,
+                    maximum = LocalContrastLimits.MAX_EDGES,
+                    step = 0.001f,
+                    decimals = 3,
+                    value = tuning.localContrastEdges,
+                    defaultValue = 0.03f
+                ) { dispatch.invoke(SetLocalTone(tuning = tuning.copy(localContrastEdges = it))) }
+            }
+        }
     }
 }
 
