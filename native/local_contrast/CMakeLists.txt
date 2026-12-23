@@ -23,7 +23,7 @@ set(LC_GEN ${CMAKE_CURRENT_BINARY_DIR}/generated)
 file(MAKE_DIRECTORY ${LC_GEN})
 set(LC_SHADERS ${CMAKE_CURRENT_LIST_DIR}/shaders)
 set(LC_HEADERS)
-foreach(NAME lc_base lc_blur lc_ab lc_apply)
+foreach(NAME lc_base lc_blur lc_ab lc_apply lc_sum lc_reduce)
   embed_spirv(${NAME} ${LC_SHADERS}/${NAME}.comp ${NAME}_spv OUTPUT_DIR ${LC_GEN} HEADERS_VAR LC_HEADERS
     FLAGS --target-env=vulkan1.1 -O -I${LC_SHADERS} DEPENDS ${LC_SHADERS}/lc_common.glsl)
 endforeach()

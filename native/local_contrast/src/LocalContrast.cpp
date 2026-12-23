@@ -11,6 +11,8 @@
 #include "lc_apply.h"
 #include "lc_base.h"
 #include "lc_blur.h"
+#include "lc_reduce.h"
+#include "lc_sum.h"
 #include "rawr/vk/DeviceObjects.h"
 #include "rawr/vk/OwnedImage.h"
 
@@ -36,8 +38,10 @@ void check(VkResult result, const char* what) {
 constexpr std::uint32_t kBaseShift = 2;
 constexpr std::uint32_t kMaxBaseBlurRadius = 128;
 
-// base, blurH, blurV, ab, blurH2, blurV2, apply.
-constexpr std::uint32_t kSetsPerSlot = 7;
+// base, blurH, blurV, ab, blurH2, blurV2, apply, wgif-sum, wgif-reduce.
+constexpr std::uint32_t kSetsPerSlot = 9;
+// Max WGIF partial sums per slot (x8*y8 workgroups at 1/4 base res).
+constexpr std::uint32_t kMaxWgifGroups = 1u << 20;
 
 }  // namespace
 
@@ -47,6 +51,7 @@ struct LocalContrastProcessor::Impl {
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkPipeline base = VK_NULL_HANDLE, blur = VK_NULL_HANDLE, ab = VK_NULL_HANDLE, apply = VK_NULL_HANDLE;
+    VkPipeline sum = VK_NULL_HANDLE, reduce = VK_NULL_HANDLE;
     VkSampler sampler = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
 
@@ -54,20 +59,31 @@ struct LocalContrastProcessor::Impl {
         rawr::vk::DeviceObjects images;
         std::uint32_t fullW = 0, fullH = 0, baseW = 0, baseH = 0;
         rawr::vk::OwnedImage luma, blurred, scratch, coef;
+        VkBuffer partial = VK_NULL_HANDLE, global = VK_NULL_HANDLE;
+        std::uint32_t groupCount = 0;
         VkDescriptorSet sets[kSetsPerSlot]{};
         bool initialized = false;
     };
     std::vector<Slot> slots;
 
+    std::uint32_t memoryType(std::uint32_t bits, VkMemoryPropertyFlags flags) const {
+        VkPhysicalDeviceMemoryProperties props{};
+        vkGetPhysicalDeviceMemoryProperties(gpu.physicalDevice, &props);
+        for (std::uint32_t i = 0; i < props.memoryTypeCount; ++i)
+            if ((bits & (1u << i)) && (props.memoryTypes[i].propertyFlags & flags) == flags) return i;
+        throw std::runtime_error("local_contrast: no memory type");
+    }
+
     Impl(const rawr::vk::GpuContext& context, std::uint32_t slotCount) : gpu(context), objects(context.device) {
         if (!gpu.device || !gpu.physicalDevice) throw std::invalid_argument("local_contrast: missing device");
         slotCount = std::clamp<std::uint32_t>(slotCount, 1u, kMaxSlots);
         std::vector<VkDescriptorSetLayoutBinding> bindings;
-        for (std::uint32_t b = 0; b < 6; ++b) {
+        for (std::uint32_t b = 0; b < 8; ++b) {
             VkDescriptorSetLayoutBinding binding{};
             binding.binding = b;
             binding.descriptorType =
-                b < 4 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                b < 4 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+                      : (b < 6 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
             binding.descriptorCount = 1;
             binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
             bindings.push_back(binding);
@@ -91,6 +107,8 @@ struct LocalContrastProcessor::Impl {
         blur = pipeline(lc_blur_spv, lc_blur_spv_size);
         ab = pipeline(lc_ab_spv, lc_ab_spv_size);
         apply = pipeline(lc_apply_spv, lc_apply_spv_size);
+        sum = pipeline(lc_sum_spv, lc_sum_spv_size);
+        reduce = pipeline(lc_reduce_spv, lc_reduce_spv_size);
 
         VkSamplerCreateInfo si{};
         si.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -103,11 +121,12 @@ struct LocalContrastProcessor::Impl {
 
         const std::uint32_t sets = slotCount * kSetsPerSlot;
         const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, sets * 4u},
-                                              {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, sets * 2u}};
+                                              {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, sets * 2u},
+                                              {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sets * 2u}};
         VkDescriptorPoolCreateInfo poolInfo{};
         poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         poolInfo.maxSets = sets;
-        poolInfo.poolSizeCount = 2;
+        poolInfo.poolSizeCount = 3;
         poolInfo.pPoolSizes = sizes;
         check(vkCreateDescriptorPool(gpu.device, &poolInfo, nullptr, &pool), "descriptor pool");
         objects.adoptDescriptorPool(pool);
@@ -157,6 +176,32 @@ struct LocalContrastProcessor::Impl {
         slot.blurred = make(w, h);
         slot.scratch = make(w, h);
         slot.coef = make(w, h);
+        // WGIF partial sums: one float per 8x8 base workgroup, plus a 1-float mean.
+        const std::uint32_t gx = (w + 7u) / 8u, gy = (h + 7u) / 8u;
+        slot.groupCount = std::min<std::uint32_t>(gx * gy, kMaxWgifGroups);
+        const auto makeBuffer = [&](VkDeviceSize bytes) -> VkBuffer {
+            VkBufferCreateInfo bi{};
+            bi.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+            bi.size = bytes;
+            bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+            bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            VkBuffer buf = VK_NULL_HANDLE;
+            check(vkCreateBuffer(gpu.device, &bi, nullptr, &buf), "buffer");
+            fresh.adoptBuffer(buf);
+            VkMemoryRequirements req{};
+            vkGetBufferMemoryRequirements(gpu.device, buf, &req);
+            VkMemoryAllocateInfo ai{};
+            ai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+            ai.allocationSize = req.size;
+            ai.memoryTypeIndex = memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            VkDeviceMemory mem = VK_NULL_HANDLE;
+            check(vkAllocateMemory(gpu.device, &ai, nullptr, &mem), "buffer memory");
+            fresh.adoptMemory(mem);
+            check(vkBindBufferMemory(gpu.device, buf, mem, 0), "buffer bind");
+            return buf;
+        };
+        slot.partial = makeBuffer(VkDeviceSize(slot.groupCount) * sizeof(float));
+        slot.global = makeBuffer(16);
         slot.images = std::move(fresh);
         slot.fullW = fullW;
         slot.fullH = fullH;
@@ -183,6 +228,18 @@ struct LocalContrastProcessor::Impl {
             ++n;
         }
         vkUpdateDescriptorSets(gpu.device, n, writes, 0, nullptr);
+    }
+
+    void writeBuffer(VkDescriptorSet set, std::uint32_t binding, VkBuffer buffer, VkDeviceSize size) {
+        VkDescriptorBufferInfo info{buffer, 0, size};
+        VkWriteDescriptorSet write{};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = set;
+        write.dstBinding = binding;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        write.pBufferInfo = &info;
+        vkUpdateDescriptorSets(gpu.device, 1, &write, 0, nullptr);
     }
 };
 
@@ -224,6 +281,12 @@ bool LocalContrastProcessor::record(const LocalContrastRecordInfo& info) {
     d.write(slot.sets[5], {{0, slot.scratch.view}, {4, slot.blurred.view}});
     d.write(slot.sets[6],
             {{0, info.targets[0].view}, {1, info.targets[info.targetCount - 1].view}, {5, slot.scratch.view}});
+    // WGIF weight normalisation: sum(1/(var+e)) over the base grid.
+    d.write(slot.sets[7], {{0, slot.scratch.view}});
+    d.writeBuffer(slot.sets[3], 7, slot.global, 16);
+    d.writeBuffer(slot.sets[7], 6, slot.partial, VkDeviceSize(slot.groupCount) * sizeof(float));
+    d.writeBuffer(slot.sets[8], 6, slot.partial, VkDeviceSize(slot.groupCount) * sizeof(float));
+    d.writeBuffer(slot.sets[8], 7, slot.global, 16);
 
     {
         std::vector<VkImageMemoryBarrier> barriers;
@@ -279,11 +342,31 @@ bool LocalContrastProcessor::record(const LocalContrastRecordInfo& info) {
     dispatch(d.blur, slot.sets[2], slot.baseW, slot.baseH, 8);
     memory();
 
-    // 4. guided-filter coefficients (a, b).
+    // 4. WGIF weight normalisation: C = mean(1/(var + e)) over the base grid.
+    //    lc_sum: per-workgroup partial sums of 1/(var+e) from the blurred luma.
+    //    lc_reduce: sum the partials into global[0] = C.
+    push.pass[0] = 0;
+    push.pass[1] = 0;
+    dispatch(d.sum, slot.sets[7], slot.baseW, slot.baseH, 8);
+    memory();
+    push.pass[0] = slot.groupCount;
+    push.pass[1] = slot.baseW * slot.baseH;
+    {
+        // lc_reduce is a single workgroup of 256 threads over all partials.
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d.reduce);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d.layout, 0, 1, &slot.sets[8], 0, nullptr);
+        vkCmdPushConstants(cmd, d.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+        vkCmdDispatch(cmd, 1, 1, 1);
+    }
+    memory();
+
+    // 5. WGIF guided-filter coefficients (a, b).
     dispatch(d.ab, slot.sets[3], slot.baseW, slot.baseH, 8);
     memory();
 
     // 5-6. separable blur of (a, b); final ab in slot.scratch.
+    push.pass[0] = blurR;
+    push.pass[1] = 0;
     push.pass[2] = 1;
     push.pass[3] = 0;
     dispatch(d.blur, slot.sets[4], slot.baseW, slot.baseH, 8);

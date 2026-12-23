@@ -11,11 +11,12 @@
 #include "rawr/vk/GpuContext.h"
 
 // Local contrast after vkdt's contrast module (src/pipe/modules/contrast,
-// hanatos/vkdt): a self-guided filter extracts a coarse luminance, and the
-// difference (the detail) is added back with a threshold, sharpening texture
-// while leaving edges alone.
+// hanatos/vkdt): a self-guided Weighted Guided Image Filter
+// (Li, Zheng, Zhu, Xu, Bi, IEEE TIP 2014, Eqn 5/9) extracts a coarse luminance,
+// and the difference (the detail) is added back with a threshold, sharpening
+// texture while leaving edges alone.
 //   l0 = luminance(rgb)
-//   l1 = guided(I = l0, p = l0)     (coarse luma)
+//   l1 = WGIF(I = l0, p = l0), weight Gamma from the local variance
 //   d  = l0 - l1
 //   lum = l1 + sign(d) * detail * max(0, |d| - thrs)
 //   rgb *= clamp(lum / max(l0, 0.01), 0, 4)
@@ -32,9 +33,11 @@ struct ImageRef {
 };
 
 // vkdt's contrast parameters. radius is a fraction of the image width.
+// edges is the WGIF regularisation lambda (the guided-filter epsilon): the
+// effective regularisation is eps^2 / Gamma, with Gamma the edge-aware weight.
 struct Params {
-    float radius = 0.02f;  // guided-filter radius, fraction of width
-    float edges = 0.03f;   // guided-filter epsilon (edge threshold)
+    float radius = 0.02f;  // WGIF radius, fraction of width
+    float edges = 0.03f;   // WGIF lambda / edge threshold
     float detail = 1.0f;   // vkdt detail: 1 = identity (at thrs 0), below 1 smooths, above 1 adds
     float thrs = 0.0f;     // detail threshold
 };

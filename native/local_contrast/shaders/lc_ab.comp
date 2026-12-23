@@ -1,11 +1,16 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
-// Guided-filter coefficients from the blurred (mean_I, mean_I^2). For the
-// self-guided filter cov = var, so a = clamp(var / (var + eps^2), -5, 5) and
-// b = mean_I - a * mean_I (vkdt shared/guided2f.comp).
+// Weighted Guided Image Filtering coefficients (Li, Zheng, Zhu, Xu, Bi, IEEE
+// TIP 2014, Eqn 5 and 9). Self-guided (p = I, so cov = var):
+//   Gamma = clamp((var + e) * C, 1e-6, ...)      C = mean(1/(var+e)) from lc_reduce
+//   a     = clamp(var / (var + 1e-8 + eps^2 / Gamma), -5, 5)
+//   b     = mean_I - a * mean_I
+// The spatially varying eps^2/Gamma keeps edges sharp (Gamma large at edges)
+// and smooths flat areas (Gamma small there); plain guided filter has a fixed eps^2.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 0, rgba16f) uniform writeonly image2D dst;
 layout(binding = 4) uniform sampler2D src;  // blurred (mean_I, mean_I^2)
+layout(binding = 7, std430) readonly buffer Global { float global[]; };
 #include "lc_common.glsl"
 
 void main() {
@@ -15,7 +20,8 @@ void main() {
     const float meanI = m.x;
     const float var = max(m.y - meanI * meanI, 0.0);
     const float eps = pc.params.y;
-    const float a = clamp(var / (var + 1e-8 + eps * eps), -5.0, 5.0);
+    const float gamma = max((var + kLcWgifE) * global[0], 1e-6);
+    const float a = clamp(var / (var + 1e-8 + eps * eps / gamma), -5.0, 5.0);
     const float b = meanI - a * meanI;
     imageStore(dst, q, vec4(a, b, 0.0, 1.0));
 }

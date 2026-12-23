@@ -12,4 +12,9 @@ layout(push_constant) uniform LcPush {
 // Rec.709 luma of the scene-linear working image.
 const vec3 kLcLuma = vec3(0.2126, 0.7152, 0.0722);
 float lcLuma(vec3 rgb) { return dot(rgb, kLcLuma); }
+
+// WGIF weight floor e = (0.001 * L)^2 with L the guide dynamic range. L is
+// approximated as 1 (scene-linear luma is normalized around 1 = white, the
+// same domain the other local stages work in), so e = 1e-6.
+const float kLcWgifE = 1e-6;
 #endif

@@ -67,12 +67,23 @@ std::vector<float> reference(const std::vector<float>& rgba, int w, int h, const
     };
     blur2(base, blurR, true, false);
     blur2(base, blurR, false, true);
+    // WGIF weight normalization C = mean(1/(var+e)) over the blurred base grid,
+    // then gamma = (var+e)*C and the spatially varying eps^2/gamma.
+    constexpr float kE = 1e-6f;
+    double sumInv = 0.0;
+    for (std::size_t i = 0; i < base.size(); i += 2) {
+        const float meanI = base[i];
+        const float var = std::max(base[i + 1] - meanI * meanI, 0.0f);
+        sumInv += 1.0 / double(var + kE);
+    }
+    const float C = float(sumInv / double(base.size() / 2));
     // ab
     std::vector<float> coef(base.size());
     for (std::size_t i = 0; i < base.size(); i += 2) {
         const float meanI = base[i];
         const float var = std::max(base[i + 1] - meanI * meanI, 0.0f);
-        const float a = std::clamp(var / (var + 1e-8f + p.edges * p.edges), -5.0f, 5.0f);
+        const float gamma = std::max((var + kE) * C, 1e-6f);
+        const float a = std::clamp(var / (var + 1e-8f + p.edges * p.edges / gamma), -5.0f, 5.0f);
         coef[i] = a;
         coef[i + 1] = meanI - a * meanI;
     }
