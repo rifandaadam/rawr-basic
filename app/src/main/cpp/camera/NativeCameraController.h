@@ -122,6 +122,8 @@ class NativeCameraController {
         // Effective solver limits, request ISO coordinate.
         int32_t isoMin = 0, isoMax = 0, isoAnalogMax = 0;
         int64_t shutterMinNs = 0, shutterMaxNs = 0, shutterStartNs = 0;
+        // Hard ceiling behind a soft shutterMaxNs (fast-shutter 1/focal); 0 = shutterMaxNs is hard.
+        int64_t shutterHardMaxNs = 0;
         // Sensor's longest exposure: bounds a user-locked S shutter, which the
         // handheld shutterMaxNs (Auto/I only) must not shorten.
         int64_t sensorShutterMaxNs = 0;

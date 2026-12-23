@@ -621,7 +621,6 @@ std::string serializeCameraProfile(const CameraProfile& profile) {
                            : r.fullResExposureMode == FullResExposureMode::Balanced ? "balanced"
                                                                                    : "fastShutter");
             if (r.lowNoiseLongestShutterNs > 0) photo.number("lowNoiseLongestShutterNs", r.lowNoiseLongestShutterNs);
-            if (r.fastMinShutterNs > 0) photo.number("fastMinShutterNs", r.fastMinShutterNs);
             if (r.photoLevels) photo.raw("levels", levelsJson(*r.photoLevels));
             streams.raw("photo", appendStreamFields(streamJson(*r.photoStream), photo));
         }
@@ -1058,7 +1057,6 @@ std::optional<LensRoute> readLens(const Json& l, std::string* error) {
         }
         r.lowNoiseLongestShutterNs =
             int64_t(std::clamp(p->num("lowNoiseLongestShutterNs"), 0.0, double(kExtendedShutterMaxNs)));
-        r.fastMinShutterNs = int64_t(std::clamp(p->num("fastMinShutterNs"), 0.0, double(kExtendedShutterMaxNs)));
         r.photoStream = photo;
     }
 

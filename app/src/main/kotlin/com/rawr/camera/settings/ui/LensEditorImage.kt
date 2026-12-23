@@ -390,7 +390,7 @@ internal fun ExtendedExposureGroup(exposure: LensExposure, onChange: (LensExposu
             "Highest ISO",
             exposure.isoMax.toFloat(),
             if (exposure.extended) "0 keeps the camera's limit"
-            else "Caps ISO (e.g. DCG 797). 0 keeps the camera's limit"
+            else "Caps ISO (e.g. DCG 797) for the viewfinder and full-res modes. 0 keeps the camera's limit"
         ) { v ->
             onChange(exposure.copy(isoMax = v.toInt().coerceIn(0, EXTENDED_ISO_MAX)))
         }

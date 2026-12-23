@@ -113,7 +113,7 @@ struct CameraControlCapabilities {
     bool fullResBalanced = false;
     int32_t fullResSensitivityMax = 0;
     // Resolved full-res shutter policy bounds: longest low-noise shutter and the fast-shutter duration ceiling
-    // (equivalent to the Minimum shutter speed floor).
+    // (the lens-derived 1/focal bound, soft: see fastShutterStillPair).
     int64_t lowNoiseLongestShutterNs = 0;
     int64_t fastShutterMaxExposureNs = 0;
     // Effective maximum the viewfinder/DCG ring actually honours. Starts at sensitivityMax and can be lowered by a

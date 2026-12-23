@@ -88,6 +88,21 @@ void testAutoHybridShutterBounds() {
     assert(b.first == 27'777'778 && b.second == 13'888'889);
 }
 
+void testFastShutterStillPair() {
+    // Bright: shutter at the ISO floor, shorter than the bound.
+    auto pair = fastShutterStillPair(5'000'000.0 * 100.0, 100, 6400, 13'638, 1'000'000'000, 40'000'000);
+    assert(pair.sensitivity == 100 && pair.exposureTimeNs == 5'000'000);
+    // Dark: the bound holds and ISO rises to keep the target EV.
+    pair = fastShutterStillPair(60'000'000.0 * 320.0, 100, 6400, 13'638, 1'000'000'000, 40'000'000);
+    assert(pair.exposureTimeNs == 40'000'000 && pair.sensitivity == 480);
+    // Very dark: ISO maxes at the bound, so the shutter runs slower (up to the hard max) to keep the EV.
+    pair = fastShutterStillPair(200'000'000.0 * 6400.0, 100, 6400, 13'638, 1'000'000'000, 40'000'000);
+    assert(pair.sensitivity == 6400 && pair.exposureTimeNs == 200'000'000);
+    // Past the hard exposure max: clamp there.
+    pair = fastShutterStillPair(2'000'000'000.0 * 6400.0, 100, 6400, 13'638, 1'000'000'000, 40'000'000);
+    assert(pair.sensitivity == 6400 && pair.exposureTimeNs == 1'000'000'000);
+}
+
 void testLowNoiseStillPair() {
     // 60 ms @ ISO 320 target EV -> 200 ms @ ISO 96 with a 200 ms soft shutter cap.
     auto pair = lowNoiseStillPair(60'000'000.0 * 320.0, 20, 2560, 13638, 1'000'000'000, 200'000'000);
@@ -105,6 +120,7 @@ void testLowNoiseStillPair() {
 
 int main() {
     testAutoHybridShutterBounds();
+    testFastShutterStillPair();
     testLowNoiseStillPair();
     testSetGetClear();
     testTypes();

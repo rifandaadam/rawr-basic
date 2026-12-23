@@ -114,7 +114,7 @@ void SessionFrameCallbacks::updateRawrAe(const image_scopes::SceneExposureStatsD
                                                    : context.shutterMaxNs;
     settings.limits = ae::Limits{context.isoMin,       context.isoMax, context.isoAnalogMax,
                                  context.shutterMinNs, shutterMax,     std::min(context.shutterStartNs, shutterMax),
-                                 context.config.maxDigitalGainEv};
+                                 context.config.maxDigitalGainEv, context.shutterHardMaxNs};
     ae::FrameObservation f{stats->weightedBins, std::log2(clipLuma), exposure->logExposure(), exposure->shutterNs,
                            exposure->iso, metadata.aperture.value_or(0.0f), timestampNs};
     static_assert(image_scopes::kSceneChannelClip == ae::kChannelClip);

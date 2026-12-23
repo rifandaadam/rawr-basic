@@ -127,6 +127,11 @@ CameraControlState readInitialCameraControlState(const ACameraMetadata* characte
         const int32_t advertised =
             caps.advertisedSensitivityMax > 0 ? caps.advertisedSensitivityMax : caps.sensitivityMax;
         caps.fullResSensitivityMax = std::max(caps.sensitivityMax, advertised);
+        // "Highest ISO" is an extra cap on top of the mode's own HAL range (never a replacement): the full-res
+        // modes keep their per-mode advertised ceiling, and the user's cap only lowers it.
+        if (!route.exposure.extended && route.exposure.isoMax > 0 &&
+            route.exposure.isoMax >= caps.sensitivityMin)
+            caps.fullResSensitivityMax = std::min(caps.fullResSensitivityMax, route.exposure.isoMax);
         // Low-noise keeps the ISO range at the viewfinder cap; only fast-shutter exposes the full-res range to the
         // UI/manual controls.
         if (!caps.fullResLowNoise) caps.sensitivityMax = caps.fullResSensitivityMax;

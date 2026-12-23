@@ -157,6 +157,26 @@ int main() {
         s = solve(r);
         assert(near(s.digitalGainEv, 2.0, 1e-4) && s.underexposed);
     }
+    // Solver: soft shutter bound (fast-shutter 1/focal). While ISO can rise the bound holds; once ISO is at its
+    // analog max and the target EV is still short, the shutter slows to the hard ceiling instead of underexposing.
+    {
+        SolveRequest r;
+        r.limits = Limits{100, 6400, 1600, 20'000, 66'666'667, 33'333'333, 2.0f, 200'000'000};
+        r.exposure = 40'000'000.0 * 1600.0;  // 64e9: the bound holds, ISO rises to 960
+        auto s = solve(r);
+        assert(s.shutterNs == 66'666'667 && s.iso == 960);
+        r.exposure = 100'000'000.0 * 1600.0;  // 160e9: ISO maxes at the bound; digital gain meets the EV
+        s = solve(r);
+        assert(s.iso == 1600 && s.shutterNs == 66'666'667 && near(s.digitalGainEv, std::log2(1.5), 0.01));
+        r.exposure = 300'000'000.0 * 1600.0;  // 480e9: past the digital cap, shutter slows to the hard ceiling
+        s = solve(r);
+        assert(s.shutterNs == 200'000'000 && s.iso == 1600 && near(s.digitalGainEv, std::log2(1.5), 0.01));
+        // Without a hard ceiling the bound stays hard (existing behaviour).
+        r.limits.shutterHardMaxNs = 0;
+        r.exposure = 300'000'000.0 * 1600.0;
+        s = solve(r);
+        assert(s.shutterNs == 66'666'667 && s.iso == 1600 && s.underexposed);
+    }
     // Solver: flicker. Auto/I shutters >= one period are whole periods.
     {
         SolveRequest r;

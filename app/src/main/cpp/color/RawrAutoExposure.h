@@ -52,6 +52,10 @@ struct Limits {
     // geometrically to shutterMaxNs over kCapRampEv of extra demand.
     std::int64_t shutterStartNs = 33'333'333;
     float maxDigitalGainEv = 2.0f;
+    // Hard shutter ceiling used only when shutterMaxNs is a soft bound (fast-shutter 1/focal): the shutter may
+    // pass shutterMaxNs up to this value when ISO is already at its max and the target EV is still short.
+    // 0 = shutterMaxNs is a hard bound.
+    std::int64_t shutterHardMaxNs = 0;
 };
 
 struct SolveRequest {
@@ -99,6 +103,7 @@ inline Solution solve(const SolveRequest& r) noexcept {
     const double isoAnalog = std::clamp<double>(std::min(l.isoAnalogMax, l.isoMax), isoMin, std::max<double>(isoMin, l.isoMax));
     const auto tMin = std::max<std::int64_t>(1, l.shutterMinNs);
     const auto tMax = std::max(tMin, l.shutterMaxNs);
+    const auto tHard = std::max(tMax, std::max(tMin, l.shutterHardMaxNs));
     const double e = std::max(1.0, r.exposure);
     double shutter = 0.0;
     switch (r.mode) {
@@ -141,13 +146,24 @@ inline Solution solve(const SolveRequest& r) noexcept {
         iso = e / double(s.shutterNs);
     }
     s.iso = std::int32_t(std::lround(std::clamp(iso, isoMin, isoAnalog)));
-    const double got = double(s.shutterNs) * double(s.iso);
-    const double shortEv = std::log2(e / got);
+    double got = double(s.shutterNs) * double(s.iso);
+    double shortEv = std::log2(e / got);
     // I: digital gain only stands in for the user's ISO past analog; a dark
     // scene at the longest shutter stays dark (the user's ISO choice shows).
     double digitalCap = std::max(0.0f, l.maxDigitalGainEv);
     if (r.mode == Mode::IsoPriority)
         digitalCap = std::min(digitalCap, std::max(0.0, std::log2(std::max<double>(r.lockedIso, isoMin) / isoAnalog)));
+    // Soft shutter bound (fast-shutter 1/focal): once ISO is at its max and the target EV is still short past the
+    // digital gain cap, let the shutter run slower up to the hard ceiling instead of underexposing.
+    if (r.mode == Mode::Auto && shortEv - digitalCap > 1.0 / 16.0 &&
+        s.iso >= std::int32_t(std::lround(isoAnalog)) && tHard > tMax) {
+        const auto extended = snapToFlicker(e / double(s.iso), r.flickerPeriodNs, tMin, tHard);
+        if (extended > s.shutterNs) {
+            s.shutterNs = extended;
+            got = double(s.shutterNs) * double(s.iso);
+            shortEv = std::log2(e / got);
+        }
+    }
     s.digitalGainEv = float(std::clamp(shortEv, 0.0, digitalCap));
     s.underexposed = shortEv - double(s.digitalGainEv) > 1.0 / 16.0;
     s.overexposed = shortEv < -1.0 / 16.0;

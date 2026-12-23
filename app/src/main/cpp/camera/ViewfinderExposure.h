@@ -54,6 +54,32 @@ inline std::pair<int64_t, int64_t> autoHybridShutterBoundsNs(double focalEquival
     return {lowNoise, fast};
 }
 
+// Fast-shutter still pair: keep the target EV. The fast-shutter bound (1/focal) is a soft floor on shutter speed:
+// while ISO can still rise, the shutter stays at or faster than the bound; once ISO reaches its max and the target EV
+// is still short, the shutter is allowed to run slower (up to the hard exposure max) instead of underexposing.
+inline SensorExposurePair fastShutterStillPair(double targetEv, int32_t isoMin, int32_t isoMax,
+                                               int64_t exposureMinNs, int64_t exposureMaxNs,
+                                               int64_t fastShutterMaxNs) {
+    const int32_t minIso = std::max(1, isoMin);
+    const int32_t maxIso = std::max(minIso, isoMax);
+    const int64_t minT = std::max<int64_t>(1, exposureMinNs);
+    const int64_t maxT = std::max<int64_t>(minT, exposureMaxNs);
+    const int64_t softMax = std::clamp(fastShutterMaxNs, minT, maxT);
+    if (!(targetEv > 0.0) || !std::isfinite(targetEv)) return {minT, minIso};
+    // Fastest allowed shutter at the ISO floor; shorter only when the light needs it.
+    int64_t exposure = int64_t(std::clamp<double>(std::llround(targetEv / double(minIso)), double(minT),
+                                                  double(softMax)));
+    if (exposure >= softMax) {
+        // The bound is reached: raise ISO to hold the target EV at the bound.
+        const double needed = std::ceil(targetEv / double(softMax) - 1e-9);
+        const int32_t iso = int32_t(std::clamp<double>(needed, double(minIso), double(maxIso)));
+        exposure = int64_t(std::clamp<double>(std::llround(targetEv / double(iso)), double(minT), double(maxT)));
+    }
+    const int32_t iso = int32_t(std::clamp<double>(std::llround(targetEv / double(exposure)), double(minIso),
+                                                   double(maxIso)));
+    return {exposure, iso};
+}
+
 // Low-noise still pair: keep the target EV, start at the noise-safe ISO floor, extend the shutter up to the preferred
 // still shutter ceiling, and raise ISO only as much as needed to fit that ceiling (then the full-res exposure max).
 inline SensorExposurePair lowNoiseStillPair(double targetEv, int32_t isoFloor, int32_t isoMax,
