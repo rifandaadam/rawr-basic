@@ -345,8 +345,19 @@ data class LocalToneTuning(
     val localContrastDetail: Float = 1f,
     val localContrastRadius: Float = 0.02f,
     val localContrastEdges: Float = 0.03f,
-    val localContrastThrs: Float = 0f
+    val localContrastThrs: Float = 0f,
+    // Dehaze (dark channel prior + two-input WGIF, native dehaze/Dehaze.h).
+    // strength 0 = off; haze is the airlight RGB colour.
+    val dehazeStrength: Float = 0f,
+    val dehazeT0: Float = 0.1f,
+    val dehazeRadius: Float = 0.02f,
+    val dehazeEdges: Float = 0.03f,
+    val dehazeHazeR: Float = 1f,
+    val dehazeHazeG: Float = 1f,
+    val dehazeHazeB: Float = 1f
 ) {
+    val dehazeActive: Boolean get() = dehazeStrength > 0f
+
     fun sanitized() = copy(
         highlightsEv = if (highlightsEv.isFinite()) (highlightsEv.coerceIn(.5f, 2f) * 10f).roundToInt() / 10f else 2f,
         sigma = if (sigma.isFinite()) (sigma.coerceIn(3f, 5f) * 10f).roundToInt() / 10f else 5f,
@@ -362,8 +373,42 @@ data class LocalToneTuning(
         else 0.03f,
         localContrastThrs = if (localContrastThrs.isFinite())
             (localContrastThrs.coerceIn(LocalContrastLimits.MIN_THRS, LocalContrastLimits.MAX_THRS) * 10000f).roundToInt() / 10000f
-        else 0f
+        else 0f,
+        dehazeStrength = if (dehazeStrength.isFinite())
+            (dehazeStrength.coerceIn(DehazeLimits.MIN_STRENGTH, DehazeLimits.MAX_STRENGTH) * 100f).roundToInt() / 100f
+        else 0f,
+        dehazeT0 = if (dehazeT0.isFinite())
+            (dehazeT0.coerceIn(DehazeLimits.MIN_T0, DehazeLimits.MAX_T0) * 100f).roundToInt() / 100f
+        else 0.1f,
+        dehazeRadius = if (dehazeRadius.isFinite())
+            (dehazeRadius.coerceIn(DehazeLimits.MIN_RADIUS, DehazeLimits.MAX_RADIUS) * 1000f).roundToInt() / 1000f
+        else 0.02f,
+        dehazeEdges = if (dehazeEdges.isFinite())
+            (dehazeEdges.coerceIn(DehazeLimits.MIN_EDGES, DehazeLimits.MAX_EDGES) * 1000f).roundToInt() / 1000f
+        else 0.03f,
+        dehazeHazeR = if (dehazeHazeR.isFinite()) dehazeHazeR.coerceIn(0f, 4f) else 1f,
+        dehazeHazeG = if (dehazeHazeG.isFinite()) dehazeHazeG.coerceIn(0f, 4f) else 1f,
+        dehazeHazeB = if (dehazeHazeB.isFinite()) dehazeHazeB.coerceIn(0f, 4f) else 1f
     )
+}
+
+/** Dehaze ranges, shared with native dehaze/Dehaze.h. */
+object DehazeLimits {
+    const val MIN_STRENGTH = 0f
+    const val MAX_STRENGTH = 1f
+    const val STRENGTH_STEP = 0.01f
+    const val MIN_T0 = 0.01f
+    const val MAX_T0 = 1f
+    const val T0_STEP = 0.01f
+    const val MIN_RADIUS = 0.005f
+    const val MAX_RADIUS = 0.04f
+    const val RADIUS_STEP = 0.002f
+    const val MIN_EDGES = 0.005f
+    const val MAX_EDGES = 0.2f
+    const val EDGES_STEP = 0.005f
+    const val MIN_HAZE = 0f
+    const val MAX_HAZE = 4f
+    const val HAZE_STEP = 0.01f
 }
 
 /** vkdt local contrast ranges, shared with native local_contrast/LocalContrast.h. */

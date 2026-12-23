@@ -53,6 +53,12 @@ struct ToneParameters {
     float localContrastRadius = 0.02f;
     float localContrastEdges = 0.03f;
     float localContrastThrs = 0.0f;
+    // Dehaze (dark channel + two-input WGIF): strength 0 = off.
+    float dehazeStrength = 0.0f;
+    float dehazeT0 = 0.1f;
+    float dehazeRadius = 0.02f;
+    float dehazeEdges = 0.03f;
+    float dehazeHazeR = 1.0f, dehazeHazeG = 1.0f, dehazeHazeB = 1.0f;
     // "- Label: value" AgX lines; empty unless the colour render profile is AgX.
     std::string agxControls;
 };
@@ -129,6 +135,17 @@ inline std::string formatLocalTone(const ToneParameters& tone) {
         out << "- Radius: " << std::setprecision(3) << tone.localContrastRadius << '\n'
             << "- Threshold: " << std::setprecision(4) << tone.localContrastThrs << '\n'
             << std::setprecision(3) << "- Edge protection: " << tone.localContrastEdges << '\n';
+    }
+    out << "Dehaze:\n";
+    if (!(tone.dehazeStrength > 0.0f)) {
+        out << "- Strength: off\n";
+    } else {
+        out << "- Strength: " << std::setprecision(2) << tone.dehazeStrength << '\n'
+            << "- Minimum transmission: " << std::setprecision(2) << tone.dehazeT0 << '\n'
+            << "- Radius: " << std::setprecision(3) << tone.dehazeRadius << '\n'
+            << "- Edge protection: " << std::setprecision(3) << tone.dehazeEdges << '\n'
+            << "- Airlight: " << std::setprecision(2) << tone.dehazeHazeR << ", " << tone.dehazeHazeG << ", "
+            << tone.dehazeHazeB << '\n';
     }
     return out.str();
 }

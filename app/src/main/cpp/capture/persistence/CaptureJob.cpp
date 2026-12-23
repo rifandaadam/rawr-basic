@@ -230,6 +230,10 @@ struct Reader {
             v = {};
             bytes(&v, n);  // Two-field local tone recipe; new controls keep their defaults.
         } else if (n == offsetof(tonemap::TonemapParams, localTone) +
+                           offsetof(tonemap::LocalToneParams, dehazeStrength)) {
+            v = {};
+            bytes(&v, n);  // Local contrast layout (before dehaze); dehaze stays off.
+        } else if (n == offsetof(tonemap::TonemapParams, localTone) +
                            offsetof(tonemap::LocalToneParams, localContrastDetail)) {
             v = {};
             bytes(&v, n);  // Five-field local tone recipe; local contrast keeps its defaults (off).

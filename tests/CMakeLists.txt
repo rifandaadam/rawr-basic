@@ -396,6 +396,11 @@ set(ADAPTIVE_TONE_BUILD_TESTS ON CACHE BOOL "" FORCE)
 add_subdirectory("${RAWR_ROOT}/native/adaptive_tone" "${CMAKE_CURRENT_BINARY_DIR}/adaptive_tone")
 add_test(NAME adaptive_tone_vulkan_test COMMAND adaptive_tone_vulkan_test)
 
+# Dehaze (dark channel prior + two-input WGIF transmission) on a host Vulkan device.
+set(DEHAZE_BUILD_TESTS ON CACHE BOOL "" FORCE)
+add_subdirectory("${RAWR_ROOT}/native/dehaze" "${CMAKE_CURRENT_BINARY_DIR}/dehaze")
+add_test(NAME dehaze_vulkan_test COMMAND dehaze_vulkan_test)
+
 # The production DCP shader, exercised on a host Vulkan device.
 find_program(GLSLC glslc REQUIRED)
 include("${RAWR_ROOT}/native/vk_common/cmake/EmbedSpirv.cmake")

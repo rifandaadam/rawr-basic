@@ -1,0 +1,28 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// WGIF weight normalisation, pass 1: per workgroup, sum v = 1/(var + e) from
+// the blurred guide moments (mean_I, mean_I^2 in x,y).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba16f) uniform readonly image2D src;
+layout(binding = 6, std430) buffer Partial { float partial[]; };
+#include "dh_common.glsl"
+
+shared float sSum[64];
+
+void main() {
+    const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    const int li = int(gl_LocalInvocationIndex);
+    float v = 0.0;
+    if (q.x < int(pc.full.z) && q.y < int(pc.full.w)) {
+        const vec4 m = imageLoad(src, q);
+        const float var = max(m.y - m.x * m.x, 0.0);
+        v = 1.0 / (var + kDhWgifE);
+    }
+    sSum[li] = v;
+    barrier();
+    for (int s = 32; s > 0; s >>= 1) {
+        if (li < s) sSum[li] += sSum[li + s];
+        barrier();
+    }
+    if (li == 0) partial[gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x] = sSum[0];
+}

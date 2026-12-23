@@ -1,0 +1,27 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Two-input WGIF coefficients: guide I = luma, target p = transmission t.
+// Moments from the blurred base: (meanI, meanI2, meanP, meanIP).
+//   var = meanI2 - meanI^2, cov = meanIP - meanI*meanP
+//   Gamma = max((var + e) * C, 1e-6)   (C = mean(1/(var+e)))
+//   a = clamp(cov / (var + 1e-8 + eps^2 / Gamma), -5, 5)
+//   b = meanP - a * meanI
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba16f) uniform writeonly image2D dst;
+layout(binding = 4) uniform sampler2D src;
+layout(binding = 7, std430) readonly buffer Global { float global[]; };
+#include "dh_common.glsl"
+
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= int(pc.full.z) || q.y >= int(pc.full.w)) return;
+    const vec4 m = texelFetch(src, q, 0);
+    const float meanI = m.x, meanI2 = m.y, meanP = m.z, meanIP = m.w;
+    const float var = max(meanI2 - meanI * meanI, 0.0);
+    const float cov = meanIP - meanI * meanP;
+    const float eps = pc.params.y;
+    const float gamma = max((var + kDhWgifE) * global[0], 1e-6);
+    const float a = clamp(cov / (var + 1e-8 + eps * eps / gamma), -5.0, 5.0);
+    const float b = meanP - a * meanI;
+    imageStore(dst, q, vec4(a, b, 0.0, 1.0));
+}

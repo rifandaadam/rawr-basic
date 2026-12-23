@@ -1,0 +1,23 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Separable min filter of the dark channel (pass.z/pass.w pick the axis).
+// Keeps the luma (x) from the source; dark is read from y and written to y.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba16f) uniform writeonly image2D dst;
+layout(binding = 4) uniform sampler2D src;
+#include "dh_common.glsl"
+
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= int(pc.full.z) || q.y >= int(pc.full.w)) return;
+    const int radius = int(pc.pass.x);
+    const int dx = int(pc.pass.z), dy = int(pc.pass.w);
+    const ivec2 limit = ivec2(int(pc.full.z), int(pc.full.w));
+    const vec4 center = texelFetch(src, q, 0);
+    float dark = 1e9;
+    for (int i = -radius; i <= radius; ++i) {
+        const ivec2 s = clamp(q + ivec2(i * dx, i * dy), ivec2(0), limit - 1);
+        dark = min(dark, texelFetch(src, s, 0).y);
+    }
+    imageStore(dst, q, vec4(center.x, dark, 0.0, 1.0));
+}

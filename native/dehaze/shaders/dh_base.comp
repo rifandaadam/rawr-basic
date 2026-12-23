@@ -1,0 +1,30 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Base level: per 4x4 block, mean luma I and the dark channel
+//   dark = min over the block of min_c(rgb_c / A_c)
+// Writes (I, dark, 0, 0) at base resolution.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba16f) uniform writeonly image2D dst;
+layout(binding = 2, rgba16f) uniform readonly image2D source;  // full-res linear image
+#include "dh_common.glsl"
+
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= int(pc.full.z) || q.y >= int(pc.full.w)) return;
+    const int f = int(pc.pass.y);
+    const ivec2 origin = q * f;
+    const ivec2 limit = min(origin + ivec2(f), ivec2(pc.full.xy));
+    const ivec2 size = ivec2(pc.full.xy);
+    const vec3 A = max(pc.haze.rgb, vec3(1e-3));
+    float sumLuma = 0.0, minDark = 1e9, n = 0.0;
+    for (int y = origin.y; y < limit.y; ++y)
+        for (int x = origin.x; x < limit.x; ++x) {
+            const vec3 rgb = imageLoad(source, clamp(ivec2(x, y), ivec2(0), size - 1)).rgb;
+            sumLuma += max(dhLuma(rgb), 0.0);
+            const vec3 r = rgb / A;
+            minDark = min(minDark, min(r.r, min(r.g, r.b)));
+            n += 1.0;
+        }
+    n = max(n, 1.0);
+    imageStore(dst, q, vec4(sumLuma / n, minDark, 0.0, 1.0));
+}

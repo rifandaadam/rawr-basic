@@ -4,6 +4,7 @@
 #include <string>
 
 #include "adaptive_tone/AdaptiveTone.h"
+#include "dehaze/Dehaze.h"
 #include "local_contrast/LocalContrast.h"
 #include "local_tone/ExposureFusion.h"
 #include "diagnostics/timing/GpuTimingTracker.h"
@@ -89,6 +90,7 @@ class RealtimePipeline final : public RealtimeResources {
     std::unique_ptr<rawr::local_tone::ExposureFusionProcessor> localTone_;
     std::unique_ptr<rawr::local_contrast::LocalContrastProcessor> localContrast_;
     std::unique_ptr<rawr::adaptive_tone::AdaptiveToneProcessor> adaptiveTone_;
+    std::unique_ptr<rawr::dehaze::DehazeProcessor> dehaze_;
     FrameSubmitCoordinator realtime_;
     bool configured_ = false;
     uint64_t generation_ = 0;

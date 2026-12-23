@@ -188,6 +188,42 @@ void recordAdaptiveTone(RenderResources& resources, RenderCommandSession& comman
          " targets=" + std::to_string(info.targetCount) + " recorded=" + (recorded ? "1" : "0"));
 }
 
+// Dehaze (dark channel prior + two-input WGIF transmission): applied in place on
+// the scene-linear images before the local fusion. strength 0 = off; LOG stays
+// scene-referred.
+void recordDehaze(RenderResources& resources, RenderCommandSession& commands, const RenderedStillContext& rendered,
+                  const RenderResources::Diagnostic& emit) {
+    const auto& lt = rendered.tonemapParams.localTone;
+    const rawr::dehaze::Params params{lt.dehazeRadius, lt.dehazeEdges, lt.dehazeStrength, lt.dehazeT0,
+                                      {lt.dehazeHaze[0], lt.dehazeHaze[1], lt.dehazeHaze[2]}};
+    if (!rawr::dehaze::active(params) || !rawr::dehaze::validParams(params) ||
+        rendered.tonemapParams.renderTransform == tonemap::RenderTransform::Log)
+        return;
+    resources.ensureDehaze();
+    VkMemoryBarrier written{};
+    written.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    written.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    written.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(commands.command(), VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+                         1, &written, 0, nullptr, 0, nullptr);
+    rawr::dehaze::DehazeRecordInfo info{};
+    info.commandBuffer = commands.command();
+    info.width = rendered.width;
+    info.height = rendered.height;
+    const VkImage hdr = resources.postDemosaic().outputImage(), sdr = resources.postDemosaic().sdrOutputImage();
+    info.measure = {hdr, resources.postDemosaic().outputView()};
+    info.targets[0] = info.measure;
+    info.targetCount = 1;
+    if (sdr != VK_NULL_HANDLE && sdr != hdr) {
+        info.targets[1] = {sdr, resources.postDemosaic().sdrOutputView()};
+        info.targetCount = 2;
+    }
+    info.params = params;
+    const bool recorded = resources.dehaze().record(info);
+    emit("DEHAZE requestId=" + std::to_string(rendered.requestId) + " strength=" + std::to_string(params.strength) +
+         " targets=" + std::to_string(info.targetCount) + " recorded=" + (recorded ? "1" : "0"));
+}
+
 // Local tone mapping (exposure fusion): a regional gain applied in
 // place to the scene-linear images every later stage reads (tone/film read
 // the SDR image, the gain map's HDR tap the post-demosaic output), measured
@@ -534,6 +570,7 @@ RenderedStillCompletion executeStillRender(RenderResources& resources, RenderCom
             }
             closeSpareTimings(commands);
             recordAdaptiveTone(resources, commands, rendered, emit);
+            recordDehaze(resources, commands, rendered, emit);
             recordLocalTone(resources, commands, rendered, emit);
             recordLocalContrast(resources, commands, rendered, emit);
         } else if (commands.timingPool()) {

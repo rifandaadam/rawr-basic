@@ -11,6 +11,7 @@
 #include "develop/render/DcpRenderStage.h"
 #include "capture_sharpening/CaptureSharpening.h"
 #include "adaptive_tone/AdaptiveTone.h"
+#include "dehaze/Dehaze.h"
 #include "local_contrast/LocalContrast.h"
 #include "local_tone/ExposureFusion.h"
 #include "post_demosaic/PostDemosaicProcessor.h"
@@ -43,6 +44,7 @@ class RenderResources final {
     rawr::local_tone::ExposureFusionProcessor& localTone() { return *localTone_; }
     rawr::local_contrast::LocalContrastProcessor& localContrast() { return *localContrast_; }
     rawr::adaptive_tone::AdaptiveToneProcessor& adaptiveTone() { return *adaptiveTone_; }
+    rawr::dehaze::DehazeProcessor& dehaze() { return *dehaze_; }
     rawr::capsharp::CaptureSharpening& captureSharpening() { return *captureSharpening_; }
     gainmap::GainmapCompute& gainmap() { return *gainmap_; }
     RenderImageView output() const noexcept { return {output_.image, output_.view}; }
@@ -61,6 +63,7 @@ class RenderResources final {
     void ensureLocalTone();
     void ensureLocalContrast();
     void ensureAdaptiveTone();
+    void ensureDehaze();
     DcpRenderStage& dcpStage() {
         if (!dcpStage_) dcpStage_ = std::make_unique<DcpRenderStage>(physicalDevice_, device_);
         return *dcpStage_;
@@ -124,6 +127,9 @@ class RenderResources final {
     // Adaptive scene-key tone curve, applied scene-linear before the fusion.
     std::unique_ptr<rawr::adaptive_tone::AdaptiveToneProcessor> adaptiveTone_;
     VkDevice adaptiveToneDevice_ = VK_NULL_HANDLE;
+    // Dehaze (dark channel + two-input WGIF), rebuilt on a device change.
+    std::unique_ptr<rawr::dehaze::DehazeProcessor> dehaze_;
+    VkDevice dehazeDevice_ = VK_NULL_HANDLE;
     // Pipelines persist like local tone; the scratch is pixel memory and is
     // released with the other per-capture pixels.
     std::unique_ptr<rawr::capsharp::CaptureSharpening> captureSharpening_;

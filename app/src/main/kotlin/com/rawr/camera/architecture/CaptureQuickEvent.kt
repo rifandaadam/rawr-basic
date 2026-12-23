@@ -49,4 +49,6 @@ sealed interface CaptureQuickEvent {
     data class SetLocalToneTuning(val tuning: LocalToneTuning) : CaptureQuickEvent
     /** vkdt local contrast (guided-filter clarity): the tuning this changes rides in LocalToneTuning. */
     data class SetLocalContrastTuning(val tuning: LocalToneTuning) : CaptureQuickEvent
+    /** Dehaze (dark channel + two-input WGIF): strength/t0/radius/edges ride in LocalToneTuning. */
+    data class SetDehazeTuning(val tuning: LocalToneTuning) : CaptureQuickEvent
 }

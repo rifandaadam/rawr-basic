@@ -40,6 +40,14 @@ struct LocalToneParams {
     float localContrastRadius = 0.02f; // guided-filter radius, fraction of width
     float localContrastEdges = 0.03f;  // guided-filter epsilon
     float localContrastThrs = 0.0f;    // detail threshold
+    // Dehaze (dark-channel prior + two-input WGIF transmission, dehaze/Dehaze.h).
+    // Runs scene-linear before the fusion; strength 0 = off (default), so shorter
+    // journal layouts still mean off.
+    float dehazeStrength = 0.0f;  // 0..1
+    float dehazeT0 = 0.1f;        // minimum transmission
+    float dehazeRadius = 0.02f;   // WGIF radius, fraction of width
+    float dehazeEdges = 0.03f;    // WGIF lambda/edge threshold
+    float dehazeHaze[3] = {1.0f, 1.0f, 1.0f};  // airlight colour
 };
 
 struct TonemapParams {

@@ -106,6 +106,13 @@ internal object CaptureRecipe {
             put("localContrastRadius", v.localToneTuning.localContrastRadius)
             put("localContrastEdges", v.localToneTuning.localContrastEdges)
             put("localContrastThrs", v.localToneTuning.localContrastThrs)
+            put("dehazeStrength", v.localToneTuning.dehazeStrength)
+            put("dehazeT0", v.localToneTuning.dehazeT0)
+            put("dehazeRadius", v.localToneTuning.dehazeRadius)
+            put("dehazeEdges", v.localToneTuning.dehazeEdges)
+            put("dehazeHazeR", v.localToneTuning.dehazeHazeR)
+            put("dehazeHazeG", v.localToneTuning.dehazeHazeG)
+            put("dehazeHazeB", v.localToneTuning.dehazeHazeB)
         })
         put("tone", JSONObject().apply {
             val value = v.activeImageTone()

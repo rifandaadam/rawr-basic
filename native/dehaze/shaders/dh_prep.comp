@@ -1,0 +1,16 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Transmission t = clamp(1 - strength * min_dark, t0, 1) from the dark channel,
+// keeping luma (x). Writes (I, t, 0, 0).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba16f) uniform writeonly image2D dst;
+layout(binding = 4) uniform sampler2D src;
+#include "dh_common.glsl"
+
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= int(pc.full.z) || q.y >= int(pc.full.w)) return;
+    const vec4 m = texelFetch(src, q, 0);
+    const float t = clamp(1.0 - pc.params.z * m.y, pc.params.w, 1.0);
+    imageStore(dst, q, vec4(m.x, t, 0.0, 1.0));
+}

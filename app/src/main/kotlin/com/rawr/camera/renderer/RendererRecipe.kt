@@ -345,7 +345,14 @@ internal object RendererRecipe {
             local.optDouble("localContrastDetail", 1.0).toFloat(),
             local.optDouble("localContrastRadius", 0.02).toFloat(),
             local.optDouble("localContrastEdges", 0.03).toFloat(),
-            local.optDouble("localContrastThrs", 0.0).toFloat()).sanitized()
+            local.optDouble("localContrastThrs", 0.0).toFloat(),
+            local.optDouble("dehazeStrength", 0.0).toFloat(),
+            local.optDouble("dehazeT0", 0.1).toFloat(),
+            local.optDouble("dehazeRadius", 0.02).toFloat(),
+            local.optDouble("dehazeEdges", 0.03).toFloat(),
+            local.optDouble("dehazeHazeR", 1.0).toFloat(),
+            local.optDouble("dehazeHazeG", 1.0).toFloat(),
+            local.optDouble("dehazeHazeB", 1.0).toFloat()).sanitized()
         return d.copy(imageTone = tone, localToneTuning = tuning,
             colorRenderProfile = profile,
             srgbTone = if (profile == ColorRenderProfile.SRgb) profileTone else d.srgbTone,

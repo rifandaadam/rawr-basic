@@ -423,6 +423,8 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
                 }
                 is CaptureQuickEvent.SetLocalContrastTuning ->
                     c.copy(localToneTuning = event.tuning.sanitized())
+                is CaptureQuickEvent.SetDehazeTuning ->
+                    c.copy(localToneTuning = event.tuning.sanitized())
                 is CaptureQuickEvent.SetDynamicRangeStrength ->
                     c.copy(autoKeyExposure = event.strength)
                 is CaptureQuickEvent.SetDynamicRangeLocal ->

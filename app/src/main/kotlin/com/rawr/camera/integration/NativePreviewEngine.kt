@@ -121,6 +121,10 @@ class NativePreviewEngine {
     external fun setAutoKeyMode(handle: Long, mode: Int)
     external fun setLocalTone(handle: Long, shadowsEv: Float, highlightsEv: Float, sigma: Float, coarsestMip: Int, boostLocalContrast: Boolean)
     external fun setLocalContrast(handle: Long, detail: Float, radius: Float, edges: Float, thrs: Float)
+    external fun setDehaze(
+        handle: Long, strength: Float, t0: Float, radius: Float, edges: Float,
+        hazeR: Float, hazeG: Float, hazeB: Float
+    )
 
     external fun setExpectedMergeFrames(handle: Long, frames: Int)
 

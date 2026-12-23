@@ -1,0 +1,23 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// WGIF weight normalisation, pass 2: C = mean(1/(var+e)) from the partials.
+layout(local_size_x = 256, local_size_y = 1) in;
+layout(binding = 6, std430) readonly buffer Partial { float partial[]; };
+layout(binding = 7, std430) writeonly buffer Global { float global[]; };
+#include "dh_common.glsl"
+
+shared float sSum[256];
+
+void main() {
+    const int li = int(gl_LocalInvocationIndex);
+    const uint groups = pc.pass.x;
+    float v = 0.0;
+    for (uint i = uint(li); i < groups; i += 256u) v += partial[i];
+    sSum[li] = v;
+    barrier();
+    for (int s = 128; s > 0; s >>= 1) {
+        if (li < s) sSum[li] += sSum[li + s];
+        barrier();
+    }
+    if (li == 0) global[0] = sSum[0] / max(float(pc.pass.y), 1.0);
+}

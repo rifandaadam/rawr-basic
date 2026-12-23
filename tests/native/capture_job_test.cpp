@@ -78,6 +78,13 @@ int main(int argc, char** argv) {
     j.tone.renderTransform = tonemap::RenderTransform::Rec709;
     j.tone.agx.whiteEv = 9.25f;
     j.tone.localTone = {2.5f, 1.5f, 3.5f, 8u, 1u, 1.75f, 0.015f, 0.04f, 0.002f};
+    j.tone.localTone.dehazeStrength = 0.6f;
+    j.tone.localTone.dehazeT0 = 0.15f;
+    j.tone.localTone.dehazeRadius = 0.025f;
+    j.tone.localTone.dehazeEdges = 0.05f;
+    j.tone.localTone.dehazeHaze[0] = 0.9f;
+    j.tone.localTone.dehazeHaze[1] = 0.92f;
+    j.tone.localTone.dehazeHaze[2] = 0.95f;
     j.filmEnabled = true;
     j.film.film = 14;
     j.film.paper = 5;
@@ -112,7 +119,8 @@ int main(int argc, char** argv) {
                                    uint32_t(offsetof(tonemap::TonemapParams, agx)),
                                    uint32_t(offsetof(tonemap::TonemapParams, localTone)),
                                    uint32_t(offsetof(tonemap::TonemapParams, localTone) + offsetof(tonemap::LocalToneParams, sigma)),
-                                   uint32_t(offsetof(tonemap::TonemapParams, localTone) + offsetof(tonemap::LocalToneParams, localContrastDetail))}) {
+                                   uint32_t(offsetof(tonemap::TonemapParams, localTone) + offsetof(tonemap::LocalToneParams, localContrastDetail)),
+                                   uint32_t(offsetof(tonemap::TonemapParams, localTone) + offsetof(tonemap::LocalToneParams, dehazeStrength))}) {
         std::ifstream in(path, std::ios::binary);
         std::string bytes((std::istreambuf_iterator<char>(in)), {});
         uint32_t fullSize = sizeof(j.tone);
@@ -142,8 +150,16 @@ int main(int argc, char** argv) {
         assert(old.tone.localTone.coarsestMip == (hadTuning ? 8u : 6u));
         assert(old.tone.localTone.boostLocalContrast == (hadTuning ? 1u : 0u));
         // Shorter layouts never carried local contrast: it stays off (identity detail 1) at its defaults.
-        assert(old.tone.localTone.localContrastDetail == 1.0f && old.tone.localTone.localContrastRadius == 0.02f);
-        assert(old.tone.localTone.localContrastEdges == 0.03f && old.tone.localTone.localContrastThrs == 0.0f);
+        const bool hadContrast = oldSize >
+            offsetof(tonemap::TonemapParams, localTone) + offsetof(tonemap::LocalToneParams, localContrastDetail);
+        assert(old.tone.localTone.localContrastDetail == (hadContrast ? 1.75f : 1.0f));
+        assert(old.tone.localTone.localContrastRadius == (hadContrast ? 0.015f : 0.02f));
+        assert(old.tone.localTone.localContrastEdges == (hadContrast ? 0.04f : 0.03f));
+        assert(old.tone.localTone.localContrastThrs == (hadContrast ? 0.002f : 0.0f));
+        // Older layouts never carried dehaze: it stays off at its defaults.
+        assert(old.tone.localTone.dehazeStrength == 0.0f && old.tone.localTone.dehazeT0 == 0.1f);
+        assert(old.tone.localTone.dehazeRadius == 0.02f && old.tone.localTone.dehazeEdges == 0.03f);
+        assert(old.tone.localTone.dehazeHaze[0] == 1.0f && old.tone.localTone.dehazeHaze[2] == 1.0f);
         std::filesystem::remove(oldPath);
     }
 
@@ -188,6 +204,10 @@ int main(int argc, char** argv) {
     assert(restored.tone.localTone.sigma == 3.5f && restored.tone.localTone.coarsestMip == 8u && restored.tone.localTone.boostLocalContrast == 1u);
     assert(restored.tone.localTone.localContrastDetail == 1.75f && restored.tone.localTone.localContrastRadius == 0.015f);
     assert(restored.tone.localTone.localContrastEdges == 0.04f && restored.tone.localTone.localContrastThrs == 0.002f);
+    assert(restored.tone.localTone.dehazeStrength == 0.6f && restored.tone.localTone.dehazeT0 == 0.15f);
+    assert(restored.tone.localTone.dehazeRadius == 0.025f && restored.tone.localTone.dehazeEdges == 0.05f);
+    assert(restored.tone.localTone.dehazeHaze[0] == 0.9f && restored.tone.localTone.dehazeHaze[1] == 0.92f &&
+           restored.tone.localTone.dehazeHaze[2] == 0.95f);
     assert(restored.tone.adaptiveTone.liftEv == 1.25f && restored.tone.adaptiveTone.keyEv == -5.0f &&
            restored.tone.adaptiveTone.highlightEv == -0.5f);
     assert(restored.sharpnessScores.empty());
@@ -196,7 +216,7 @@ int main(int argc, char** argv) {
     assert(restored.dng.resolvedRecipe.find("\"aePostGain\":1.25") != std::string::npos);
     assert(restored.dng.resolvedRecipe.find("\"autoKeyEv\":1.25") != std::string::npos);
     assert(resolvedRecipe(j.tone, 2.5f, j.filmEnabled, j.film).find("\"autoKeyEv\":1.25") != std::string::npos);
-    assert(restored.dng.resolvedRecipe.find("\"localTone\":{\"version\":4,\"method\":\"exposureFusion\",\"shadowsEv\":2.5,\"highlightsEv\":1.5") != std::string::npos);
+    assert(restored.dng.resolvedRecipe.find("\"localTone\":{\"version\":5,\"method\":\"exposureFusion\",\"shadowsEv\":2.5,\"highlightsEv\":1.5") != std::string::npos);
     assert(restored.jpeg.develop.defringeStrength == .37f && restored.jpeg.develop.fccEdgeSigma == .12f);
     assert(restored.jpeg.output.ultraHdr.enabled && restored.jpeg.output.ultraHdr.mapBlurSigma == 1.5f);
     assert(restored.jpeg.develop.highlightReconstructionMethod == 1 && restored.jpeg.develop.highlightThreshold == .9f);

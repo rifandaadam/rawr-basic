@@ -81,6 +81,13 @@ inline ToneParameters toneParametersFrom(const tonemap::TonemapParams& tone,
     out.localContrastRadius = tone.localTone.localContrastRadius;
     out.localContrastEdges = tone.localTone.localContrastEdges;
     out.localContrastThrs = tone.localTone.localContrastThrs;
+    out.dehazeStrength = tone.localTone.dehazeStrength;
+    out.dehazeT0 = tone.localTone.dehazeT0;
+    out.dehazeRadius = tone.localTone.dehazeRadius;
+    out.dehazeEdges = tone.localTone.dehazeEdges;
+    out.dehazeHazeR = tone.localTone.dehazeHaze[0];
+    out.dehazeHazeG = tone.localTone.dehazeHaze[1];
+    out.dehazeHazeB = tone.localTone.dehazeHaze[2];
     if (tonemap_integration::isAgxProfile(profile)) out.agxControls = formatAgxControls(tone.agx, "- ");
     return out;
 }

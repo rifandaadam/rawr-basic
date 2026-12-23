@@ -8,6 +8,7 @@
 #include "capture/multiframe/MergeExposure.h"
 #include "capture/persistence/CaptureJob.h"
 #include "develop/render/DenoiseProfile.h"
+#include "dehaze/Dehaze.h"
 #include "local_contrast/LocalContrast.h"
 #include "local_tone/ExposureFusion.h"
 // Still + multiframe capture routing.
@@ -194,6 +195,23 @@ void SessionEngine::setLocalContrast(float detail, float radius, float edges, fl
     localContrastEdges_.store(e, std::memory_order_relaxed);
     localContrastThrs_.store(t, std::memory_order_relaxed);
     LOGI("LOCAL_CONTRAST detail=%.2f radius=%.3f edges=%.2f thrs=%.4f", d, r, e, t);
+}
+void SessionEngine::setDehaze(float strength, float t0, float radius, float edges, float hazeR, float hazeG,
+                              float hazeB) {
+    const float s = std::isfinite(strength) ? std::clamp(strength, rawr::dehaze::kMinStrength, rawr::dehaze::kMaxStrength) : 0.0f;
+    const float floorT = std::isfinite(t0) ? std::clamp(t0, rawr::dehaze::kMinT0, rawr::dehaze::kMaxT0) : 0.1f;
+    const float r = std::isfinite(radius) ? std::clamp(radius, rawr::dehaze::kMinRadius, rawr::dehaze::kMaxRadius) : 0.02f;
+    const float e = std::isfinite(edges) ? std::clamp(edges, rawr::dehaze::kMinEdges, rawr::dehaze::kMaxEdges) : 0.03f;
+    const auto clampHaze = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 16.0f) : 1.0f; };
+    dehazeStrength_.store(s, std::memory_order_relaxed);
+    dehazeT0_.store(floorT, std::memory_order_relaxed);
+    dehazeRadius_.store(r, std::memory_order_relaxed);
+    dehazeEdges_.store(e, std::memory_order_relaxed);
+    dehazeHazeR_.store(clampHaze(hazeR), std::memory_order_relaxed);
+    dehazeHazeG_.store(clampHaze(hazeG), std::memory_order_relaxed);
+    dehazeHazeB_.store(clampHaze(hazeB), std::memory_order_relaxed);
+    LOGI("DEHAZE strength=%.2f t0=%.2f radius=%.3f edges=%.2f haze=%.2f,%.2f,%.2f", s, floorT, r, e,
+         clampHaze(hazeR), clampHaze(hazeG), clampHaze(hazeB));
 }
 void SessionEngine::setPersistentEngineEnabled(bool enabled) {
     std::lock_guard<std::mutex> lock(mu_);

@@ -498,7 +498,10 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
                 p[Keys.localToneHighlightsEv] ?: 2f, p[Keys.localToneSigma] ?: 5f,
                 p[Keys.localToneMip] ?: 6, p[Keys.localToneBoost] ?: false,
                 p[Keys.localContrastDetail] ?: 1f, p[Keys.localContrastRadius] ?: 0.02f,
-                p[Keys.localContrastEdges] ?: 0.03f, p[Keys.localContrastThrs] ?: 0f
+                p[Keys.localContrastEdges] ?: 0.03f, p[Keys.localContrastThrs] ?: 0f,
+                p[Keys.dehazeStrength] ?: 0f, p[Keys.dehazeT0] ?: 0.1f,
+                p[Keys.dehazeRadius] ?: 0.02f, p[Keys.dehazeEdges] ?: 0.03f,
+                p[Keys.dehazeHazeR] ?: 1f, p[Keys.dehazeHazeG] ?: 1f, p[Keys.dehazeHazeB] ?: 1f
             ).sanitized(),
             maxPostGainId = p[Keys.maxPostGainId] ?: d.maxPostGainId,
             autoMinFpsId = p[Keys.autoMinFpsId] ?: d.autoMinFpsId,
@@ -726,6 +729,13 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         p[Keys.localContrastRadius] = v.localToneTuning.localContrastRadius
         p[Keys.localContrastEdges] = v.localToneTuning.localContrastEdges
         p[Keys.localContrastThrs] = v.localToneTuning.localContrastThrs
+        p[Keys.dehazeStrength] = v.localToneTuning.dehazeStrength
+        p[Keys.dehazeT0] = v.localToneTuning.dehazeT0
+        p[Keys.dehazeRadius] = v.localToneTuning.dehazeRadius
+        p[Keys.dehazeEdges] = v.localToneTuning.dehazeEdges
+        p[Keys.dehazeHazeR] = v.localToneTuning.dehazeHazeR
+        p[Keys.dehazeHazeG] = v.localToneTuning.dehazeHazeG
+        p[Keys.dehazeHazeB] = v.localToneTuning.dehazeHazeB
         p[Keys.maxPostGainId] = v.maxPostGainId
         p[Keys.autoMinFpsId] = v.autoMinFpsId
         p[Keys.controlSurfaceStyle] = v.controlSurfaceStyle.name
@@ -1106,6 +1116,13 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         val localContrastRadius = floatPreferencesKey("local_contrast_radius")
         val localContrastEdges = floatPreferencesKey("local_contrast_edges")
         val localContrastThrs = floatPreferencesKey("local_contrast_thrs")
+        val dehazeStrength = floatPreferencesKey("dehaze_strength")
+        val dehazeT0 = floatPreferencesKey("dehaze_t0")
+        val dehazeRadius = floatPreferencesKey("dehaze_radius")
+        val dehazeEdges = floatPreferencesKey("dehaze_edges")
+        val dehazeHazeR = floatPreferencesKey("dehaze_haze_r")
+        val dehazeHazeG = floatPreferencesKey("dehaze_haze_g")
+        val dehazeHazeB = floatPreferencesKey("dehaze_haze_b")
         val maxPostGainId = stringPreferencesKey("max_post_gain_id")
         val autoMinFpsId = stringPreferencesKey("auto_min_fps_id")
         val controlSurfaceStyle = stringPreferencesKey("control_surface_style")

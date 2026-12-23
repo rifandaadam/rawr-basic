@@ -352,6 +352,11 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
         native.setLocalContrast(nativeHandle, tuning.localContrastDetail, tuning.localContrastRadius,
             tuning.localContrastEdges, tuning.localContrastThrs)
     }
+    /** Dehaze (dark channel + two-input WGIF); strength 0 = off. */
+    fun setDehaze(tuning: com.rawr.camera.settings.model.LocalToneTuning) = postNative {
+        native.setDehaze(nativeHandle, tuning.dehazeStrength, tuning.dehazeT0, tuning.dehazeRadius,
+            tuning.dehazeEdges, tuning.dehazeHazeR, tuning.dehazeHazeG, tuning.dehazeHazeB)
+    }
     fun setExpectedMergeFrames(frames: Int) = postNative { native.setExpectedMergeFrames(nativeHandle, frames.coerceIn(1, 30)) }
 
     fun setAutoMinFps(fps: Int) = postNative { native.setAutoMinFps(nativeHandle, fps) }

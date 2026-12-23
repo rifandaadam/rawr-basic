@@ -84,6 +84,11 @@ internal class CaptureSettingsSync(
                 it.localToneTuning
             else it.localToneTuning.copy(localContrastDetail = 1f, localContrastThrs = 0f)
         }) { tuning -> previewCoordinator.setLocalContrast(tuning) }
+        // Dehaze (dark channel + two-input WGIF): its own gate, photo only.
+        syncSetting({
+            if (!it.isVideo && it.localToneTuning.dehazeStrength > 0f) it.localToneTuning
+            else it.localToneTuning.copy(dehazeStrength = 0f)
+        }) { tuning -> previewCoordinator.setDehaze(tuning) }
         // The next photo's merged frame count: the viewfinder's noise limit
         // on the local tone lift matches the still's.
         syncSetting({

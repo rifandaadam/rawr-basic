@@ -271,6 +271,99 @@ internal fun DynamicRangeSettings(state: SettingsUiState, dispatch: SettingsDisp
                 ) { dispatch.invoke(SetLocalTone(tuning = tuning.copy(localContrastEdges = it))) }
             }
         }
+        // Dehaze (dark channel prior + two-input WGIF transmission, vkdt dehaze).
+        SettingsGroup(
+            title = "Dehaze",
+            description = "Removes the haze veil (dark channel prior, guided-filter transmission). Photo only; off at 0; runs before the fusion."
+        ) {
+            val tuning = v.localToneTuning
+            StandaloneNumericSliderRow(
+                identity = "dehaze_strength",
+                label = "Strength",
+                supportingText = "0 is off, higher removes more of the haze veil.",
+                minimum = DehazeLimits.MIN_STRENGTH,
+                maximum = DehazeLimits.MAX_STRENGTH,
+                step = DehazeLimits.STRENGTH_STEP,
+                decimals = 2,
+                value = tuning.dehazeStrength,
+                defaultValue = 0f
+            ) { dispatch.invoke(SetLocalTone(tuning = tuning.copy(dehazeStrength = it))) }
+            if (tuning.dehazeStrength > 0f) {
+                SettingDivider()
+                StandaloneNumericSliderRow(
+                    identity = "dehaze_t0",
+                    label = "Minimum transmission",
+                    supportingText = "Floor on the transmission so dense haze is not over-darkened.",
+                    minimum = DehazeLimits.MIN_T0,
+                    maximum = DehazeLimits.MAX_T0,
+                    step = DehazeLimits.T0_STEP,
+                    decimals = 2,
+                    value = tuning.dehazeT0,
+                    defaultValue = 0.1f
+                ) { dispatch.invoke(SetLocalTone(tuning = tuning.copy(dehazeT0 = it))) }
+                SettingDivider()
+                StandaloneNumericSliderRow(
+                    identity = "dehaze_radius",
+                    label = "Radius",
+                    supportingText = "Guided-filter size for the transmission, as a fraction of the width.",
+                    minimum = DehazeLimits.MIN_RADIUS,
+                    maximum = DehazeLimits.MAX_RADIUS,
+                    step = DehazeLimits.RADIUS_STEP,
+                    decimals = 3,
+                    value = tuning.dehazeRadius,
+                    defaultValue = 0.02f
+                ) { dispatch.invoke(SetLocalTone(tuning = tuning.copy(dehazeRadius = it))) }
+                SettingDivider()
+                StandaloneNumericSliderRow(
+                    identity = "dehaze_edges",
+                    label = "Edge protection",
+                    supportingText = "Higher treats more of the image as an edge and keeps the transmission smooth across it.",
+                    minimum = DehazeLimits.MIN_EDGES,
+                    maximum = DehazeLimits.MAX_EDGES,
+                    step = DehazeLimits.EDGES_STEP,
+                    decimals = 3,
+                    value = tuning.dehazeEdges,
+                    defaultValue = 0.03f
+                ) { dispatch.invoke(SetLocalTone(tuning = tuning.copy(dehazeEdges = it))) }
+                SettingDivider()
+                ChoiceLabel("Airlight colour")
+                StandaloneNumericSliderRow(
+                    identity = "dehaze_haze_r",
+                    label = "Red",
+                    supportingText = "Airlight red channel; the colour of the haze being removed.",
+                    minimum = DehazeLimits.MIN_HAZE,
+                    maximum = DehazeLimits.MAX_HAZE,
+                    step = DehazeLimits.HAZE_STEP,
+                    decimals = 2,
+                    value = tuning.dehazeHazeR,
+                    defaultValue = 1f
+                ) { dispatch.invoke(SetLocalTone(tuning = tuning.copy(dehazeHazeR = it))) }
+                SettingDivider()
+                StandaloneNumericSliderRow(
+                    identity = "dehaze_haze_g",
+                    label = "Green",
+                    supportingText = "Airlight green channel.",
+                    minimum = DehazeLimits.MIN_HAZE,
+                    maximum = DehazeLimits.MAX_HAZE,
+                    step = DehazeLimits.HAZE_STEP,
+                    decimals = 2,
+                    value = tuning.dehazeHazeG,
+                    defaultValue = 1f
+                ) { dispatch.invoke(SetLocalTone(tuning = tuning.copy(dehazeHazeG = it))) }
+                SettingDivider()
+                StandaloneNumericSliderRow(
+                    identity = "dehaze_haze_b",
+                    label = "Blue",
+                    supportingText = "Airlight blue channel.",
+                    minimum = DehazeLimits.MIN_HAZE,
+                    maximum = DehazeLimits.MAX_HAZE,
+                    step = DehazeLimits.HAZE_STEP,
+                    decimals = 2,
+                    value = tuning.dehazeHazeB,
+                    defaultValue = 1f
+                ) { dispatch.invoke(SetLocalTone(tuning = tuning.copy(dehazeHazeB = it))) }
+            }
+        }
     }
 }
 

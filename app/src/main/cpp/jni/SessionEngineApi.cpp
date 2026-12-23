@@ -181,6 +181,10 @@ void setLocalTone(EngineHandle h, float shadowsEv, float highlightsEv, float sig
 void setLocalContrast(EngineHandle h, float detail, float radius, float edges, float thrs) noexcept {
     if (h) engine(h)->setLocalContrast(detail, radius, edges, thrs);
 }
+void setDehaze(EngineHandle h, float strength, float t0, float radius, float edges, float hazeR, float hazeG,
+               float hazeB) noexcept {
+    if (h) engine(h)->setDehaze(strength, t0, radius, edges, hazeR, hazeG, hazeB);
+}
 void setExpectedMergeFrames(EngineHandle h, uint32_t frames) noexcept {
     if (h) engine(h)->setExpectedMergeFrames(frames);
 }

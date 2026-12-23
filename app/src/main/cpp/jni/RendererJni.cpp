@@ -18,6 +18,7 @@
 #include <type_traits>
 #include <unordered_map>
 
+#include "dehaze/Dehaze.h"
 #include "local_contrast/LocalContrast.h"
 #include "local_tone/ExposureFusion.h"
 #include "capture/multiframe/mfsr/MfsrCaptureJob.h"
@@ -166,7 +167,14 @@ rawrcam::renderer::RenderOptions options(JNIEnv* env, jstring recipe, int workin
                        float(localTone.number("localContrastDetail", 1)),
                        float(localTone.number("localContrastRadius", 0.02)),
                        float(localTone.number("localContrastEdges", 0.03)),
-                       float(localTone.number("localContrastThrs", 0))};
+                       float(localTone.number("localContrastThrs", 0)),
+                       0.0f, 0.1f, 0.02f, 0.03f,
+                       {float(localTone.number("dehazeHazeR", 1)), float(localTone.number("dehazeHazeG", 1)),
+                        float(localTone.number("dehazeHazeB", 1))}};
+        t.localTone.dehazeStrength = float(localTone.number("dehazeStrength", 0));
+        t.localTone.dehazeT0 = float(localTone.number("dehazeT0", 0.1));
+        t.localTone.dehazeRadius = float(localTone.number("dehazeRadius", 0.02));
+        t.localTone.dehazeEdges = float(localTone.number("dehazeEdges", 0.03));
     } else {
         t.localTone = localTone.number("strength", 0) > 0
                           ? tonemap::LocalToneParams{rawr::local_tone::kDefaultShadowsEv,
@@ -185,10 +193,22 @@ rawrcam::renderer::RenderOptions options(JNIEnv* env, jstring recipe, int workin
     t.localTone.localContrastRadius = float(tuning.number("localContrastRadius", t.localTone.localContrastRadius));
     t.localTone.localContrastEdges = float(tuning.number("localContrastEdges", t.localTone.localContrastEdges));
     t.localTone.localContrastThrs = float(tuning.number("localContrastThrs", t.localTone.localContrastThrs));
+    t.localTone.dehazeStrength = float(tuning.number("dehazeStrength", t.localTone.dehazeStrength));
+    t.localTone.dehazeT0 = float(tuning.number("dehazeT0", t.localTone.dehazeT0));
+    t.localTone.dehazeRadius = float(tuning.number("dehazeRadius", t.localTone.dehazeRadius));
+    t.localTone.dehazeEdges = float(tuning.number("dehazeEdges", t.localTone.dehazeEdges));
+    t.localTone.dehazeHaze[0] = float(tuning.number("dehazeHazeR", t.localTone.dehazeHaze[0]));
+    t.localTone.dehazeHaze[1] = float(tuning.number("dehazeHazeG", t.localTone.dehazeHaze[1]));
+    t.localTone.dehazeHaze[2] = float(tuning.number("dehazeHazeB", t.localTone.dehazeHaze[2]));
     const rawr::local_contrast::Params lcParams{t.localTone.localContrastRadius, t.localTone.localContrastEdges,
                                                t.localTone.localContrastDetail, t.localTone.localContrastThrs};
     if (rawr::local_contrast::active(lcParams) && !rawr::local_contrast::validParams(lcParams))
         throw std::runtime_error("Invalid local contrast recipe");
+    const rawr::dehaze::Params dhParams{t.localTone.dehazeRadius, t.localTone.dehazeEdges, t.localTone.dehazeStrength,
+                                       t.localTone.dehazeT0,
+                                       {t.localTone.dehazeHaze[0], t.localTone.dehazeHaze[1], t.localTone.dehazeHaze[2]}};
+    if (rawr::dehaze::active(dhParams) && !rawr::dehaze::validParams(dhParams))
+        throw std::runtime_error("Invalid dehaze recipe");
     if (rawr::local_tone::fusionActive(t.localTone.shadowsEv) &&
         !rawr::local_tone::validParams(rawr::local_tone::fusionParams(t.localTone.shadowsEv, t.localTone.highlightsEv, t.localTone.sigma, t.localTone.coarsestMip, t.localTone.boostLocalContrast != 0)))
         throw std::runtime_error("Invalid local tone recipe");

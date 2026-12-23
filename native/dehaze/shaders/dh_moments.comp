@@ -1,0 +1,15 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Moments for the two-input WGIF: (I, I^2, p, I*p) with I = luma, p = t.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba16f) uniform writeonly image2D dst;
+layout(binding = 4) uniform sampler2D src;
+#include "dh_common.glsl"
+
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= int(pc.full.z) || q.y >= int(pc.full.w)) return;
+    const vec4 m = texelFetch(src, q, 0);
+    const float I = m.x, p = m.y;
+    imageStore(dst, q, vec4(I, I * I, p, I * p));
+}

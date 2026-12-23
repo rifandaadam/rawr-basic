@@ -1,0 +1,29 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Full resolution: smooth transmission t = mean_a * luma + mean_b (bilinear
+// upsample of the blurred a,b), then remove the haze veil:
+//   rgb' = (rgb - A) / max(t, t0) + A
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(binding = 0, rgba16f) uniform image2D target;
+layout(binding = 1, rgba16f) uniform image2D secondTarget;
+layout(binding = 5) uniform sampler2D ab;  // blurred (mean_a, mean_b), base res
+#include "dh_common.glsl"
+
+void main() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    if (q.x >= int(pc.full.x) || q.y >= int(pc.full.y)) return;
+    const vec4 px = imageLoad(target, q);
+    const float l0 = dhLuma(px.rgb);
+    const vec2 uv = (vec2(q) + 0.5) / vec2(pc.full.xy);
+    const vec2 coef = texture(ab, uv).rg;
+    const float t = max(coef.x * l0 + coef.y, pc.params.w);
+    const vec3 A = max(pc.haze.rgb, vec3(1e-3));
+    const vec3 outColor = max((px.rgb - A) / t + A, vec3(0.0));
+    imageStore(target, q, vec4(outColor, px.a));
+    if (pc.pass.x > 1u) {
+        const vec4 p2 = imageLoad(secondTarget, q);
+        const float l2 = dhLuma(p2.rgb);
+        const float t2 = max(coef.x * l2 + coef.y, pc.params.w);
+        imageStore(secondTarget, q, vec4(max((p2.rgb - A) / t2 + A, vec3(0.0)), p2.a));
+    }
+}

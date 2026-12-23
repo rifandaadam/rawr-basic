@@ -173,6 +173,7 @@ class SessionEngine {
     // LOG stays scene-referred.
     void setLocalTone(float shadowsEv, float highlightsEv, float sigma, unsigned coarsestMip, bool boostLocalContrast);
     void setLocalContrast(float detail, float radius, float edges, float thrs);
+    void setDehaze(float strength, float t0, float radius, float edges, float hazeR, float hazeG, float hazeB);
     // Frames the next photo merges (1 = single frame): the viewfinder's
     // noise limit then matches the still's.
     void setExpectedMergeFrames(std::uint32_t frames) noexcept {
@@ -201,16 +202,19 @@ class SessionEngine {
         if (!(shadows > 0.0f) || sceneReferredRender_.load(std::memory_order_relaxed) ||
             tone.renderTransform == tonemap::RenderTransform::Log)
             return localContrastFor(tone);
-        return {rawr::local_tone::noiseLimitedShadowsEv(shadows, noise),
-                localToneHighlightsEv_.load(std::memory_order_relaxed), localToneSigma_.load(std::memory_order_relaxed),
-                localToneMip_.load(std::memory_order_relaxed), unsigned(localToneBoost_.load(std::memory_order_relaxed)),
-                localContrastDetail_.load(std::memory_order_relaxed),
-                localContrastRadius_.load(std::memory_order_relaxed),
-                localContrastEdges_.load(std::memory_order_relaxed),
-                localContrastThrs_.load(std::memory_order_relaxed)};
+        auto p = tonemap::LocalToneParams{
+            rawr::local_tone::noiseLimitedShadowsEv(shadows, noise),
+            localToneHighlightsEv_.load(std::memory_order_relaxed), localToneSigma_.load(std::memory_order_relaxed),
+            localToneMip_.load(std::memory_order_relaxed), unsigned(localToneBoost_.load(std::memory_order_relaxed)),
+            localContrastDetail_.load(std::memory_order_relaxed),
+            localContrastRadius_.load(std::memory_order_relaxed),
+            localContrastEdges_.load(std::memory_order_relaxed),
+            localContrastThrs_.load(std::memory_order_relaxed)};
+        dehazeInto(p);
+        return p;
     }
-    // Local contrast survives on its own (independent of the local tone lift);
-    // LOG profiles stay scene-referred like the fusion.
+    // Local contrast (and dehaze) survive on their own, independent of the local
+    // tone lift; LOG profiles stay scene-referred like the fusion.
     [[nodiscard]] tonemap::LocalToneParams localContrastFor(const tonemap::TonemapParams& tone) const noexcept {
         tonemap::LocalToneParams p{};
         if (sceneReferredRender_.load(std::memory_order_relaxed) ||
@@ -220,7 +224,17 @@ class SessionEngine {
         p.localContrastRadius = localContrastRadius_.load(std::memory_order_relaxed);
         p.localContrastEdges = localContrastEdges_.load(std::memory_order_relaxed);
         p.localContrastThrs = localContrastThrs_.load(std::memory_order_relaxed);
+        dehazeInto(p);
         return p;
+    }
+    void dehazeInto(tonemap::LocalToneParams& p) const noexcept {
+        p.dehazeStrength = dehazeStrength_.load(std::memory_order_relaxed);
+        p.dehazeT0 = dehazeT0_.load(std::memory_order_relaxed);
+        p.dehazeRadius = dehazeRadius_.load(std::memory_order_relaxed);
+        p.dehazeEdges = dehazeEdges_.load(std::memory_order_relaxed);
+        p.dehazeHaze[0] = dehazeHazeR_.load(std::memory_order_relaxed);
+        p.dehazeHaze[1] = dehazeHazeG_.load(std::memory_order_relaxed);
+        p.dehazeHaze[2] = dehazeHazeB_.load(std::memory_order_relaxed);
     }
     // A default noise (unknown model) applies no limit.
     void applyAutoKey(tonemap::TonemapParams& tone, const rawr::local_tone::LiftNoise& noise = {}) const {
@@ -455,6 +469,12 @@ class SessionEngine {
     std::atomic<float> localContrastRadius_{0.02f};
     std::atomic<float> localContrastEdges_{0.03f};
     std::atomic<float> localContrastThrs_{0.0f};
+    // Dehaze (dark channel + two-input WGIF); strength 0 = off.
+    std::atomic<float> dehazeStrength_{0.0f};
+    std::atomic<float> dehazeT0_{0.1f};
+    std::atomic<float> dehazeRadius_{0.02f};
+    std::atomic<float> dehazeEdges_{0.03f};
+    std::atomic<float> dehazeHazeR_{1.0f}, dehazeHazeG_{1.0f}, dehazeHazeB_{1.0f};
     std::atomic<std::uint32_t> expectedMergeFrames_{1u};
     std::atomic<std::uint64_t> preparedHybridPair_{0};
     std::atomic<float> latestNoiseShot_{0.0f}, latestNoiseRead_{0.0f};

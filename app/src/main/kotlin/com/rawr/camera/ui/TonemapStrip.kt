@@ -753,6 +753,7 @@ private const val LOOK_SHEET_RANGE = "TONEMAP"
 private const val RANGE_TAB_GLOBAL = "GLOBAL TONEMAP"
 private const val RANGE_TAB_LOCAL = "LOCAL TONEMAP"
 private const val RANGE_TAB_CONTRAST = "LOCAL CONTRAST"
+private const val RANGE_TAB_DEHAZE = "DEHAZE"
 
 /** Global tonemap choices: Off, Low, Medium, High (= AutoKeyExposure Off/Natural/Medium/Strong). */
 private val GlobalToneChips: List<Pair<String, com.rawr.camera.settings.model.AutoKeyExposure>> = listOf(
@@ -791,7 +792,7 @@ private fun RangeSheetCard(quick: ViewfinderQuickState, onQuickEvent: (CaptureQu
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    items(listOf(RANGE_TAB_GLOBAL, RANGE_TAB_LOCAL, RANGE_TAB_CONTRAST), key = { it }) { t ->
+                    items(listOf(RANGE_TAB_GLOBAL, RANGE_TAB_LOCAL, RANGE_TAB_CONTRAST, RANGE_TAB_DEHAZE), key = { it }) { t ->
                         LookSheetChip(
                             t,
                             active = t == rangeTab,
@@ -799,6 +800,7 @@ private fun RangeSheetCard(quick: ViewfinderQuickState, onQuickEvent: (CaptureQu
                             help = when (t) {
                                 RANGE_TAB_GLOBAL -> "Global tonemap: one adaptive curve for the whole image (Off / Low / Medium / High); the raw is untouched."
                                 RANGE_TAB_LOCAL -> "Local tonemap: region-by-region exposure fusion; shadows are brightened locally."
+                                RANGE_TAB_DEHAZE -> "Dehaze: removes the haze veil (dark channel prior, guided-filter transmission) before the fusion."
                                 else -> "Local contrast: vkdt guided-filter clarity; sharpens texture and leaves edges alone."
                             },
                             onHelp = showHelp
@@ -955,6 +957,93 @@ private fun RangeSheetCard(quick: ViewfinderQuickState, onQuickEvent: (CaptureQu
                                         tuning.copy(boostLocalContrast = !tuning.boostLocalContrast)))
                                 }
                             }
+                        }
+                    }
+                } else if (rangeTab == RANGE_TAB_DEHAZE) {
+                    LazyRow(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(StripDimens.ParamRowHeight)
+                            .testTag(CaptureTestTags.TONEMAP_STRIP_PARAMS),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(gap)
+                    ) {
+                        item(key = "dh_strength") {
+                            StripNumericItem(
+                                key = "dehaze_strength",
+                                shortLabel = "STRENGTH",
+                                value = tuning.dehazeStrength,
+                                display = if (tuning.dehazeStrength <= 0f) "OFF"
+                                else formatLocalContrast(tuning.dehazeStrength, 2),
+                                isDefault = tuning.dehazeStrength == 0f,
+                                defaultValue = 0f,
+                                min = com.rawr.camera.settings.model.DehazeLimits.MIN_STRENGTH,
+                                max = com.rawr.camera.settings.model.DehazeLimits.MAX_STRENGTH,
+                                step = com.rawr.camera.settings.model.DehazeLimits.STRENGTH_STEP,
+                                decimals = 2,
+                                modifier = Modifier.width(widths[0]),
+                                testTag = CaptureTestTags.tonemapParam("dehaze_strength"),
+                                help = "Dehaze strength: 0 is off, higher removes more of the haze veil (dark channel prior) before the fusion.",
+                                onScrub = { onQuickEvent(CaptureQuickEvent.SetDehazeTuning(tuning.copy(dehazeStrength = it))) },
+                                onReset = { onQuickEvent(CaptureQuickEvent.SetDehazeTuning(tuning.copy(dehazeStrength = 0f))) }
+                            )
+                        }
+                        item(key = "dh_t0") {
+                            StripNumericItem(
+                                key = "dehaze_t0",
+                                shortLabel = "T0",
+                                value = tuning.dehazeT0,
+                                display = formatLocalContrast(tuning.dehazeT0, 2),
+                                isDefault = tuning.dehazeT0 == 0.1f,
+                                defaultValue = 0.1f,
+                                min = com.rawr.camera.settings.model.DehazeLimits.MIN_T0,
+                                max = com.rawr.camera.settings.model.DehazeLimits.MAX_T0,
+                                step = com.rawr.camera.settings.model.DehazeLimits.T0_STEP,
+                                decimals = 2,
+                                modifier = Modifier.width(widths[1]),
+                                testTag = CaptureTestTags.tonemapParam("dehaze_t0"),
+                                help = "Dehaze minimum transmission: a floor on the transmission so dense haze is not over-darkened.",
+                                onScrub = { onQuickEvent(CaptureQuickEvent.SetDehazeTuning(tuning.copy(dehazeT0 = it))) },
+                                onReset = { onQuickEvent(CaptureQuickEvent.SetDehazeTuning(tuning.copy(dehazeT0 = 0.1f))) }
+                            )
+                        }
+                        item(key = "dh_radius") {
+                            StripNumericItem(
+                                key = "dehaze_radius",
+                                shortLabel = "RADIUS",
+                                value = tuning.dehazeRadius,
+                                display = formatLocalContrast(tuning.dehazeRadius, 3),
+                                isDefault = tuning.dehazeRadius == 0.02f,
+                                defaultValue = 0.02f,
+                                min = com.rawr.camera.settings.model.DehazeLimits.MIN_RADIUS,
+                                max = com.rawr.camera.settings.model.DehazeLimits.MAX_RADIUS,
+                                step = com.rawr.camera.settings.model.DehazeLimits.RADIUS_STEP,
+                                decimals = 3,
+                                modifier = Modifier.width(widths[2]),
+                                testTag = CaptureTestTags.tonemapParam("dehaze_radius"),
+                                help = "Dehaze radius: the guided-filter size for the transmission, as a fraction of the image width.",
+                                onScrub = { onQuickEvent(CaptureQuickEvent.SetDehazeTuning(tuning.copy(dehazeRadius = it))) },
+                                onReset = { onQuickEvent(CaptureQuickEvent.SetDehazeTuning(tuning.copy(dehazeRadius = 0.02f))) }
+                            )
+                        }
+                        item(key = "dh_edges") {
+                            StripNumericItem(
+                                key = "dehaze_edges",
+                                shortLabel = "EDGES",
+                                value = tuning.dehazeEdges,
+                                display = formatLocalContrast(tuning.dehazeEdges, 3),
+                                isDefault = tuning.dehazeEdges == 0.03f,
+                                defaultValue = 0.03f,
+                                min = com.rawr.camera.settings.model.DehazeLimits.MIN_EDGES,
+                                max = com.rawr.camera.settings.model.DehazeLimits.MAX_EDGES,
+                                step = com.rawr.camera.settings.model.DehazeLimits.EDGES_STEP,
+                                decimals = 3,
+                                modifier = Modifier.width(widths[3]),
+                                testTag = CaptureTestTags.tonemapParam("dehaze_edges"),
+                                help = "Dehaze edge protection: higher treats more of the image as an edge and keeps the transmission smooth across it.",
+                                onScrub = { onQuickEvent(CaptureQuickEvent.SetDehazeTuning(tuning.copy(dehazeEdges = it))) },
+                                onReset = { onQuickEvent(CaptureQuickEvent.SetDehazeTuning(tuning.copy(dehazeEdges = 0.03f))) }
+                            )
                         }
                     }
                 } else {

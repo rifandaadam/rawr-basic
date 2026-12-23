@@ -136,7 +136,8 @@ RawDevelopRecorder::RawDevelopRecorder(raw_preview::RawPreview& rawPreview, tone
                                        rawrcam::diagnostics::GpuTimingTracker& performance, Audit audit,
                                        rawr::local_tone::ExposureFusionProcessor* localTone,
                                        rawr::local_contrast::LocalContrastProcessor* localContrast,
-                                       rawr::adaptive_tone::AdaptiveToneProcessor* adaptiveTone)
+                                       rawr::adaptive_tone::AdaptiveToneProcessor* adaptiveTone,
+                                      rawr::dehaze::DehazeProcessor* dehaze)
     : rawPreview_(rawPreview),
       tonemap_(tonemap),
       acquireFilm_(std::move(acquireFilm)),
@@ -145,7 +146,7 @@ RawDevelopRecorder::RawDevelopRecorder(raw_preview::RawPreview& rawPreview, tone
       monitor_(monitoringOverlay, imageScopes, presentation, performance),
       performance_(performance),
       audit_(std::move(audit)),
-      localTone_(localTone), localContrast_(localContrast), adaptiveTone_(adaptiveTone) {}
+      localTone_(localTone), localContrast_(localContrast), adaptiveTone_(adaptiveTone), dehaze_(dehaze) {}
 
 RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& in, uint32_t auditSubmitCount) const {
     auto& slot = in.slot;
@@ -521,10 +522,41 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
         adaptiveTone_->record(at);
     }
 
+    // Dehaze (dark channel + two-input WGIF): scene-linear, after the adaptive
+    // tone curve and before the local fusion. strength 0 = off.
+    const auto& localTone = in.tonemapParams.localTone;
+    {
+        const rawr::dehaze::Params dh{localTone.dehazeRadius, localTone.dehazeEdges, localTone.dehazeStrength,
+                                      localTone.dehazeT0,
+                                      {localTone.dehazeHaze[0], localTone.dehazeHaze[1], localTone.dehazeHaze[2]}};
+        if (dehaze_ && in.diagnosticMode == 0u && rawr::dehaze::active(dh) && rawr::dehaze::validParams(dh) &&
+            in.tonemapParams.renderTransform != tonemap::RenderTransform::Log) {
+            VkMemoryBarrier readDone{};
+            readDone.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+            readDone.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+            readDone.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+            vkCmdPipelineBarrier(slot.command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &readDone, 0, nullptr, 0, nullptr);
+            rawr::dehaze::DehazeRecordInfo info{};
+            info.commandBuffer = slot.command;
+            info.width = in.previewWidth;
+            info.height = in.previewHeight;
+            info.measure = {slot.linear.image, slot.linear.view};
+            info.targets[0] = info.measure;
+            info.targetCount = 1;
+            if (displayImage != slot.linear.image) {
+                info.targets[1] = {displayImage, displayView};
+                info.targetCount = 2;
+            }
+            info.params = dh;
+            info.slot = in.slotIndex;
+            dehaze_->record(info);
+        }
+    }
+
     // Local tone mapping (exposure fusion): after the scene meter read the
     // unlifted linear image, before film/tonemap; in place on the display
     // input and the linear image (stills apply it to both copies too).
-    const auto& localTone = in.tonemapParams.localTone;
     if (localTone_ && in.diagnosticMode == 0u &&
         rawr::local_tone::fusionActive(localTone.shadowsEv)) {
         VkMemoryBarrier readDone{};

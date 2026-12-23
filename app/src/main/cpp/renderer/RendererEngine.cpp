@@ -926,6 +926,14 @@ std::vector<uint8_t> RendererEngine::render(DngSource& source, const std::string
                   << context.tonemapParams.localTone.localContrastRadius << ','
                   << context.tonemapParams.localTone.localContrastEdges << ','
                   << context.tonemapParams.localTone.localContrastThrs;
+    if (context.tonemapParams.localTone.dehazeStrength > 0.0f)
+        linearKey << ",dh:" << context.tonemapParams.localTone.dehazeStrength << ','
+                  << context.tonemapParams.localTone.dehazeT0 << ','
+                  << context.tonemapParams.localTone.dehazeRadius << ','
+                  << context.tonemapParams.localTone.dehazeEdges << ','
+                  << context.tonemapParams.localTone.dehazeHaze[0] << ','
+                  << context.tonemapParams.localTone.dehazeHaze[1] << ','
+                  << context.tonemapParams.localTone.dehazeHaze[2];
     context.reuseLinearResult = options.overview && linearResultKey_ == linearKey.str();
     linearResultKey_.clear();
     if (options.overview && !context.reuseLinearResult) {

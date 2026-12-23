@@ -516,6 +516,11 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreview
     JNIEnv*, jobject, jlong h, jfloat detail, jfloat radius, jfloat edges, jfloat thrs) {
     rawrcam::session::setLocalContrast(handle(h), detail, radius, edges, thrs);
 }
+extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setDehaze(
+    JNIEnv*, jobject, jlong h, jfloat strength, jfloat t0, jfloat radius, jfloat edges, jfloat hazeR, jfloat hazeG,
+    jfloat hazeB) {
+    rawrcam::session::setDehaze(handle(h), strength, t0, radius, edges, hazeR, hazeG, hazeB);
+}
 extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setExpectedMergeFrames(
     JNIEnv*, jobject, jlong h, jint frames) {
     rawrcam::session::setExpectedMergeFrames(handle(h), static_cast<uint32_t>(std::clamp(frames, 1, 30)));
