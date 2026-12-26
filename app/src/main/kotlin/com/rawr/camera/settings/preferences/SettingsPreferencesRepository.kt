@@ -616,6 +616,9 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
             photoDefringeEnabled = p[Keys.photoDefringeEnabled] ?: p[Keys.defringeEnabled] ?: d.photoDefringeEnabled,
             photoCaptureSharpeningEnabled = p[Keys.photoCaptureSharpeningEnabled] ?: d.photoCaptureSharpeningEnabled,
             photoCaptureSharpeningLevel = enumOrDefault(p[Keys.photoCaptureSharpeningLevel], d.photoCaptureSharpeningLevel),
+            photoHotPixelEnabled = p[Keys.photoHotPixelEnabled] ?: d.photoHotPixelEnabled,
+            photoHotPixelNoise = (p[Keys.photoHotPixelNoise] ?: d.photoHotPixelNoise).coerceIn(0.0005f, 0.05f),
+            photoHotPixelSigma = (p[Keys.photoHotPixelSigma] ?: d.photoHotPixelSigma).coerceIn(1f, 20f),
             photoDefringeStrength = (p[Keys.photoDefringeStrength] ?: p[Keys.defringeStrength] ?: d.photoDefringeStrength).coerceIn(0f, 1f),
             photoDefringeEdgeThreshold =
                 (p[Keys.photoDefringeEdgeThreshold] ?: p[Keys.defringeEdgeThreshold] ?: d.photoDefringeEdgeThreshold).coerceIn(0.005f, 0.2f),
@@ -873,6 +876,9 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         p[Keys.photoDefringeEnabled] = v.photoDefringeEnabled
         p[Keys.photoCaptureSharpeningEnabled] = v.photoCaptureSharpeningEnabled
         p[Keys.photoCaptureSharpeningLevel] = v.photoCaptureSharpeningLevel.name
+        p[Keys.photoHotPixelEnabled] = v.photoHotPixelEnabled
+        p[Keys.photoHotPixelNoise] = v.photoHotPixelNoise.coerceIn(0.0005f, 0.05f)
+        p[Keys.photoHotPixelSigma] = v.photoHotPixelSigma.coerceIn(1f, 20f)
         p[Keys.photoDefringeStrength] = v.photoDefringeStrength.coerceIn(0f, 1f)
         p[Keys.photoDefringeEdgeThreshold] = v.photoDefringeEdgeThreshold.coerceIn(0.005f, 0.2f)
         p[Keys.photoDefringeLumaFloor] = v.photoDefringeLumaFloor.coerceIn(0f, 0.5f)
@@ -1236,6 +1242,9 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
         val photoDefringeEnabled = booleanPreferencesKey("photo_defringe_enabled")
         val photoCaptureSharpeningEnabled = booleanPreferencesKey("photo_capture_sharpening_enabled")
         val photoCaptureSharpeningLevel = stringPreferencesKey("photo_capture_sharpening_level")
+        val photoHotPixelEnabled = booleanPreferencesKey("photo_hot_pixel_enabled")
+        val photoHotPixelNoise = floatPreferencesKey("photo_hot_pixel_noise")
+        val photoHotPixelSigma = floatPreferencesKey("photo_hot_pixel_sigma")
         val photoDefringeStrength = floatPreferencesKey("photo_defringe_strength")
         val photoDefringeEdgeThreshold = floatPreferencesKey("photo_defringe_edge_threshold")
         val photoDefringeLumaFloor = floatPreferencesKey("photo_defringe_luma_floor")

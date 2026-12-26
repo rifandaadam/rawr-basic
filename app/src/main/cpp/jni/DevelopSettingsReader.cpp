@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+
+#include "raw_hotpx/HotPixel.h"
 namespace rawrcam::jni {
 namespace {
 void applyDenoise(develop::DevelopSettings& out, const DenoiseIntent& denoise) {
@@ -81,6 +83,20 @@ std::uint32_t captureSharpenIterations(Json& recipe) {
     const std::string level = recipe.text("captureSharpeningLevel");
     return level == "Sharpest" ? 6u : level == "Sharp" ? 4u : level == "Medium" ? 3u : 2u;
 }
+// Raw hot-pixel suppression recipe keys: hotPixelSuppressionEnabled,
+// hotPixelNoise (flat noise relative to black..white), hotPixelSigma
+// (outlier threshold in noise deviations). Absent keys keep it off.
+void readHotPixelSettings(develop::DevelopSettings& out, Json& recipe) {
+    out.hotPixelSuppressionEnabled = recipe.flag("hotPixelSuppressionEnabled", false);
+    const float noise = float(recipe.number("hotPixelNoise", rawr::raw_hotpx::kDefaultNoise));
+    const float sigma = float(recipe.number("hotPixelSigma", rawr::raw_hotpx::kDefaultSigma));
+    out.hotPixelNoise = std::isfinite(noise)
+                            ? std::clamp(noise, rawr::raw_hotpx::kMinNoise, rawr::raw_hotpx::kMaxNoise)
+                            : rawr::raw_hotpx::kDefaultNoise;
+    out.hotPixelSigma = std::isfinite(sigma)
+                            ? std::clamp(sigma, rawr::raw_hotpx::kMinSigma, rawr::raw_hotpx::kMaxSigma)
+                            : rawr::raw_hotpx::kDefaultSigma;
+}
 develop::DevelopSettings readRendererDevelopSettings(Json& json) {
     develop::DevelopSettings out{};
     out.importedLutProfileId = json.text("importedProfileId");
@@ -132,6 +148,7 @@ develop::DevelopSettings readRendererDevelopSettings(Json& json) {
     out.highlightThreshold = std::clamp(float(json.number("highlightThreshold", 1)), 0.5f, 2.0f);
     out.highlightCompression = std::clamp(float(json.number("highlightCompression", 45)), 0.0f, 300.0f);
     out.captureSharpenIterations = captureSharpenIterations(json);
+    readHotPixelSettings(out, json);
 
     return out;
 }

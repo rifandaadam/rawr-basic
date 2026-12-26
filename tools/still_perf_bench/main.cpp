@@ -174,7 +174,7 @@ struct PackStage {
         }
         VkDescriptorSetLayoutCreateInfo dci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, nullptr, 0, 4, b};
         ck(vkCreateDescriptorSetLayout(dev, &dci, nullptr, &dsl), "pack dsl");
-        VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 80};
+        VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 128};
         VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, nullptr, 0, 1, &dsl, 1, &pr};
         ck(vkCreatePipelineLayout(dev, &pl, nullptr, &layout), "pack layout");
         VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, nullptr, 0, sensor_clip_pack_spv_size,
@@ -362,6 +362,8 @@ Row runShot(Gpu& g, const Options& o, const std::vector<uint16_t>& raw, bool dum
             float black[4], invRange[4], wb[4];
             float clipThreshold;
             uint32_t width, height, pattern, lscEnabled, lscWidth, lscHeight, pad;
+            float hotPxPad;
+            float hotPxModel[4], hotPxProfileA[4], hotPxProfileB[4];
         } pc{};
         for (int c = 0; c < 4; ++c) {
             pc.black[c] = o.black;
@@ -375,7 +377,10 @@ Row runShot(Gpu& g, const Options& o, const std::vector<uint16_t>& raw, bool dum
         pc.lscEnabled = o.lsc ? 1u : 0u;
         pc.lscWidth = lw;
         pc.lscHeight = lh;
-        static_assert(sizeof(pc) == 80);
+        pc.hotPxModel[0] = 0.012f;
+        pc.hotPxModel[1] = 4.0f;
+        pc.hotPxModel[2] = 0.0f;
+        static_assert(sizeof(pc) == 128);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pack.pipe);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pack.layout, 0, 1, &pack.set, 0, nullptr);
         vkCmdPushConstants(cmd, pack.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);

@@ -288,6 +288,13 @@ internal fun RendererControls(stage: RendererStage, v: SettingsValues, dispatch:
                         }
                     }
                 }
+                EditorSection("Hot pixel suppression") {
+                    EditorToggle("Hot pixel suppression",v.photoHotPixelEnabled){send(SetPhotoHotPixelEnabled(it))}
+                    if(v.photoHotPixelEnabled) EditorNested {
+                        EditorNumber("Noise",v.photoHotPixelNoise,0.0005f,0.05f,0.0005f,0.012f){send(SetPhotoHotPixelNoise(it))}
+                        EditorNumber("Threshold",v.photoHotPixelSigma,1f,20f,0.5f,4f){send(SetPhotoHotPixelSigma(it))}
+                    }
+                }
             }
             RendererStage.LINEAR -> {
                 // Scene-linear gain ahead of tone: RAWR, AgX, LUT and Film Sim all apply it.

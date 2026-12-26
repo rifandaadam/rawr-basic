@@ -64,6 +64,17 @@ AnchoredDefaults makeAnchoredDefault(const AndroidBurstCoordinator::AlignmentRef
     out.parameters = reference.parameters;
     return out;
 }
+// Push constants of shaders/mf_raw_hotpx.comp (raw hot-pixel suppression).
+struct RawHotPxPc {
+    std::int32_t width, height;
+    std::uint32_t cfa, reserved;
+    float black[4];
+    float white[4];
+    float model[4];     // noise, sigma, flags (bit0 enabled, bit1 profileValid), unused
+    float profileA[4];  // slope per class (R, G, B)
+    float profileB[4];  // offset per class (R, G, B)
+};
+static_assert(sizeof(RawHotPxPc) == 96, "mf_raw_hotpx push layout");
 }  // namespace
 void AndroidBurstCoordinator::ensureHostBuffer(HostBuffer& hb, VkDeviceSize bytes) {
     if (hb.buffer && hb.bytes >= bytes) return;
@@ -385,6 +396,33 @@ void AndroidBurstCoordinator::recordTimestamp(std::uint32_t query) {
     if (timestampsSupported_)
         vkCmdWriteTimestamp(command_, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestampPool_, query);
 }
+bool AndroidBurstCoordinator::recordRawHotPx(const ArenaImage& healed, VkImageView rawView,
+                                             const RawNormalization& norm) {
+    if (!rawHotPxActive()) return false;
+    if (!rawView || healed.view == VK_NULL_HANDLE) return false;
+    RawHotPxPc pc{};
+    pc.width = std::int32_t(width_);
+    pc.height = std::int32_t(height_);
+    pc.cfa = static_cast<std::uint32_t>(merge_.cfa);
+    for (int p = 0; p < 4; ++p) {
+        pc.black[p] = norm.blackByPhase[std::size_t(p)];
+        pc.white[p] = norm.whiteLevel;
+    }
+    pc.model[0] = merge_.rawHotPxNoise;
+    pc.model[1] = merge_.rawHotPxSigma;
+    pc.model[2] = 1.0f + (merge_.rawHotPxProfileValid ? 2.0f : 0.0f);  // bit0 enabled, bit1 profileValid
+    for (int c = 0; c < 3; ++c) {
+        pc.profileA[c] = merge_.rawHotPxA[std::size_t(c)];
+        pc.profileB[c] = merge_.rawHotPxB[std::size_t(c)];
+    }
+    executor_.record(command_, ShaderId::RawHotPx,
+                     {{ImageBinding{0u, rawView, VK_IMAGE_LAYOUT_GENERAL},
+                       ImageBinding{1u, healed.view, VK_IMAGE_LAYOUT_GENERAL}},
+                      {}},
+                     &pc, sizeof(pc), ((width_ + 1u) / 2u + 7u) / 8u, ((height_ + 1u) / 2u + 7u) / 8u, 1u);
+    computeWriteBarrier(command_);
+    return true;
+}
 // Burst noise estimation: fits the noise profile from the reference and a neighbouring frame (flat static blocks). Sets
 // merge_.sensorNoiseProfile on success; the caller restores merge_ afterwards. Returns whether a fit was used.
 bool AndroidBurstCoordinator::estimateNoiseFromBurst(const std::vector<BurstFrame>& frames, std::uint32_t ref,
@@ -582,11 +620,20 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
     };
     const bool initializeLayouts = !layoutsInitialized_;
     const std::uint32_t fitMark = rextureDetailRestore_ ? 1u : 0u;  // the detail fit's own profiling marks
+    // Healed raw views (vkdt hotpx): the base's raw is healed once into
+    // rx_raw_hotpx_ref; each companion into rx_raw_hotpx_a/b before prepare and
+    // kept for its accumulate/fitMotion.
+    const ArenaImage& hotPxBase = arena_.image("rx_raw_hotpx_ref");
+    const VkImageView baseRawView = anchored ? alignmentReference_.view : frames[ref].raw.view;
+    VkImageView healedBaseView = baseRawView;
+    std::vector<VkImageView> healedCompanion(frames.size(), VK_NULL_HANDLE);
     timings.referencePrepareMs = profiled(1u, ref, 3u + fitMark, [&] {
         if (initializeLayouts) arena_.recordInitializeLayouts(command_);
         recorder.recordBurstClear(command_);
-        recorder.recordPrepare(command_, true,
-                               anchored ? alignmentReference_.view : frames[ref].raw.view,
+        if (recordRawHotPx(hotPxBase, baseRawView,
+                           anchored ? anchoredDefault.parameters.normalization : frames[ref].parameters.normalization))
+            healedBaseView = hotPxBase.view;
+        recorder.recordPrepare(command_, true, healedBaseView,
                                anchored ? alignmentReference_.parameters : frames[ref].parameters);
     });
     if (initializeLayouts) layoutsInitialized_ = true;
@@ -603,7 +650,7 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
         const bool demosaicRef = !anchored && frames[ref].raw.view != alignmentReference_.view;
         if (demosaicRef) {
             timings.referenceStatsMs += profiled(3u, ref, 6u, [&] {
-                recorder.recordBaseDemosaic(command_, frames[ref].raw.view, frames[ref].parameters);
+                recorder.recordBaseDemosaic(command_, healedBaseView, frames[ref].parameters);
             });
             if (rextureObserver_) rextureObserver_("base_demosaic", ref, arena_);
         }
@@ -642,8 +689,12 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
         }
         if (rextureObserver_) {
             // Verification build: one submission per stage group so every stage can be dumped.
+            const ArenaImage& healed = arena_.image("rx_raw_hotpx_a");
+            if (recordRawHotPx(healed, frames[i].raw.view, frames[i].parameters.normalization))
+                healedCompanion[i] = healed.view;
+            const VkImageView rawView = healedCompanion[i] ? healedCompanion[i] : frames[i].raw.view;
             timings.companionPrepareMs += profiled(11u, i, 3u, [&] {
-                recorder.recordPrepare(command_, false, frames[i].raw.view, frames[i].parameters, gainOf(i));
+                recorder.recordPrepare(command_, false, rawView, frames[i].parameters, gainOf(i));
             });
             rextureObserver_("companion_prepare", i, arena_);
             for (std::uint32_t level = 0; level < 4u; ++level)
@@ -653,24 +704,28 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
             rextureObserver_("companion_align", i, arena_);
             timings.robustnessMs += profiled(13u, i, 1u + fitMark, [&] {
                 recorder.recordRobustness(command_, rextureDebug_);
-                recorder.recordFitMotion(command_, frames[i].raw.view, frames[i].parameters, gainOf(i));
+                recorder.recordFitMotion(command_, rawView, frames[i].parameters, gainOf(i));
             });
             rextureObserver_("companion_robust", i, arena_);
             timings.accumulationMs += profiled(14u, i, 1u, [&] {
-                recorder.recordAccumulate(command_, frames[i].raw.view, frames[i].parameters, rextureDebug_, gainOf(i));
+                recorder.recordAccumulate(command_, rawView, frames[i].parameters, rextureDebug_, gainOf(i));
             });
         } else if (!samePairLevels) {
+            const ArenaImage& healed = arena_.image("rx_raw_hotpx_a");
+            if (recordRawHotPx(healed, frames[i].raw.view, frames[i].parameters.normalization))
+                healedCompanion[i] = healed.view;
+            const VkImageView rawView = healedCompanion[i] ? healedCompanion[i] : frames[i].raw.view;
             timings.companionPrepareMs += profiled(11u, i, 3u + recorder.levelMarks(0) + recorder.levelMarks(1) + recorder.levelMarks(2), [&] {
-                recorder.recordPrepare(command_, false, frames[i].raw.view, frames[i].parameters, gainOf(i));
+                recorder.recordPrepare(command_, false, rawView, frames[i].parameters, gainOf(i));
                 for (std::uint32_t level = 0; level < 3u; ++level) recorder.recordAlignmentLevel(command_, level, false);
             });
             timings.alignmentMs += profiled(11u, i, 3u + 1u + fitMark, [&] {
                 recorder.recordAlignmentLevel(command_, 3u, false);
                 recorder.recordRobustness(command_, false);
-                recorder.recordFitMotion(command_, frames[i].raw.view, frames[i].parameters, gainOf(i));
+                recorder.recordFitMotion(command_, rawView, frames[i].parameters, gainOf(i));
             });
             timings.accumulationMs += profiled(14u, i, 1u, [&] {
-                recorder.recordAccumulate(command_, frames[i].raw.view, frames[i].parameters, false, gainOf(i));
+                recorder.recordAccumulate(command_, rawView, frames[i].parameters, false, gainOf(i));
             });
         } else {
             // Three submissions per companion (a submission costs ~1.4 ms of GPU idle on Adreno, and the preview needs a gap
@@ -679,22 +734,29 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
             // Companions are accumulated in pairs: the per-pixel state is read and written once per two frames. The first
             // of a pair waits (its raw stays pinned) while the second is prepared and aligned.
             const std::uint32_t slot = pending < 0 ? 0u : 1u;  // pairing is only used when every frame shares the levels
+            const ArenaImage& healed = arena_.image(slot == 0u ? "rx_raw_hotpx_a" : "rx_raw_hotpx_b");
+            if (recordRawHotPx(healed, frames[i].raw.view, frames[i].parameters.normalization))
+                healedCompanion[i] = healed.view;
+            const VkImageView rawView = healedCompanion[i] ? healedCompanion[i] : frames[i].raw.view;
             const std::uint32_t kMarks1 = 3u + recorder.levelMarks(0) + recorder.levelMarks(1) + recorder.levelMarks(2);
             timings.companionPrepareMs += profiled(11u, i, kMarks1, [&] {
-                recorder.recordPrepare(command_, false, frames[i].raw.view, frames[i].parameters, gainOf(i));
+                recorder.recordPrepare(command_, false, rawView, frames[i].parameters, gainOf(i));
                 for (std::uint32_t level = 0; level < 3u; ++level) recorder.recordAlignmentLevel(command_, level, false);
             });
             timings.alignmentMs += profiled(11u, i, 3u + 1u + fitMark, [&] {
-                recorder.recordAlignmentLevel(command_, 3u, false, slot);
+                recorder.recordAlignmentLevel(command_, 3u, false);
                 recorder.recordRobustness(command_, false, slot);
-                recorder.recordFitMotion(command_, frames[i].raw.view, frames[i].parameters, gainOf(i), slot);
+                recorder.recordFitMotion(command_, rawView, frames[i].parameters, gainOf(i), slot);
             });
             if (pending < 0) {
                 pending = static_cast<int>(i);
                 continue;
             }
+            const VkImageView pendingRaw = healedCompanion[static_cast<std::size_t>(pending)]
+                                              ? healedCompanion[static_cast<std::size_t>(pending)]
+                                              : frames[pending].raw.view;
             timings.accumulationMs += profiled(14u, i, 1u, [&] {
-                recorder.recordAccumulatePair(command_, frames[pending].raw.view, frames[i].raw.view, frames[i].parameters,
+                recorder.recordAccumulatePair(command_, pendingRaw, rawView, frames[i].parameters,
                                               gainOf(static_cast<std::uint32_t>(pending)), gainOf(i));
             });
             ++companions;
@@ -706,8 +768,10 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
     }
     if (pending >= 0) {  // odd companion count: the last frame alone
         const auto i = static_cast<std::uint32_t>(pending);
+        const VkImageView rawView =
+            healedCompanion[i] ? healedCompanion[i] : frames[i].raw.view;
         timings.accumulationMs += profiled(14u, i, 1u, [&] {
-            recorder.recordAccumulate(command_, frames[i].raw.view, frames[i].parameters, false, gainOf(i));
+            recorder.recordAccumulate(command_, rawView, frames[i].parameters, false, gainOf(i));
         });
         ++companions;
         if (frameConsumed) frameConsumed(i);
@@ -715,7 +779,7 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
     if (rextureObserver_) rextureObserver_("companions_done", ref, arena_);
     // Anchored: the fallback demosaic reads the anchor itself (the binned full-size base), matching recordPrepare(base),
     // so the donor's low-frequency colour sits in the same pose as the full-size merge.
-    const VkImageView finalizeRaw = anchored ? alignmentReference_.view : frames[ref].raw.view;
+    const VkImageView finalizeRaw = healedBaseView;
     const MultiframeFrameParameters& finalizeParams =
         anchored ? anchoredDefault.parameters : frames[ref].parameters;
     if (!livePreview || rextureDebug_) {
@@ -907,7 +971,11 @@ BurstRunResult AndroidBurstCoordinator::runHdrPlusFrequency(const std::vector<Bu
         timings.referencePrepareMs += gpuOrWall(executeChunk(1u, ref, 2u, [&] {
             recordTimestamp(0u);
             if (initializeLayouts) arena_.recordInitializeLayouts(command_);
-            recorder.recordReference(command_, frames[ref].raw.view, frames[ref].parameters.normalization);
+            const ArenaImage& healed = arena_.image("hdrp_raw_hotpx_ref");
+            const VkImageView refRaw = recordRawHotPx(healed, frames[ref].raw.view, frames[ref].parameters.normalization)
+                                           ? healed.view
+                                           : frames[ref].raw.view;
+            recorder.recordReference(command_, refRaw, frames[ref].parameters.normalization);
             recordTimestamp(1u);
         }));
         if (initializeLayouts) layoutsInitialized_ = true;
@@ -921,8 +989,12 @@ BurstRunResult AndroidBurstCoordinator::runHdrPlusFrequency(const std::vector<Bu
             if (aligns) {
                 alignMs += gpuOrWall(executeChunk(11u, i, 2u, [&] {
                     recordTimestamp(0u);
-                    recorder.recordCompanionAlignCoarse(command_, frames[i].raw.view,
-                                                        frames[i].parameters.normalization, i);
+                    const ArenaImage& healed = arena_.image("hdrp_raw_hotpx_comp");
+                    const VkImageView compRaw =
+                        recordRawHotPx(healed, frames[i].raw.view, frames[i].parameters.normalization)
+                            ? healed.view
+                            : frames[i].raw.view;
+                    recorder.recordCompanionAlignCoarse(command_, compRaw, frames[i].parameters.normalization, i);
                     recordTimestamp(1u);
                 }));
                 alignMs += gpuOrWall(executeChunk(11u, i, 2u, [&] {
@@ -933,7 +1005,12 @@ BurstRunResult AndroidBurstCoordinator::runHdrPlusFrequency(const std::vector<Bu
             } else {
                 alignMs = gpuOrWall(executeChunk(11u, i, 2u, [&] {
                     recordTimestamp(0u);
-                    recorder.recordCompanionAlign(command_, frames[i].raw.view, frames[i].parameters.normalization, i);
+                    const ArenaImage& healed = arena_.image("hdrp_raw_hotpx_comp");
+                    const VkImageView compRaw =
+                        recordRawHotPx(healed, frames[i].raw.view, frames[i].parameters.normalization)
+                            ? healed.view
+                            : frames[i].raw.view;
+                    recorder.recordCompanionAlign(command_, compRaw, frames[i].parameters.normalization, i);
                     recordTimestamp(1u);
                 }));
             }

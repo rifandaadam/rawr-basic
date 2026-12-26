@@ -32,7 +32,7 @@ set(GEN ${CMAKE_CURRENT_BINARY_DIR}/generated)
 file(MAKE_DIRECTORY ${GEN})
 set(SC ${N}/shader_common/shaders)
 embed_spirv(sensor_clip_pack ${N}/raw_demosaic/common/shaders/sensor_clip_pack.comp sensor_clip_pack_spv
-  OUTPUT_DIR ${GEN} HEADERS_VAR BENCH_HEADERS FLAGS -I${SC} DEPENDS ${SC}/lens_shading.glsl ${SC}/cfa_common.glsl)
+  OUTPUT_DIR ${GEN} HEADERS_VAR BENCH_HEADERS FLAGS -I${SC} DEPENDS ${SC}/lens_shading.glsl ${SC}/cfa_common.glsl ${SC}/raw_hotpx.glsl)
 embed_spirv(gainmap ${N}/gainmap/shaders/gainmap.comp gainmap_spv OUTPUT_DIR ${GEN} HEADERS_VAR BENCH_HEADERS
   FLAGS --target-env=vulkan1.1 -O -I${SC} -I${N}/tonemap_engine/shaders)
 embed_spirv(gainmap_blur ${N}/gainmap/shaders/gainmap_blur.comp gainmap_blur_spv OUTPUT_DIR ${GEN}

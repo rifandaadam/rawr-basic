@@ -51,6 +51,11 @@ struct DevelopSettings {
     // RawTherapee capture sharpening right after demosaic: Richardson-Lucy
     // iterations (0 = off; the Image setting offers 3 / 5 / 10).
     std::uint32_t captureSharpenIterations = 0;
+    // Raw hot-pixel suppression before demosaic (vkdt hotpx PR #329). Uses the
+    // frame noise profile when present, else the flat `hotPixelNoise`.
+    bool hotPixelSuppressionEnabled = false;
+    float hotPixelNoise = 0.012f;
+    float hotPixelSigma = 4.0f;
     // Geometric undistort in the still WB pass (Camera2 LENS_DISTORTION model).
     // Default off; gated on full-pixel-array geometry + calibration upstream.
     bool distortionCorrectionEnabled = false;

@@ -69,7 +69,8 @@ rawr_test(renderer_dng_source_test
   "${APP}/renderer/SourceCaptureExif.cpp"
   "${APP}/color/ColorCalibration.cpp"
   "${APP}/color/DcpProfile.cpp"
-  "${APP}/color/ColorMath.cpp")
+  "${APP}/color/ColorMath.cpp"
+  "${RAWR_ROOT}/native/raw_hotpx/src/HotPixelCpu.cpp")
 target_link_libraries(renderer_dng_source_test PRIVATE rawr_tinydng)
 rawr_test(color_calibration_test
   "${RAWR_ROOT}/tests/native/color_calibration_test.cpp"
@@ -400,6 +401,17 @@ add_test(NAME adaptive_tone_vulkan_test COMMAND adaptive_tone_vulkan_test)
 set(DEHAZE_BUILD_TESTS ON CACHE BOOL "" FORCE)
 add_subdirectory("${RAWR_ROOT}/native/dehaze" "${CMAKE_CURRENT_BINARY_DIR}/dehaze")
 add_test(NAME dehaze_vulkan_test COMMAND dehaze_vulkan_test)
+
+# Raw hot-pixel suppression: CPU reference plus the Vulkan pass (host device).
+set(RAW_HOTPX_BUILD_TESTS ON CACHE BOOL "" FORCE)
+add_subdirectory("${RAWR_ROOT}/native/raw_hotpx" "${CMAKE_CURRENT_BINARY_DIR}/raw_hotpx")
+rawr_test(hotpx_cpu_test native/hotpx_cpu_test.cpp
+  "${RAWR_ROOT}/native/raw_hotpx/src/HotPixelCpu.cpp")
+target_include_directories(hotpx_cpu_test PRIVATE
+  "${RAWR_ROOT}/native/raw_hotpx/include"
+  "${RAWR_ROOT}/native/vk_common/include"
+  ${Vulkan_INCLUDE_DIRS})
+add_test(NAME raw_hotpx_vulkan_test COMMAND raw_hotpx_vulkan_test)
 
 # The production DCP shader, exercised on a host Vulkan device.
 find_program(GLSLC glslc REQUIRED)

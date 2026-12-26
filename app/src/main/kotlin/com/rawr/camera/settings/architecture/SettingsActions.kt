@@ -379,6 +379,12 @@ data class SetDualContrastPercent(val value: Float) : SettingsApplicationAction
 
     data class SetPhotoCaptureSharpeningLevel(val value: CaptureSharpeningLevel) : SettingsApplicationAction
 
+    data class SetPhotoHotPixelEnabled(val enabled: Boolean) : SettingsApplicationAction
+
+    data class SetPhotoHotPixelNoise(val value: Float) : SettingsApplicationAction
+
+    data class SetPhotoHotPixelSigma(val value: Float) : SettingsApplicationAction
+
     data class SetPhotoDenoiseEnabled(val enabled: Boolean) : SettingsApplicationAction
 
     data class SetPhotoDenoiseStrength(val value: Float) : SettingsApplicationAction

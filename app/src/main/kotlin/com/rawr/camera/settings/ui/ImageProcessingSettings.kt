@@ -455,6 +455,8 @@ internal fun ImageSettings(state: SettingsUiState, dispatch: SettingsDispatch) {
             SettingDivider()
             CaptureSharpeningRows(state, dispatch)
             SettingDivider()
+            HotPixelRows(state, dispatch)
+            SettingDivider()
             SettingsRow(
                 title = "Distortion correction",
                 value = photoVideoSummary(v.distortionCorrectionEnabled, v.videoDistortionCorrectionEnabled),
@@ -655,6 +657,41 @@ internal fun CaptureSharpeningRows(state: SettingsUiState, dispatch: SettingsDis
         CompactChoiceRow(CaptureSharpeningLevel.entries, v.photoCaptureSharpeningLevel, { it.label }) {
             dispatch.invoke(SetPhotoCaptureSharpeningLevel(it))
         }
+    }
+}
+
+/**
+ * Raw hot-pixel suppression (vkdt hotpx, noise-profile outliers on raw data
+ * before demosaic; stills and Renderer, the DNG is never rewritten).
+ */
+@Composable
+internal fun HotPixelRows(state: SettingsUiState, dispatch: SettingsDispatch) {
+    val v = state.values
+    SettingsSwitchRow(
+        title = "Hot pixel suppression",
+        checked = v.photoHotPixelEnabled,
+        value = "Photo only",
+        supportingText = "Removes stuck bright pixels from the RAW data before demosaic.",
+        testTag = SettingsTestTags.row("Image", "hot_pixel")
+    ) { dispatch.invoke(SetPhotoHotPixelEnabled(it)) }
+    if (v.photoHotPixelEnabled) {
+        StandaloneNumericSliderRow(
+            identity = "hot_pixel_noise",
+            label = "Noise",
+            supportingText = "Assumed flat noise when the camera reports no noise profile. Higher: ignores more noise, fewer pixels removed.",
+            minimum = 0.0005f, maximum = 0.05f, step = 0.0005f, decimals = 4,
+            value = v.photoHotPixelNoise, defaultValue = 0.012f,
+            enabled = v.photoHotPixelEnabled
+        ) { dispatch.invoke(SetPhotoHotPixelNoise(it)) }
+        SettingDivider()
+        StandaloneNumericSliderRow(
+            identity = "hot_pixel_sigma",
+            label = "Threshold",
+            supportingText = "How many noise deviations above its colour a photosite must stand to count as hot. Lower: removes weaker stuck pixels and more noise.",
+            minimum = 1f, maximum = 20f, step = 0.5f, decimals = 1,
+            value = v.photoHotPixelSigma, defaultValue = 4f,
+            enabled = v.photoHotPixelEnabled
+        ) { dispatch.invoke(SetPhotoHotPixelSigma(it)) }
     }
 }
 

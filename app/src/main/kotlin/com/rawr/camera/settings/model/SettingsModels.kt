@@ -869,6 +869,13 @@ data class SettingsValues(
     // Photo capture sharpening (render only: JPEG and Renderer, never the DNG).
     val photoCaptureSharpeningEnabled: Boolean = true,
     val photoCaptureSharpeningLevel: CaptureSharpeningLevel = CaptureSharpeningLevel.Low,
+    // Raw hot-pixel suppression (vkdt hotpx PR #329): noise-profile outliers on
+    // raw data before demosaic (stills + Renderer, never the DNG). noise is the
+    // flat noise (relative to black..white range) when no noise profile exists;
+    // sigma is the outlier threshold in noise deviations.
+    val photoHotPixelEnabled: Boolean = true,
+    val photoHotPixelNoise: Float = 0.012f,
+    val photoHotPixelSigma: Float = 4f,
     // Photo-pipeline denoise, single source of truth (see DenoiseConfig).
     // Off by default; Wavelet is profiled (sensor noise model).
     val photoDenoise: DenoiseConfig = DenoiseConfig.Off(),

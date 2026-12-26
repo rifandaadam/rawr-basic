@@ -5,17 +5,37 @@
 #include "capture/multiframe/MergeExposure.h"
 #include "capture/multiframe/MultiframeQueueHelpers.h"
 #include "diagnostics/logging/NativeLog.h"
+#include "geometry/CfaPattern.h"
 namespace rawrcam::capture::multiframe {
 rawr::raw_gpu_pipeline::BurstRunResult MergeProcessor::run(
     vulkan::VulkanContext& context, rawr::raw_gpu_pipeline::AndroidBurstCoordinator& coordinator, FrozenBurst& burst,
     uint32_t width, uint32_t height, uint32_t cfa, const MultiframeTuning& tuning, bool dumpRzslRequested,
     const rawr::raw_gpu_pipeline::AndroidBurstCoordinator::Submit& queueSubmit,
-    const rawr::raw_gpu_pipeline::AndroidBurstCoordinator::Submit& mergeSubmit) {
+    const rawr::raw_gpu_pipeline::AndroidBurstCoordinator::Submit& mergeSubmit,
+    const rawr::raw_hotpx::Params& hotPixel) {
     const bool useMfQueue = context.hasMultiframeQueue();
     // The noise model is fitted from the burst; the merges read only the CFA, the burst fit switch and the hot pixels.
     rawr::raw_merge_common::Config mergeConfig{};
     mergeConfig.cfa = static_cast<rawr::raw_merge_common::CfaPattern>(cfa);
     mergeConfig.estimateNoiseFromBurst = true;
+    // Automatic raw hot-pixel suppression (vkdt hotpx) on every frame before the
+    // merge reads it. Profile: per-colour-class normalized noise model from the
+    // reference frame's Camera2 SENSOR_NOISE_PROFILE (raster-phase black order).
+    if (hotPixel.enabled && rawr::raw_hotpx::validParams(hotPixel)) {
+        const auto& m = burst.referenceMetadata;
+        std::array<double, 4> blackPhase{};
+        for (int p = 0; p < 4; ++p)
+            blackPhase[std::size_t(p)] = rawrcam::geometry::reorderRggbByCode(m.blackLevelPhysicalRggb, cfa)[std::size_t(p)];
+        rawr::raw_hotpx::Profile profile{};
+        const bool profiled = rawr::raw_hotpx::buildProfilePerSite(
+            m.sensorNoiseProfile.data(), m.sensorNoiseProfile.size(), cfa, blackPhase, m.effectiveWhiteLevel, profile);
+        mergeConfig.rawHotPxEnabled = true;
+        mergeConfig.rawHotPxNoise = hotPixel.noise;
+        mergeConfig.rawHotPxSigma = hotPixel.sigma;
+        mergeConfig.rawHotPxProfileValid = profiled && profile.valid;
+        mergeConfig.rawHotPxA = profile.a;
+        mergeConfig.rawHotPxB = profile.b;
+    }
     // The hybrid DCG route is the only burst that mixes capture modes, and the only one that needs the HDR+ Quality steps
     // written for that mismatch. Same-mode bursts keep the standard merge unchanged; the Rexture route's two merges are
     // each single-mode.

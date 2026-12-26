@@ -62,6 +62,18 @@ internal fun reduceImageProcessingSettings(
         state.withValues(state.values.copy(photoCaptureSharpeningLevel = action.value))
     }
 
+    is SetPhotoHotPixelEnabled -> {
+        state.withValues(state.values.copy(photoHotPixelEnabled = action.enabled))
+    }
+
+    is SetPhotoHotPixelNoise -> {
+        state.withValues(state.values.copy(photoHotPixelNoise = action.value.coerceIn(0.0005f, 0.05f)))
+    }
+
+    is SetPhotoHotPixelSigma -> {
+        state.withValues(state.values.copy(photoHotPixelSigma = action.value.coerceIn(1f, 20f)))
+    }
+
     is SetPhotoLensShadingEnabled -> {
         state.withValues(state.values.copy(photoLensShadingEnabled = action.enabled))
     }

@@ -25,6 +25,7 @@ set(RAWR_MF_SPV_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated/multiframe)
 file(MAKE_DIRECTORY ${RAWR_MF_SPV_DIR}/prod ${RAWR_MF_SPV_DIR}/trace)
 set(RAWR_MF_SHADER_SOURCES
   ${CMAKE_CURRENT_LIST_DIR}/shaders/noise_estimate.comp
+  ${CMAKE_CURRENT_LIST_DIR}/shaders/mf_raw_hotpx.comp
   ${RAWR_MF_DIR}/merge_hdrplus/shaders/hdrp_prepare.comp
   ${RAWR_MF_DIR}/merge_hdrplus/shaders/hdrp_hot_pixel.comp
   ${RAWR_MF_DIR}/merge_hdrplus/shaders/hdrp_avg_pool.comp
@@ -86,6 +87,9 @@ foreach(RAWR_MF_SRC IN LISTS RAWR_MF_SHADER_SOURCES)
   # Per-channel robustness veto (RAWR_MIN_GATE) ships in production
   # multiframe merges; trace keeps the upstream aggregate path for forensics.
   set(RAWR_MF_INCLUDE_DEPS)
+  if(RAWR_MF_NAME STREQUAL "mf_raw_hotpx")
+    set(RAWR_MF_INCLUDE_DEPS ${RAWR_NATIVE_DIR}/shader_common/shaders/raw_hotpx.glsl ${RAWR_NATIVE_DIR}/shader_common/shaders/cfa_common.glsl)
+  endif()
   if(RAWR_MF_NAME MATCHES "^hdrq_(forward|seed)_dft$")
     list(APPEND RAWR_MF_INCLUDE_DEPS ${RAWR_MF_DIR}/merge_hdrplus/shaders/hdrq_forward_dft.glsl)
   endif()
@@ -98,11 +102,11 @@ foreach(RAWR_MF_SRC IN LISTS RAWR_MF_SHADER_SOURCES)
     set(RAWR_MF_PROD_EXTRA -DRX_PG=${RAWR_RX_PREP_PG})
   endif()
   add_custom_command(OUTPUT ${RAWR_MF_PROD} ${RAWR_MF_PROD_HDR}
-    COMMAND ${GLSLC} --target-env=vulkan1.1 -O ${RAWR_MF_PROD_EXTRA} ${RAWR_MF_SRC} -o ${RAWR_MF_PROD}
+    COMMAND ${GLSLC} --target-env=vulkan1.1 -O ${RAWR_MF_PROD_EXTRA} -I${RAWR_NATIVE_DIR}/shader_common/shaders ${RAWR_MF_SRC} -o ${RAWR_MF_PROD}
     COMMAND ${CMAKE_COMMAND} -DINPUT=${RAWR_MF_PROD} -DOUTPUT=${RAWR_MF_PROD_HDR} -DSYMBOL=mf_${RAWR_MF_NAME}_prod_spv -P ${RAWR_EMBED_BINARY_SCRIPT}
     DEPENDS ${RAWR_MF_SRC} ${RAWR_MF_INCLUDE_DEPS} VERBATIM)
   add_custom_command(OUTPUT ${RAWR_MF_TRACE} ${RAWR_MF_TRACE_HDR}
-    COMMAND ${GLSLC} --target-env=vulkan1.1 -O -DRAWR_PARITY_TRACE=1 ${RAWR_MF_SRC} -o ${RAWR_MF_TRACE}
+    COMMAND ${GLSLC} --target-env=vulkan1.1 -O -DRAWR_PARITY_TRACE=1 -I${RAWR_NATIVE_DIR}/shader_common/shaders ${RAWR_MF_SRC} -o ${RAWR_MF_TRACE}
     COMMAND ${CMAKE_COMMAND} -DINPUT=${RAWR_MF_TRACE} -DOUTPUT=${RAWR_MF_TRACE_HDR} -DSYMBOL=mf_${RAWR_MF_NAME}_trace_spv -P ${RAWR_EMBED_BINARY_SCRIPT}
     DEPENDS ${RAWR_MF_SRC} ${RAWR_MF_INCLUDE_DEPS} VERBATIM)
   list(APPEND RAWR_MF_SPV_OUTPUTS ${RAWR_MF_PROD} ${RAWR_MF_TRACE} ${RAWR_MF_PROD_HDR} ${RAWR_MF_TRACE_HDR})

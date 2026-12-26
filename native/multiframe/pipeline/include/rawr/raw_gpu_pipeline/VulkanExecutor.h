@@ -64,6 +64,8 @@ enum class ShaderId : std::uint32_t {
     RxFitMotion,
     RxMergedCfa,
     RxAccumulateFitUniformBlack,
+    // Raw hot-pixel suppression (vkdt hotpx PR #329) on an r16ui raw frame.
+    RawHotPx,
     Count
 };
 struct ImageBinding {

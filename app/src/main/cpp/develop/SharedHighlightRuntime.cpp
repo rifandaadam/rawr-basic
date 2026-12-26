@@ -263,7 +263,8 @@ VkCommandBuffer SharedHighlightRuntime::beginTaggedPackedReplay(const std::vecto
 VkCommandBuffer SharedHighlightRuntime::beginFrame(
     const std::vector<uint8_t>& rawCopy, const std::array<float, 4>& blackPhysical, float whiteLevel,
     const std::array<float, 4>& whiteBalanceRggb,
-    const rawrcam::develop::highlight::LensShadingMapSnapshot& lensShading, bool highlightReconstructionEnabled) {
+    const rawrcam::develop::highlight::LensShadingMapSnapshot& lensShading, bool highlightReconstructionEnabled,
+    const rawr::raw_hotpx::Params& hotPx, const rawr::raw_hotpx::Profile& hotPxProfile) {
     // Reconstruction now belongs exclusively to the post-WB RGB stage. This
     // argument is retained at the adapter boundary for source compatibility.
     (void)highlightReconstructionEnabled;
@@ -317,7 +318,7 @@ VkCommandBuffer SharedHighlightRuntime::beginFrame(
         VkImageMemoryBarrier prep[2]{pw, cw};
         vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0,
                              nullptr, 0, nullptr, 2, prep);
-        recordSharedHighlight(command_, blackPhysical, whiteLevel, whiteBalanceRggb, lensShading);
+        recordSharedHighlight(command_, blackPhysical, whiteLevel, whiteBalanceRggb, lensShading, hotPx, hotPxProfile);
         pw.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
         pw.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         cw.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
@@ -443,7 +444,7 @@ void SharedHighlightRuntime::createSharedHighlightPipeline() {
             label_ + " create shared-highlight descriptor layout");
     VkPushConstantRange range{};
     range.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-    range.size = 80;
+    range.size = 128;
     VkPipelineLayoutCreateInfo li{};
     li.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     li.setLayoutCount = 1;
@@ -661,7 +662,8 @@ void SharedHighlightRuntime::uploadLensShadingMap(
 void SharedHighlightRuntime::recordSharedHighlight(
     VkCommandBuffer command, const std::array<float, 4>& blackPhysical, float whiteLevel,
     const std::array<float, 4>& whiteBalanceRggb,
-    const rawrcam::develop::highlight::LensShadingMapSnapshot& lensShading) {
+    const rawrcam::develop::highlight::LensShadingMapSnapshot& lensShading,
+    const rawr::raw_hotpx::Params& hotPx, const rawr::raw_hotpx::Profile& hotPxProfile) {
     uploadLensShadingMap(lensShading);
 
     struct PushConstants {
@@ -675,8 +677,12 @@ void SharedHighlightRuntime::recordSharedHighlight(
         uint32_t lscEnabled;
         uint32_t lscWidth;
         uint32_t lscHeight;
+        float hotPxPad;
+        float hotPxModel[4];     // noise, sigma, flags (bit0 enabled, bit1 profileValid), unused
+        float hotPxProfileA[4];  // slope per class (R, G, B)
+        float hotPxProfileB[4];  // offset per class (R, G, B)
     } push{};
-    static_assert(sizeof(PushConstants) == 76);
+    static_assert(sizeof(PushConstants) == 128);
 
     for (size_t i = 0; i < 4; ++i) {
         if (!(whiteLevel > blackPhysical[i])) {
@@ -699,6 +705,16 @@ void SharedHighlightRuntime::recordSharedHighlight(
     push.lscEnabled = lensShading.valid() ? 1u : 0u;
     push.lscWidth = lensShading.valid() ? lensShading.width : 0u;
     push.lscHeight = lensShading.valid() ? lensShading.height : 0u;
+
+    const bool hotPxEnabled = hotPx.enabled && rawr::raw_hotpx::validParams(hotPx) &&
+                              rawr::raw_hotpx::validProfile(hotPxProfile);
+    push.hotPxModel[0] = hotPx.noise;
+    push.hotPxModel[1] = hotPx.sigma;
+    push.hotPxModel[2] = (hotPxEnabled ? 1.0f : 0.0f) + (hotPxProfile.valid ? 2.0f : 0.0f);
+    for (int c = 0; c < 3; ++c) {
+        push.hotPxProfileA[c] = hotPxProfile.a[std::size_t(c)];
+        push.hotPxProfileB[c] = hotPxProfile.b[std::size_t(c)];
+    }
 
     vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, highlightPipeline_);
     vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, highlightLayout_, 0, 1, &highlightSet_, 0,

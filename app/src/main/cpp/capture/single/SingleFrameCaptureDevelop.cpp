@@ -11,6 +11,7 @@
 #include "develop/HotPixelConceal.h"
 #include "develop/render/DenoiseProfile.h"
 #include "geometry/OrientationTransform.h"
+#include "raw_hotpx/HotPixel.h"
 #include "vulkan/VulkanDispatch.h"
 
 namespace rawrcam::capture {
@@ -68,6 +69,22 @@ bool SingleFrameCaptureDevelop::start(const std::shared_ptr<const rawrcam::imagi
             demosaicRaw = std::move(concealed);
         }
 
+        // Automatic noise-profile hot-pixel suppression on the still JPEG path
+        // (before demosaic; DNG bytes stay untouched).
+        rawrcam::develop::StillHotPixel hotPixel{};
+        hotPixel.params.enabled = jpegContext.develop.hotPixelSuppressionEnabled;
+        hotPixel.params.noise = jpegContext.develop.hotPixelNoise;
+        hotPixel.params.sigma = jpegContext.develop.hotPixelSigma;
+        if (hotPixel.params.enabled) {
+            const bool profiled = rawr::raw_hotpx::buildProfile(
+                captured.metadata.sensorNoiseProfile.data(), captured.metadata.sensorNoiseProfile.size(),
+                camera.rawPreviewCfa, captured.metadata.blackLevelPhysicalRggb, captured.metadata.effectiveWhiteLevel,
+                hotPixel.profile);
+            emit("RAW_HOTPX requestId=" + std::to_string(captured.requestId) + " noise=" +
+                 std::to_string(hotPixel.params.noise) + " sigma=" + std::to_string(hotPixel.params.sigma) +
+                 " profile=" + (profiled ? "1" : "0"));
+        }
+
         switch (jpegContext.develop.demosaicAlgorithm) {
             // Default to the secondary queue when present. The opt-in primary
             // queue experiment shares preview's submission lane and mutex;
@@ -79,7 +96,7 @@ bool SingleFrameCaptureDevelop::start(const std::shared_ptr<const rawrcam::imagi
                                  secondaryQueue_ ? vulkanContext_.multiframeQueue() : VK_NULL_HANDLE,
                                  secondaryQueue_ ? &vulkanContext_.mfSubmitMutex() : nullptr);
                 if (!amaze_.start(captured, demosaicRaw, jpegContext.develop.lensShadingCorrectionEnabled,
-                                  jpegContext.develop.highlightReconstructionEnabled))
+                                  jpegContext.develop.highlightReconstructionEnabled, hotPixel))
                     throw std::runtime_error("AMaZE start rejected");
                 break;
             case develop::DemosaicAlgorithm::Rcd:
@@ -90,7 +107,7 @@ bool SingleFrameCaptureDevelop::start(const std::shared_ptr<const rawrcam::imagi
                                secondaryQueue_ ? vulkanContext_.multiframeQueue() : VK_NULL_HANDLE,
                                secondaryQueue_ ? &vulkanContext_.mfSubmitMutex() : nullptr);
                 if (!rcd_.start(captured, demosaicRaw, jpegContext.develop.lensShadingCorrectionEnabled,
-                                jpegContext.develop.highlightReconstructionEnabled))
+                                jpegContext.develop.highlightReconstructionEnabled, hotPixel))
                     throw std::runtime_error("RCD start rejected");
                 break;
             case develop::DemosaicAlgorithm::Vng4:
@@ -101,7 +118,7 @@ bool SingleFrameCaptureDevelop::start(const std::shared_ptr<const rawrcam::imagi
                                secondaryQueue_ ? vulkanContext_.multiframeQueue() : VK_NULL_HANDLE,
                                secondaryQueue_ ? &vulkanContext_.mfSubmitMutex() : nullptr);
                 if (!vng_.start(captured, demosaicRaw, jpegContext.develop.lensShadingCorrectionEnabled,
-                                jpegContext.develop.highlightReconstructionEnabled))
+                                jpegContext.develop.highlightReconstructionEnabled, hotPixel))
                     throw std::runtime_error(
                         std::string(singleFrameDemosaicName(jpegContext.develop.demosaicAlgorithm)) +
                         " start rejected");
@@ -120,7 +137,7 @@ bool SingleFrameCaptureDevelop::start(const std::shared_ptr<const rawrcam::imagi
                                     ? ::dual::Primary::Amaze
                                     : ::dual::Primary::Rcd);
                 if (!dual_.start(captured, demosaicRaw, jpegContext.develop.lensShadingCorrectionEnabled,
-                                 jpegContext.develop.highlightReconstructionEnabled))
+                                 jpegContext.develop.highlightReconstructionEnabled, hotPixel))
                     throw std::runtime_error(
                         std::string(singleFrameDemosaicName(jpegContext.develop.demosaicAlgorithm)) +
                         " start rejected");

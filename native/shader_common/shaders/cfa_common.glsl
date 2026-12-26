@@ -1,3 +1,5 @@
+#ifndef RAWR_SHADER_COMMON_CFA_COMMON_GLSL
+#define RAWR_SHADER_COMMON_CFA_COMMON_GLSL
 // Bayer CFA conventions shared by RAW-domain shaders.
 //
 // pattern: 0 RGGB, 1 GRBG, 2 GBRG, 3 BGGR (top-left 2x2 cell, row-major).
@@ -39,3 +41,5 @@ int rawrCfaChannelAt(uint pattern, ivec2 q) {
     if (pattern == 2u) return int[4](2, 3, 0, 1)[phase];
     return int[4](3, 2, 1, 0)[phase];
 }
+
+#endif  // RAWR_SHADER_COMMON_CFA_COMMON_GLSL

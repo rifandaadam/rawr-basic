@@ -79,6 +79,7 @@ class PersistentSettingsController(
             is SetPhotoDefringeEnabled, is SetPhotoDefringeStrength, is SetPhotoDefringeEdgeThreshold,
             is SetPhotoDefringeLumaFloor, is SetVideoDefringeEnabled, is SetVideoDefringeStrength,
             is SetPhotoCaptureSharpeningEnabled, is SetPhotoCaptureSharpeningLevel,
+            is SetPhotoHotPixelEnabled, is SetPhotoHotPixelNoise, is SetPhotoHotPixelSigma,
             is SetPhotoLensShadingEnabled,
             is SetVideoLensShadingEnabled, is SetDistortionCorrectionEnabled, is SetVideoDistortionCorrectionEnabled,
             is SetPhotoHighlightEnabled,

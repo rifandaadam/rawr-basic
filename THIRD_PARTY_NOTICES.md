@@ -26,6 +26,7 @@ of this file. The GNU GPL v3 text is the repository `LICENSE`.
 | tinydng | `native/tinydng` | https://github.com/syoyo/tinydng | MIT |
 | libjpeg-turbo | `native/libjpeg-turbo` | https://github.com/libjpeg-turbo/libjpeg-turbo | IJG + BSD-3-Clause |
 | libadrenotools | build-time fetch (Adreno driver loading) | https://github.com/bylaws/libadrenotools | BSD-2-Clause |
+| vkdt `hotpx` (raw hot-pixel suppression: noise-profile outliers, trimmed block statistics, cross-colour neighbour confirmation, PR #329) | `native/raw_hotpx`, `native/shader_common/shaders/raw_hotpx.glsl`, `native/raw_demosaic/common/shaders/sensor_clip_pack.comp`, `native/multiframe/pipeline` (`mf_raw_hotpx`) | https://github.com/hanatos/vkdt (PR https://github.com/hanatos/vkdt/pull/329) | BSD-2-Clause |
 | AndroidX, Jetpack Compose, Media3 | Gradle dependencies | https://developer.android.com/jetpack | Apache-2.0 |
 | Kotlin standard library, kotlinx.coroutines | Gradle dependencies | https://kotlinlang.org | Apache-2.0 |
 | Reorderable (Compose drag-to-reorder) | Gradle dependency | https://github.com/Calvin-LL/Reorderable | Apache-2.0 |
@@ -72,6 +73,10 @@ is assigned to them; their permission notice is separate from rawr's code licens
   (profiles).
 - **Handheld Multi-Frame Super-Resolution** — Copyright (c) 2023 Jamy Lafenetre
   (jamy.lafenetre@ens-paris-saclay.fr). MIT.
+- **vkdt `hotpx`** — Copyright (c) Johannes Hanika and the vkdt contributors;
+  the noise-profile outlier detection, trimmed block statistics and
+  cross-colour neighbour check ("raised") are contributed by niklasiivari in
+  PR #329. BSD-2-Clause.
 - **libultrahdr** — Copyright (c) Google LLC. Apache-2.0.
 - **Oklab gamut clipping** — Copyright (c) Björn Ottosson. MIT.
 - **Exposure-fusion local tonemapping demo** — Bart Wronski, released to the

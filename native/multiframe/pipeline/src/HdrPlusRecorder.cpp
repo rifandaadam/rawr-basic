@@ -279,6 +279,9 @@ ScratchLayout makeHdrPlusFrequencyScratchLayout(const hp::FrequencyGeometry& f, 
         l.images.push_back({name, e, s, life});
         l.logicalImageBytes += std::uint64_t(e.width) * e.height * bytesPerPixel(s);
     };
+    // Raw hot-pixel suppression (vkdt hotpx): healed r16ui raw per frame before padding.
+    add("hdrp_raw_hotpx_ref", raw, PixelStorage::R16Uint, Lifetime::Burst);
+    add("hdrp_raw_hotpx_comp", raw, PixelStorage::R16Uint, Lifetime::Companion);
     add("hdrp_ref_padded", padded, PixelStorage::R32Float, Lifetime::Burst);
     add("hdrp_comp_padded", padded, PixelStorage::R32Float, Lifetime::Companion);
     add("hdrp_pyr_tmp_a", {g.levels.front().width, g.levels.front().height}, PixelStorage::R32Float, Lifetime::PyramidTemp);

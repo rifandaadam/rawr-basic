@@ -134,6 +134,12 @@ ScratchLayout makeRextureScratchLayout(const MultiframeGeometry& g, bool debug, 
         if (!pool.empty()) r.placements.push_back({n, std::move(pool), std::move(placeAt)});
         r.images.push_back({std::move(n), e, s, l});
     };
+    // Raw hot-pixel suppression (vkdt hotpx): healed r16ui raw frames before the
+    // prepare/accumulate/finalize passes read them. "ref" holds the base (or the
+    // external alignment anchor); a/b are the two companion pair slots.
+    img("rx_raw_hotpx_ref", g.output, PixelStorage::R16Uint, Lifetime::Burst);
+    img("rx_raw_hotpx_a", g.output, PixelStorage::R16Uint, Lifetime::Companion);
+    img("rx_raw_hotpx_b", g.output, PixelStorage::R16Uint, Lifetime::Companion);
     // Storage precision: the alignment pyramid stays fp32 (fp16 there changes the alignment decisions in repeating and
     // moving texture); everything else (guide mean / variance / tensor / covariance, robustness maps, accumulators) is
     // fp16, which measured within 0.05 DN rms of fp32 and ~1 GiB smaller at 50 MP.

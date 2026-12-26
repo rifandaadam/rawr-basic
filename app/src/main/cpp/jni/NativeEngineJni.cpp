@@ -769,6 +769,7 @@ static void fillCaptureSharpening(JNIEnv* env, rawrcam::capture::JpegCaptureRequ
         return;
     }
     jpeg.develop.captureSharpenIterations = rawrcam::jni::captureSharpenIterations(recipe);
+    rawrcam::jni::readHotPixelSettings(jpeg.develop, recipe);
     jpeg.develop.multiframeNativeRgb = recipe.flag("rextureNativeRgb", false);
 }
 static std::optional<tinydng_gps> captureGps(JNIEnv* env, jobject value) {

@@ -32,6 +32,15 @@ struct Config {
     // pixels (Camera2 STATISTICS_HOT_PIXEL_MAP). Concealed in every frame
     // right after normalization; empty disables the pass.
     std::vector<std::int32_t> hotPixels{};
+    // Automatic raw hot-pixel suppression (vkdt hotpx PR #329) on every frame
+    // before the merge reads it. Profile: normalized variance a*x + b per
+    // colour class (R, G, B); valid=false falls back to the flat `noise`.
+    bool rawHotPxEnabled = false;
+    float rawHotPxNoise = 0.012f;
+    float rawHotPxSigma = 4.0f;
+    bool rawHotPxProfileValid = false;
+    std::array<float, 3> rawHotPxA{};
+    std::array<float, 3> rawHotPxB{};
 };
 inline bool valid(const CfaNoiseProfile& n) {
     for (std::size_t i = 0; i < 4; ++i)

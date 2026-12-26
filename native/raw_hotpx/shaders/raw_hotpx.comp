@@ -1,0 +1,72 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Standalone RAW hot-pixel suppression: r16ui raw in -> r16ui raw out.
+// One workgroup processes 8x8 CFA cells (16x16 photosites); the shared tile
+// holds one block of cells around them (20x20 photosites).
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(set = 0, binding = 0, r16ui) uniform readonly uimage2D inRaw;
+layout(set = 0, binding = 1, r16ui) uniform writeonly uimage2D outRaw;
+layout(push_constant) uniform PC {
+    ivec2 size;        // raw width, height
+    uint cfa;          // 0 RGGB, 1 GRBG, 2 GBRG, 3 BGGR
+    uint reserved;
+    vec4 black;        // per logical channel black (R, G1, G2, B)
+    vec4 invRange;     // 1 / (white - black[channel])
+    vec4 model;        // noise, sigma, raised, profileValid
+    vec4 profileA;     // noise variance slope per class (R, G, B), unused
+    vec4 profileB;     // noise variance offset per class (R, G, B), unused
+} pc;
+
+shared float sTile[400];
+
+#define RAWR_HOTPX_TILE(y, x) sTile[(y) * 20 + (x)]
+#define RAWR_HOTPX_CFA int(pc.cfa)
+#include "raw_hotpx.glsl"
+
+RawHotPxSettings settings() {
+    RawHotPxSettings s;
+    s.noise = pc.model.x;
+    s.sigma = pc.model.y;
+    s.raised = pc.model.z;
+    s.profileValid = pc.model.w;
+    s.profileA = pc.profileA.rgb;
+    s.profileB = pc.profileB.rgb;
+    return s;
+}
+
+void main() {
+    const ivec2 origin = 2 * (ivec2(gl_WorkGroupID.xy) * 8 - ivec2(1));
+    const uint lid = gl_LocalInvocationIndex;
+    for (uint i = lid; i < 400u; i += 64u) {
+        const ivec2 t = ivec2(int(i % 20u), int(i / 20u));
+        const ivec2 q = origin + t;
+        if (q.x >= 0 && q.y >= 0 && q.x < pc.size.x && q.y < pc.size.y) {
+            const float raw = float(imageLoad(inRaw, q).r);
+            const int label = rawrCfaChannelAt(pc.cfa, q);
+            sTile[i] = clamp((raw - pc.black[label]) * pc.invRange[label], 0.0, 1.0);
+        } else {
+            sTile[i] = -1e30;
+        }
+    }
+    barrier();
+
+    const ivec2 l = ivec2(gl_LocalInvocationID.xy);
+    const ivec2 t0 = 2 * (l + ivec2(1));
+    const RawHotPxSettings s = settings();
+    float outValues[4];
+    const int replaced = rawrHotPxBlock(s, int(pc.cfa), t0, outValues);
+    for (int i = 0; i < 4; ++i) {
+        const int lx = i & 1, ly = i >> 1;
+        const ivec2 q = origin + t0 + ivec2(lx, ly);
+        if (q.x < 0 || q.y < 0 || q.x >= pc.size.x || q.y >= pc.size.y) continue;
+        uint value;
+        if ((replaced & (1 << i)) != 0) {
+            const int label = rawrCfaChannelAt(pc.cfa, q);
+            const float code = pc.black[label] + outValues[i] / pc.invRange[label];
+            value = uint(clamp(round(code), 0.0, 65535.0));
+        } else {
+            value = imageLoad(inRaw, q).r;
+        }
+        imageStore(outRaw, q, uvec4(value, 0u, 0u, 0u));
+    }
+}

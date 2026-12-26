@@ -11,6 +11,7 @@
 
 #include "SourceCaptureExif.h"
 #include "color/DcpProfile.h"
+#include "raw_hotpx/HotPixel.h"
 
 namespace rawrcam::renderer {
 // The CFA the editor reads a DNG with (Renderer RAW tab). Some apps write a
@@ -40,6 +41,23 @@ class DngSource {
     float normalizedSample(uint16_t raw, uint32_t sx, uint32_t sy, bool shading) const;
     void prepareBinned(const std::string& path, bool shading, const std::function<void()>& check);
     std::vector<float> binnedNormalized(uint32_t x, uint32_t y, uint32_t w, uint32_t h, bool shading);
+    // Raw hot-pixel suppression (vkdt hotpx PR #329): normalized() of the
+    // region with the hot-pixel repair applied pre-shading on a haloed read.
+    // The region origin must be even so the Bayer phase matches the sensor.
+    std::vector<float> hotPixelNormalized(uint32_t x, uint32_t y, uint32_t w, uint32_t h, bool shading,
+                                          const rawr::raw_hotpx::Params& params,
+                                          const rawr::raw_hotpx::Profile& profile);
+    // When enabled, normalized()/binnedNormalized() apply the hot-pixel repair
+    // pre-shading before returning values.
+    void setHotPixel(const rawr::raw_hotpx::Params& params, const rawr::raw_hotpx::Profile& profile) {
+        hotPxParams_ = params;
+        hotPxProfile_ = profile;
+        hotPxEnabled_ = params.enabled && rawr::raw_hotpx::validParams(params) &&
+                        rawr::raw_hotpx::validProfile(profile);
+    }
+    // Per-colour noise model built from the DNG NoiseProfile + black/white
+    // levels (false when absent/invalid).
+    bool hotPixelProfile(rawr::raw_hotpx::Profile& profileOut) const;
 #ifndef NDEBUG
     // An offline replay may replace the pre-shading CFA while retaining all
     // metadata and the remaining production render stages of the source DNG.
@@ -78,6 +96,9 @@ class DngSource {
     size_t memoryPeak() const { return tinydng_context_memory_peak(context_); }
 
    private:
+    rawr::raw_hotpx::Params hotPxParams_{};
+    rawr::raw_hotpx::Profile hotPxProfile_{};
+    bool hotPxEnabled_ = false;
     const float* binCache_ = nullptr;
     size_t binCacheBytes_ = 0;
     std::string binCachePath_;

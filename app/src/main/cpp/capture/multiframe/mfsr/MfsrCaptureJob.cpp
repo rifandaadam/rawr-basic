@@ -162,6 +162,14 @@ void MfsrCaptureJob::runStages(Published& published) {
     auto baseDng = std::move(work->baseDng);
     auto mergedDng = std::move(work->mergedDng);
     auto mergedJpeg = std::move(work->mergedJpeg);
+    // Raw hot-pixel suppression settings (vkdt hotpx) as the JPEG recipe carries them.
+    rawr::raw_hotpx::Params rawHotPx{};
+    rawHotPx.enabled = mergedJpeg.develop.hotPixelSuppressionEnabled;
+    rawHotPx.noise = mergedJpeg.develop.hotPixelNoise;
+    rawHotPx.sigma = mergedJpeg.develop.hotPixelSigma;
+    if (rawHotPx.enabled)
+        LOGI("MULTIFRAME_RAW_HOTPX requestId=%llu noise=%.4f sigma=%.2f", static_cast<unsigned long long>(requestId),
+             rawHotPx.noise, rawHotPx.sigma);
     // A burst too large for one merge arena (vivo 200 MP: ~8 GB) merges in
     // overlapping strips the size of a 50 MP merge, stitched on the CPU.
     // DNG only: the merged CFA never exists on the GPU whole.
@@ -698,7 +706,7 @@ void MfsrCaptureJob::runStages(Published& published) {
                     }
                 diagnostics::CaptureStageTimer mergeTiming("merge_strip_compute_and_load", requestId, window.y0);
                 auto merged = MergeProcessor::run(ctx.vulkan, coordinator, *job, ctx.rawWidth, window.rows, ctx.cfa,
-                                                  tuning, false, queueSubmit, mergeSubmit);
+                                                  tuning, false, queueSubmit, mergeSubmit, rawHotPx);
                 mergeTiming.finish();
                 diagnostics::CaptureStageTimer projectionTiming("merge_strip_project_and_stitch", requestId, window.y0);
                 if (!outputAdapterReady) {
@@ -740,7 +748,7 @@ void MfsrCaptureJob::runStages(Published& published) {
         } else {
             diagnostics::CaptureStageTimer mergeTiming("merge_whole_compute_and_load", requestId);
             mergeResult = MergeProcessor::run(ctx.vulkan, coordinator, *job, ctx.rawWidth, ctx.rawHeight, ctx.cfa,
-                                              tuning, dumpRzslRequested, queueSubmit, mergeSubmit);
+                                              tuning, dumpRzslRequested, queueSubmit, mergeSubmit, rawHotPx);
         }
         if (work->awaitDurable) work->awaitDurable();  // outputs follow: the journal must be durable first
         if (startBaseDng) std::exchange(startBaseDng, {})();

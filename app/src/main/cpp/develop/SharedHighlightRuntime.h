@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "develop/highlight/LensShadingMapSnapshot.h"
+#include "raw_hotpx/HotPixel.h"
 #include "vulkan/ImageResources.h"
 #include "vulkan/VulkanContext.h"
 
@@ -17,6 +18,12 @@ namespace rawrcam::develop {
 enum class StillDemosaicGeometry : std::uint8_t {
     SensorNative = 0,
     ReconstructedCfa = 1,
+};
+
+// Raw hot-pixel suppression settings for one still: disabled by default.
+struct StillHotPixel {
+    rawr::raw_hotpx::Params params{};
+    rawr::raw_hotpx::Profile profile{};
 };
 
 class SharedHighlightRuntime final {
@@ -71,7 +78,9 @@ class SharedHighlightRuntime final {
     VkCommandBuffer beginFrame(const std::vector<uint8_t>& rawCopy, const std::array<float, 4>& blackPhysical,
                                float whiteLevel, const std::array<float, 4>& whiteBalanceRggb,
                                const rawrcam::develop::highlight::LensShadingMapSnapshot& lensShading = {},
-                               bool highlightReconstructionEnabled = true);
+                               bool highlightReconstructionEnabled = true,
+                               const rawr::raw_hotpx::Params& hotPx = {},
+                               const rawr::raw_hotpx::Profile& hotPxProfile = {});
     // Submits what is recorded so far, waits for it, and re-begins the same
     // command buffer. Splitting a full-resolution still into several bounded
     // submissions lets the preview queue run in between: queues of equal
@@ -100,7 +109,8 @@ class SharedHighlightRuntime final {
     void destroySharedHighlightPipeline() noexcept;
     void recordSharedHighlight(VkCommandBuffer command, const std::array<float, 4>& blackPhysical, float whiteLevel,
                                const std::array<float, 4>& whiteBalanceRggb,
-                               const rawrcam::develop::highlight::LensShadingMapSnapshot& lensShading);
+                               const rawrcam::develop::highlight::LensShadingMapSnapshot& lensShading,
+                               const rawr::raw_hotpx::Params& hotPx, const rawr::raw_hotpx::Profile& hotPxProfile);
     void ensureLensShadingBuffer(VkDeviceSize requiredBytes);
     void uploadLensShadingMap(const rawrcam::develop::highlight::LensShadingMapSnapshot& lensShading);
     void destroyLensShadingBuffer() noexcept;

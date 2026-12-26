@@ -170,6 +170,14 @@ class AndroidBurstCoordinator final {
     void setInitialWaitSemaphore(VkSemaphore semaphore) noexcept { initialWait_ = semaphore; }
     // Rexture detail fit (raw_merge_rexture_gpu::Config::detailRestore, "Rexturation") for the next run(); off by default.
     void setRextureDetailRestore(bool on) noexcept { rextureDetailRestore_ = on; }
+    // Raw hot-pixel suppression (vkdt hotpx) on each frame before the merge reads
+    // it: enable + flat noise + sigma are merge_.rawHotPx*; the profile lives in
+    // merge_.rawHotPxProfile*. Healed frames land in the arena images
+    // "<prefix>raw_hotpx_*" (HDR+: hdrp_..., Rexture: rx_...).
+    [[nodiscard]] bool rawHotPxActive() const noexcept {
+        return merge_.rawHotPxEnabled && std::isfinite(merge_.rawHotPxNoise) && merge_.rawHotPxNoise > 0.0f &&
+               std::isfinite(merge_.rawHotPxSigma) && merge_.rawHotPxSigma > 0.0f;
+    }
     // Rexture moving-texture restore (raw_merge_rexture_gpu::Config::movingRestore) for the next run(); on by default.
     void setRextureMovingRestore(bool on) noexcept { rextureMovingRestore_ = on; }
     // Rexture only: an external frame that anchors alignment (its pyramid, kernel and tiles) but is never accumulated, so
@@ -229,6 +237,9 @@ class AndroidBurstCoordinator final {
     void recordTimestamp(std::uint32_t query);
     bool estimateNoiseFromBurst(const std::vector<BurstFrame>& frames, std::uint32_t ref, const FrameLoad& frameLoad,
                                 BurstStageTimings& timings);
+    // Records the hot-pixel suppression pass from rawView into the healed arena
+    // image; returns true when it recorded a dispatch.
+    bool recordRawHotPx(const ArenaImage& healed, VkImageView rawView, const RawNormalization& norm);
     RextureObserver rextureObserver_{};
     bool rextureDebug_ = false, arenaRextureDebug_ = false;
     bool rextureDetailRestore_ = false;

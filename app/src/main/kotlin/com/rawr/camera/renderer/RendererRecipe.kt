@@ -389,6 +389,10 @@ internal object RendererRecipe {
             photoCaptureSharpeningEnabled = j.optBoolean("captureSharpeningEnabled", false),
             photoCaptureSharpeningLevel = CaptureSharpeningLevel.entries
                 .firstOrNull { it.name == j.optString("captureSharpeningLevel") } ?: CaptureSharpeningLevel.Low,
+            // DNGs captured before hot-pixel suppression carry no key: off.
+            photoHotPixelEnabled = j.optBoolean("hotPixelSuppressionEnabled", false),
+            photoHotPixelNoise = j.optDouble("hotPixelNoise", 0.012).toFloat().coerceIn(0.0005f, 0.05f),
+            photoHotPixelSigma = j.optDouble("hotPixelSigma", 4.0).toFloat().coerceIn(1f, 20f),
             photoDenoise = DenoiseConfig.fromLegacy(
                 enabled = j.optBoolean("denoiseEnabled", false),
                 waveletStrength = j.optDouble("denoiseStrength", 1.0).toFloat(),

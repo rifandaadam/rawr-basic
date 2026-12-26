@@ -412,6 +412,16 @@ Java_com_rawr_camera_renderer_RendererNative_render(JNIEnv* e, jobject, jlong id
         if (o.bayerBin2x) path += "-natural2x-f32-v1";
         // Calibration participates in both binning and demosaic cache identity.
         for (float gain : s->source.wb) path += "-" + std::to_string(gain);
+        rawr::raw_hotpx::Params hotPx{};
+        hotPx.enabled = o.develop.hotPixelSuppressionEnabled;
+        hotPx.noise = o.develop.hotPixelNoise;
+        hotPx.sigma = o.develop.hotPixelSigma;
+        rawr::raw_hotpx::Profile hotPxProfile{};
+        if (hotPx.enabled) s->source.hotPixelProfile(hotPxProfile);
+        s->source.setHotPixel(hotPx, hotPxProfile);
+        if (hotPx.enabled)
+            path += "-hotpx" + std::to_string(int(std::lround(hotPx.noise * 10000.0f))) + "x" +
+                    std::to_string(int(std::lround(hotPx.sigma * 100.0f))) + (hotPxProfile.valid ? "p" : "s");
         const auto binnedPath = path + ".cfa";
         path += "." + o.demosaic + (o.dualAutoContrast ? "-auto" : "-manual") + std::to_string(o.dualContrastPercent);
         path += "-balanced-v2";

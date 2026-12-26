@@ -78,6 +78,9 @@ internal object CaptureRecipe {
         put("rextureNativeRgb",
             v.multiframeRextureNativeRgb && v.activeMultiframeTuning.mergeAlgorithm == MultiframeMergeAlgorithm.Rexture)
         put("captureSharpeningLevel", v.photoCaptureSharpeningLevel.name)
+        put("hotPixelSuppressionEnabled", v.photoHotPixelEnabled)
+        put("hotPixelNoise", v.photoHotPixelNoise.toDouble())
+        put("hotPixelSigma", v.photoHotPixelSigma.toDouble())
         // Photo denoise writes the stable recipe keys from the sealed value.
         val legacyDenoise = v.photoDenoise.toLegacy()
         put("denoiseEnabled", legacyDenoise.enabled)

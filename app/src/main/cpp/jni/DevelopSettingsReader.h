@@ -28,4 +28,7 @@ develop::DevelopSettings readRendererDevelopSettings(Json& json);
 // Recipe keys captureSharpeningEnabled / captureSharpeningLevel (Low, Medium, Sharp,
 // Sharpest) as Richardson-Lucy iterations; 0 = off.
 std::uint32_t captureSharpenIterations(Json& recipe);
+// Recipe keys hotPixelSuppressionEnabled / hotPixelNoise / hotPixelSigma; absent
+// keys keep the stage off.
+void readHotPixelSettings(develop::DevelopSettings& out, Json& recipe);
 }  // namespace rawrcam::jni

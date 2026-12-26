@@ -15,45 +15,105 @@ layout(push_constant) uniform PC {
     uint lscEnabled;
     uint lscWidth;
     uint lscHeight;
+    float hotPxPad;        // keeps the vec4 members 16-byte aligned
+    vec4 hotPxModel;       // noise, sigma, flags (bit0 enabled, bit1 profileValid), unused
+    vec4 hotPxProfileA;    // noise variance slope per class (R, G, B)
+    vec4 hotPxProfileB;    // noise variance offset per class (R, G, B)
 }
 pc;
 #define LSC_BINDING 3
 #include "lens_shading.glsl"
 #include "cfa_common.glsl"
 
-float normalized(float rawSample, int physicalChannel) {
-    return clamp((rawSample - pc.black[physicalChannel]) * pc.invRange[physicalChannel], 0.0, 1.0);
+// Fused raw hot-pixel suppression (native/shader_common/shaders/raw_hotpx.glsl):
+// 8x8 cells per workgroup, a 20x20 photosite tile (10x10 cells) in shared
+// memory covering the 3x3-block statistics and 5x5 cross-colour window.
+shared float sRaw[400];
+#define RAWR_HOTPX_TILE(y, x) sRaw[(y) * 20 + (x)]
+#define RAWR_HOTPX_CFA int(pc.pattern)
+#include "raw_hotpx.glsl"
+
+float normalized(float rawSample, uint label) {
+    return clamp((rawSample - pc.black[label]) * pc.invRange[label], 0.0, 1.0);
 }
 
-
-void loadPhysicalCell(ivec2 cell, out float r, out float g1, out float g2, out float b, out uint clipState) {
+// Disabled path: unchanged direct per-cell load (one 2x2 cell per invocation).
+void loadPhysicalCell(ivec2 cell, out float r, out float g1, out float g2, out float b) {
     ivec2 cells = ivec2(int(pc.width >> 1), int(pc.height >> 1));
     cell = clamp(cell, ivec2(0), cells - ivec2(1));
     ivec2 qr, qg1, qg2, qb;
     rawrCfaCellCoordinates(pc.pattern, cell, qr, qg1, qg2, qb);
-    r = normalized(float(imageLoad(rawImage, qr).r), 0);
-    g1 = normalized(float(imageLoad(rawImage, qg1).r), 1);
-    g2 = normalized(float(imageLoad(rawImage, qg2).r), 2);
-    b = normalized(float(imageLoad(rawImage, qb).r), 3);
+    r = normalized(float(imageLoad(rawImage, qr).r), 0u);
+    g1 = normalized(float(imageLoad(rawImage, qg1).r), 1u);
+    g2 = normalized(float(imageLoad(rawImage, qg2).r), 2u);
+    b = normalized(float(imageLoad(rawImage, qb).r), 3u);
+}
+
+RawHotPxSettings hotPxSettings() {
+    RawHotPxSettings s;
+    s.noise = pc.hotPxModel.x;
+    s.sigma = pc.hotPxModel.y;
+    s.raised = 4.0;
+    s.profileValid = ((uint(pc.hotPxModel.z) & 2u) != 0u) ? 1.0 : 0.0;
+    s.profileA = pc.hotPxProfileA.rgb;
+    s.profileB = pc.hotPxProfileB.rgb;
+    return s;
+}
+
+void main() {
+    const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 os = ivec2(int(pc.width >> 1), int(pc.height >> 1));
+    const bool hotpx = (uint(pc.hotPxModel.z) & 1u) != 0u;
+
+    if (hotpx) {
+        // Cooperative tile load: workgroup cells start at WorkGroupID * 8; the
+        // tile covers one cell of halo on every side (20x20 photosites).
+        const ivec2 tileOrigin = 2 * (ivec2(gl_WorkGroupID.xy) * 8 - ivec2(1));
+        const uint lid = gl_LocalInvocationIndex;
+        for (uint i = lid; i < 400u; i += 64u) {
+            const ivec2 t = ivec2(int(i % 20u), int(i / 20u));
+            const ivec2 q = tileOrigin + t;
+            if (q.x >= 0 && q.y >= 0 && q.x < int(pc.width) && q.y < int(pc.height)) {
+                const uint label = uint(rawrCfaChannelAt(pc.pattern, q));
+                sRaw[i] = normalized(float(imageLoad(rawImage, q).r), label);
+            } else {
+                sRaw[i] = -1e30;
+            }
+        }
+        barrier();
+    }
+
+    if (any(greaterThanEqual(o, os))) return;
+
+    float r, g1, g2, b;
+    if (hotpx) {
+        const ivec2 local = ivec2(gl_LocalInvocationID.xy);
+        const ivec2 t0 = 2 * (local + ivec2(1));
+        float repaired[4];
+        rawrHotPxBlock(hotPxSettings(), int(pc.pattern), t0, repaired);
+        for (int i = 0; i < 4; ++i) {
+            const ivec2 site = ivec2(i & 1, i >> 1);
+            const uint label = uint(rawrCfaChannelAt(pc.pattern, site));
+            if (label == 0u) r = repaired[i];
+            else if (label == 1u) g1 = repaired[i];
+            else if (label == 2u) g2 = repaired[i];
+            else b = repaired[i];
+        }
+    } else {
+        loadPhysicalCell(o, r, g1, g2, b);
+    }
 
     // Classification is the only highlight operation before demosaic. Keep it
     // in normalized sensor space so LSC and WB can never create false clipping.
-    clipState = (r >= pc.clipThreshold ? 1u : 0u) | (g1 >= pc.clipThreshold ? 2u : 0u) |
-                (g2 >= pc.clipThreshold ? 4u : 0u) | (b >= pc.clipThreshold ? 8u : 0u);
+    const uint clipState = (r >= pc.clipThreshold ? 1u : 0u) | (g1 >= pc.clipThreshold ? 2u : 0u) |
+                           (g2 >= pc.clipThreshold ? 4u : 0u) | (b >= pc.clipThreshold ? 8u : 0u);
+    const ivec2 cell = hotpx ? o : clamp(o, ivec2(0), os - ivec2(1));
+    ivec2 qr, qg1, qg2, qb;
+    rawrCfaCellCoordinates(pc.pattern, cell, qr, qg1, qg2, qb);
     r *= lensShadingGain(qr, 0);
     g1 *= lensShadingGain(qg1, 1);
     g2 *= lensShadingGain(qg2, 1);
     b *= lensShadingGain(qb, 3);
-}
-
-void main() {
-    ivec2 o = ivec2(gl_GlobalInvocationID.xy);
-    ivec2 os = ivec2(int(pc.width >> 1), int(pc.height >> 1));
-    if (any(greaterThanEqual(o, os))) return;
-
-    float r, g1, g2, b;
-    uint clipState;
-    loadPhysicalCell(o, r, g1, g2, b, clipState);
     imageStore(packedImage, o, vec4(r, g1, g2, b));
     imageStore(clipStateImage, o, uvec4(clipState, 0u, 0u, 0u));
 }
