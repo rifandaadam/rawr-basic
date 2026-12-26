@@ -493,8 +493,11 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
 
     // Adaptive scene-key tone curve: applied in place on the scene-linear
     // image BEFORE the local fusion, so its scene-measured anchors act on the
-    // image the meter saw. The film/tonemap records below no longer apply it.
+    // image the meter saw. When that pre-pass does not run (diagnostic modes,
+    // processor unavailable) the film/tonemap stages still apply the curve, so
+    // it is only stripped from them when the pre-pass actually recorded it.
     const auto& adaptiveTone = in.tonemapParams.adaptiveTone;
+    bool adaptiveTonePreApplied = false;
     if (adaptiveTone_ && in.diagnosticMode == 0u && adaptiveTone.liftEv > 0.0f &&
         in.tonemapParams.renderTransform != tonemap::RenderTransform::Log) {
         VkMemoryBarrier readDone{};
@@ -519,7 +522,7 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
         at.keyEv = adaptiveTone.keyEv;
         at.highlightEv = adaptiveTone.highlightEv;
         at.slot = in.slotIndex;
-        adaptiveTone_->record(at);
+        adaptiveTonePreApplied = adaptiveTone_->record(at);
     }
 
     // Dehaze (dark channel + two-input WGIF): scene-linear, after the adaptive
@@ -641,8 +644,13 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
         filmRecord.timeSec = static_cast<double>(in.timestampNs) / 1e9;
         filmRecord.look.filmExposureEv = rawrcam::color::filmExposureEv(in.filmLook, in.tonemapParams.aePostGain,
                                                                 in.tonemapParams.exposureEV);
-        // The adaptive curve already ran before the fusion; identity here.
-        filmRecord.adaptiveTone = {0.0f, -4.0f, 0.0f, in.tonemapParams.aePostGain};
+        // Identity when the adaptive curve ran before the fusion (pre-pass);
+        // otherwise the film stage applies it, as in diagnostic modes.
+        filmRecord.adaptiveTone =
+            adaptiveTonePreApplied
+                ? std::array<float, 4>{0.0f, -4.0f, 0.0f, in.tonemapParams.aePostGain}
+                : std::array<float, 4>{in.tonemapParams.adaptiveTone.liftEv, in.tonemapParams.adaptiveTone.keyEv,
+                                       in.tonemapParams.adaptiveTone.highlightEv, in.tonemapParams.aePostGain};
         // The film input buffer holds sensor-native linear; the film model
         // declares LinearRec709 input, so convert on load (same matrix the
         // tonemap path uses in-shader).
@@ -667,7 +675,8 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
             toneRecord.frameSlot = in.slotIndex;
             toneRecord.cameraToWorkingColumnMajor3x3 = cameraToAp1.data();
             toneRecord.params = in.tonemapParams;
-            toneRecord.params.adaptiveTone = {};  // pre-applied before the fusion
+            // Pre-applied before the fusion unless the pre-pass could not run.
+            if (adaptiveTonePreApplied) toneRecord.params.adaptiveTone = {};
             tonemap_.record(toneRecord);
             performance_.markTonemapDone(slot.command, in.slotIndex);
             performance_.markTonemapRepeatInputReady(slot.command, in.slotIndex);
@@ -741,7 +750,8 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
         toneRecord.frameSlot = in.slotIndex;
         toneRecord.cameraToWorkingColumnMajor3x3 = cameraToAp1.data();
         toneRecord.params = in.tonemapParams;
-        toneRecord.params.adaptiveTone = {};  // pre-applied before the fusion
+        // Pre-applied before the fusion unless the pre-pass could not run.
+        if (adaptiveTonePreApplied) toneRecord.params.adaptiveTone = {};
         tonemap_.record(toneRecord);
         if (scaled) {
             recordScaledBlit(slot.command, slot.lookScaledOut.image, lookWidth, lookHeight, VK_ACCESS_SHADER_WRITE_BIT,

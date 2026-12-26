@@ -934,6 +934,16 @@ std::vector<uint8_t> RendererEngine::render(DngSource& source, const std::string
                   << context.tonemapParams.localTone.dehazeHaze[0] << ','
                   << context.tonemapParams.localTone.dehazeHaze[1] << ','
                   << context.tonemapParams.localTone.dehazeHaze[2];
+    // The adaptive scene-key curve now runs before the fusion and is baked into
+    // the linear result (recordAdaptiveTone), so a Global tonemap change must
+    // rebuild that result. Key on the curve and the inputs deciding its gain
+    // (aePostGain) and whether the pre-pass runs at all (Log skips it).
+    if (context.tonemapParams.adaptiveTone.liftEv > 0.0f)
+        linearKey << ",at:" << context.tonemapParams.adaptiveTone.liftEv << ','
+                  << context.tonemapParams.adaptiveTone.keyEv << ','
+                  << context.tonemapParams.adaptiveTone.highlightEv << ','
+                  << context.tonemapParams.aePostGain << ','
+                  << static_cast<unsigned>(context.tonemapParams.renderTransform);
     context.reuseLinearResult = options.overview && linearResultKey_ == linearKey.str();
     linearResultKey_.clear();
     if (options.overview && !context.reuseLinearResult) {
