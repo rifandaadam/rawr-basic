@@ -42,6 +42,9 @@ sources, and `uv` fetching the host-test Python packages on first run).
 
 ## 2. Linux / WSL (Ubuntu 22.04+)
 
+For an **Acode / Alpine Linux aarch64** machine (kernel Android, no apt, x86_64-only
+SDK binaries) see [acode-alpine-setup.md](acode-alpine-setup.md) instead.
+
 One-shot (Debian/Ubuntu, as root — this installs apt packages, `uv`, Mesa
 lavapipe and, unless `ANDROID_SDK_ROOT` is set, an Android SDK under
 `/opt/android-sdk`):
