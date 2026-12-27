@@ -529,9 +529,12 @@ float DngSource::normalizedSample(uint16_t raw, uint32_t sx, uint32_t sy, bool s
             v *= gain(r.gainmaps[k], sx, sy, image_->width, image_->height);
     return float(v * 255.0);
 }
-std::vector<float> DngSource::normalized(uint32_t x, uint32_t y, uint32_t w, uint32_t h, bool shading) {
-    if (hotPxEnabled_) return hotPixelNormalized(x, y, w, h, shading, hotPxParams_, hotPxProfile_);
+std::vector<float> DngSource::normalizedPlain(uint32_t x, uint32_t y, uint32_t w, uint32_t h, bool shading) {
+#ifndef NDEBUG
     auto pixels = replayCfa_.empty() ? read(x, y, w, h) : std::vector<uint16_t>{};
+#else
+    auto pixels = read(x, y, w, h);
+#endif
     std::vector<float> result(size_t(w) * h);
     for (uint32_t yy = 0; yy < h; ++yy)
         for (uint32_t xx = 0; xx < w; ++xx) {
@@ -539,6 +542,10 @@ std::vector<float> DngSource::normalized(uint32_t x, uint32_t y, uint32_t w, uin
             result[i] = normalizedSample(pixels.empty() ? 0 : pixels[i], x + xx, y + yy, shading);
         }
     return result;
+}
+std::vector<float> DngSource::normalized(uint32_t x, uint32_t y, uint32_t w, uint32_t h, bool shading) {
+    if (hotPxEnabled_) return hotPixelNormalized(x, y, w, h, shading, hotPxParams_, hotPxProfile_);
+    return normalizedPlain(x, y, w, h, shading);
 }
 bool DngSource::hotPixelProfile(rawr::raw_hotpx::Profile& profileOut) const {
     if (noiseProfileCount < 8) return false;
@@ -553,16 +560,7 @@ std::vector<float> DngSource::hotPixelNormalized(uint32_t x, uint32_t y, uint32_
                                                  const rawr::raw_hotpx::Profile& profile) {
     if (!w || !h) return {};
     // Scene frame: the region origin must be even so the Bayer phase matches.
-    if ((x | y) & 1u) {
-        // Odd origin: fall back to unprocessed normalization (no support here).
-        auto pixels = replayCfa_.empty() ? read(x, y, w, h) : std::vector<uint16_t>{};
-        std::vector<float> result(size_t(w) * h);
-        for (uint32_t yy = 0; yy < h; ++yy)
-            for (uint32_t xx = 0; xx < w; ++xx)
-                result[size_t(yy) * w + xx] =
-                    normalizedSample(pixels.empty() ? 0 : pixels[size_t(yy) * w + xx], x + xx, y + yy, shading);
-        return result;
-    }
+    if ((x | y) & 1u) return normalizedPlain(x, y, w, h, shading);
     const uint32_t rx = x >= 4u ? x - 4u : 0u, ry = y >= 4u ? y - 4u : 0u;
     const uint32_t rxEnd = std::min<uint32_t>(image_->width, x + w + 4u);
     const uint32_t ryEnd = std::min<uint32_t>(image_->height, y + h + 4u);
@@ -570,7 +568,11 @@ std::vector<float> DngSource::hotPixelNormalized(uint32_t x, uint32_t y, uint32_
     const uint32_t evenRx = rx & ~1u, evenRy = ry & ~1u;
     const uint32_t rw = std::min<uint32_t>(image_->width, rxEnd + ((rxEnd & 1u) ? 1u : 0u)) - evenRx;
     const uint32_t rh = std::min<uint32_t>(image_->height, ryEnd + ((ryEnd & 1u) ? 1u : 0u)) - evenRy;
+#ifndef NDEBUG
     auto pixels = replayCfa_.empty() ? read(evenRx, evenRy, rw, rh) : std::vector<uint16_t>{};
+#else
+    auto pixels = read(evenRx, evenRy, rw, rh);
+#endif
     // Pre-shading normalized raster, 0..1 (normalizedSample returns *255).
     const double white = image_->raw.white_level_present ? double(image_->raw.white_level[0])
                                                          : double((1u << image_->bits_per_sample) - 1u);
@@ -580,14 +582,17 @@ std::vector<float> DngSource::hotPixelNormalized(uint32_t x, uint32_t y, uint32_
             const uint32_t sx = evenRx + xx, sy = evenRy + yy;
             const uint32_t site = (sy & 1u) * 2u + (sx & 1u);
             float v;
-            if (replayCfa_.empty()) {
+#ifndef NDEBUG
+            if (!replayCfa_.empty()) {
+                v = float(normalizedSample(0, sx, sy, false) / 255.0f);
+            } else
+#endif
+            {
                 double sample = pixels[size_t(yy) * rw + xx];
                 if (image_->raw.linearization_table_count)
                     sample = image_->raw.linearization_table
                             [std::min<size_t>(size_t(sample), image_->raw.linearization_table_count - 1)];
                 v = white > black[site] ? float((sample - black[site]) / (white - black[site])) : 0.0f;
-            } else {
-                v = float(normalizedSample(0, sx, sy, false) / 255.0f);
             }
             region[size_t(yy) * rw + xx] = v;
         }

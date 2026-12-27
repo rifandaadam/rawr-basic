@@ -36,6 +36,8 @@ class DngSource {
     const tinydng_image_info& info() const { return *image_; }
     std::vector<uint16_t> read(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
     std::vector<float> normalized(uint32_t x, uint32_t y, uint32_t w, uint32_t h, bool shading);
+    // normalized() without any hot-pixel repair (depth-replay override and odd origin).
+    std::vector<float> normalizedPlain(uint32_t x, uint32_t y, uint32_t w, uint32_t h, bool shading);
     // normalized() for one sensor sample, given its read() value: callers
     // that sample sparse sites skip the full-band arithmetic.
     float normalizedSample(uint16_t raw, uint32_t sx, uint32_t sy, bool shading) const;
