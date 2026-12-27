@@ -74,6 +74,8 @@ internal fun RawHubSettings(state: SettingsUiState, dispatch: SettingsDispatch) 
             SettingDivider()
             CaptureSharpeningRows(state, dispatch)
             SettingDivider()
+            HotPixelRows(state, dispatch)
+            SettingDivider()
             HubRow(
                 "Defringe",
                 photoVideoSummary(v.photoDefringeEnabled, v.videoDefringeEnabled),
