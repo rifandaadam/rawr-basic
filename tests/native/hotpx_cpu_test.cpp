@@ -181,13 +181,14 @@ int main() {
         Profile p;
         assert(buildProfile(profile, 8, 0, {100.f, 100.f, 100.f, 100.f}, 1100.f, p));
         assert(p.valid);
-        // range = 1000: R a=0.01 b=(10*100+1)/1e6=0.001001; G a=0.02 b=0.002002; B a=0.03 b=0.003003
-        assert(std::abs(p.a[0] - 0.01f) < 1e-6f);
-        assert(std::abs(p.b[0] - 0.001001f) < 1e-6f);
-        assert(std::abs(p.a[1] - 0.02f) < 1e-6f);
-        assert(std::abs(p.b[1] - 0.002002f) < 1e-6f);
-        assert(std::abs(p.a[2] - 0.03f) < 1e-6f);
-        assert(std::abs(p.b[2] - 0.003003f) < 1e-6f);
+        // Camera2 SENSOR_NOISE_PROFILE is normalized: N(x) = sqrt(S*x + O), x in [0, 1].
+        // Profile.a is the slope S, Profile.b the offset O.
+        assert(std::abs(p.a[0] - 10.0f) < 1e-6f);
+        assert(std::abs(p.b[0] - 1.0f) < 1e-6f);
+        assert(std::abs(p.a[1] - 20.0f) < 1e-6f);
+        assert(std::abs(p.b[1] - 2.0f) < 1e-6f);
+        assert(std::abs(p.a[2] - 30.0f) < 1e-6f);
+        assert(std::abs(p.b[2] - 3.0f) < 1e-6f);
         // Per-site black (DngSource convention) with black levels [R,G1,G2,B].
         std::array<double, 4> blackSite{100.0, 100.0, 100.0, 100.0};
         Profile q;

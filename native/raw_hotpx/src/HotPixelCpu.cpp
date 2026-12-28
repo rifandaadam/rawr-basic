@@ -17,7 +17,8 @@ inline float trimSpread(float n) { return 0.9629f - 3.0889f / (n - 1.6959f) + 11
 inline float trimScale(float n) { return 1.0f + 0.4623f / (n - 1.1167f); }
 
 inline float noiseAt(const Params& params, const Profile& profile, int c, float level) {
-    if (profile.valid) return std::sqrt(std::max(0.0f, profile.a[std::size_t(c)] + profile.b[std::size_t(c)] * std::max(level, 0.0f)));
+    // Profile.a is the variance slope (S/range), Profile.b the offset: variance = b + a * level.
+    if (profile.valid) return std::sqrt(std::max(0.0f, profile.b[std::size_t(c)] + profile.a[std::size_t(c)] * std::max(level, 0.0f)));
     return params.noise;
 }
 
@@ -95,9 +96,10 @@ bool buildProfileFromPhases(const double* profile, size_t count, uint32_t cfa,
         const double o = profile[std::size_t(2 * p + 1)];
         const double black = blackPerPhase[std::size_t(p)];
         if (!std::isfinite(s) || !std::isfinite(o) || s < 0.0 || !(black >= 0.0) || !(white > black)) return false;
-        const double range = white - black;
-        a[std::size_t(p)] = s / range;
-        b[std::size_t(p)] = (s * black + o) / (range * range);
+        // Camera2 SENSOR_NOISE_PROFILE / DNG NoiseProfile: N(x) = sqrt(S*x + O) with x normalized to [0, 1]
+        // (black subtracted, white-scaled). Profile.a is the slope S, Profile.b the offset O.
+        a[std::size_t(p)] = s;
+        b[std::size_t(p)] = o;
     }
     Profile result{};
     for (int c = 0; c < 3; ++c) {

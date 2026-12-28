@@ -1500,8 +1500,11 @@ void MfsrCaptureJob::runStages(Published& published) {
                 if (detailFrame) {
                     mergedFrame = detailFrame;
                     mergedDng.reconstructedGeometry = false;
-                    // The detail output keeps the base's single-frame high frequencies, but its colour and
-                    // low-frequency noise come from the merge: scale the base profile by the burst averaging.
+                    // The merged DNG's NoiseProfile is measured from its own mosaic (every algorithm: the reference
+                    // frame's sensor profile describes one frame, and on some devices not even that). Where the mosaic
+                    // cannot be measured, the detail output keeps the base's single-frame high frequencies, but its
+                    // colour and low-frequency noise come from the merge: scale the base profile by the burst averaging.
+                    mergedDng.measureNoiseProfile = true;
                     if (tuning.mergeAlgorithm != kMergeAlgorithmRexture && job->metadata.size() == job->frames.size())
                         mergedDng.noiseVarianceScale = mergedNoiseVarianceScale(job->metadata, job->referenceIndex);
                     LOGI("MULTIFRAME_DNG_16BIT scale=%.3f white=%.0f source=hybrid detail=1",
@@ -1515,8 +1518,12 @@ void MfsrCaptureJob::runStages(Published& published) {
                     for (auto& black : mergedFrame->metadata.blackLevelPhysicalRggb) black *= projection.codeScale;
                     mergedFrame->metadata.effectiveWhiteLevel *= projection.codeScale;
                     mergedDng.reconstructedGeometry = false;
-                    // HDR+ Quality is an exposure-weighted mean on the raw grid; Rexture (per-pixel weights) has no
-                    // closed-form noise, keep the reference profile there.
+                    // The merged DNG's NoiseProfile is measured from its own mosaic (every algorithm: the reference
+                    // frame's sensor profile describes one frame, and on some devices not even that). Where the mosaic
+                    // cannot be measured, HDR+ Quality (an exposure-weighted mean on the raw grid) falls back to the
+                    // reference profile scaled by its closed-form noise; Rexture (per-pixel weights) has none and keeps
+                    // the reference profile.
+                    mergedDng.measureNoiseProfile = true;
                     if (tuning.mergeAlgorithm != kMergeAlgorithmRexture && job->metadata.size() == job->frames.size()) {
                         mergedDng.noiseVarianceScale = mergedNoiseVarianceScale(job->metadata, job->referenceIndex);
                         LOGI("MULTIFRAME_DNG_NOISE shot=%.4f read=%.4f", (*mergedDng.noiseVarianceScale)[0],

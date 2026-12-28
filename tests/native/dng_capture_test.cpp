@@ -1,5 +1,6 @@
 #include "encoding/dng/DngMetadataAdapter.h"
 #include "capture/ReducedRawMetadata.h"
+#include "geometry/CfaPattern.h"
 
 #include "color/DcpProfile.h"
 #include <filesystem>
@@ -8,6 +9,7 @@
 #include <tinydng.h>
 #include <tiny_dng_ljpeg92_v2.h>
 
+#include <algorithm>
 #include <cmath>
 #include <array>
 #include <cstdint>
@@ -16,6 +18,7 @@
 #include <cstring>
 #include <iostream>
 #include <memory>
+#include <random>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -411,6 +414,76 @@ int main() {
         const std::array<double, 6> expectedNoise{0.01, 0.001, 0.022, 0.0022, 0.03, 0.003};
         for (size_t i = 0; i < 6; ++i)
             if (std::abs(params->raw.noise_profile[i] - expectedNoise[i]) >= 1e-12) return 5;
+        {
+            // A mosaic too small to measure (merged DNGs ask for a measured profile) keeps the sensor profile.
+            auto measured = timed;
+            measured.measureNoiseProfile = true;
+            auto fallback = rawrcam::encoding::dng::makeTinyDngWriteParams(good, measured, &error);
+            if (!fallback) return 5;
+            fallback->rebind();
+            for (size_t i = 0; i < 6; ++i)
+                if (std::abs(fallback->raw.noise_profile[i] - expectedNoise[i]) >= 1e-12) return 5;
+        }
+        {
+            // A measurable BGGR mosaic with per-site black levels: the measured R/G/B profile overrides the sensor
+            // profile, and only pixels inside the ActiveArea take part in the fit.
+            constexpr uint32_t w = 512, h = 512;
+            auto noisy = makeFrame(true);
+            noisy.width = w;
+            noisy.height = h;
+            noisy.packedRowStrideBytes = w * 2u;
+            noisy.sourceRowStrideBytes = int32_t(w * 2u);
+            noisy.raw16.resize(size_t(w) * h * 2u);
+            auto camera = std::make_shared<rawrcam::metadata::CameraContextMetadata>(*noisy.metadata.cameraContext);
+            camera->camera2Cfa = 3;
+            camera->rawPreviewCfa = 3;
+            camera->geometry.rawBufferWidth = w;
+            camera->geometry.rawBufferHeight = h;
+            camera->geometry.pixelArrayWidth = w;
+            camera->geometry.pixelArrayHeight = h;
+            camera->geometry.preCorrectionActiveArray = {16, 16, 496, 496, true};
+            noisy.metadata.cameraContext = camera;
+            noisy.metadata.effectiveWhiteLevel = 65535.0f;
+            noisy.metadata.blackLevelPhysicalRggb = {4096.0f, 4100.0f, 4104.0f, 4108.0f};
+            const std::array<double, 3> s{1.4e-5, 2.0e-5, 1.5e-5};
+            const std::array<double, 3> o{2e-8, 3e-8, 2e-8};
+            const auto colours = rawrcam::geometry::cfaColorIndices(3);
+            const auto black = rawrcam::geometry::reorderRggbByCode(noisy.metadata.blackLevelPhysicalRggb, 3);
+            std::mt19937 rng(7);
+            std::normal_distribution<double> gauss(0.0, 1.0);
+            for (uint32_t y = 0; y < h; ++y) {
+                for (uint32_t x = 0; x < w; ++x) {
+                    const size_t phase = size_t((y & 1u) * 2u + (x & 1u));
+                    const size_t colour = colours[phase];
+                    double level = 0.5;  // outside ActiveArea: flat grey, excluded from the measurement
+                    if (x >= 16 && x < 496 && y >= 16 && y < 496) {
+                        const uint32_t bx = x - 16;
+                        level = bx < 96 ? 0.03 : bx < 224 ? 0.12 : bx < 352 ? 0.4 : 0.72;
+                    }
+                    const double sd = std::sqrt(s[colour] * level + o[colour]);
+                    const double range = 65535.0 - double(black[phase]);
+                    const double code = std::clamp(
+                        std::round(double(black[phase]) + (level + sd * gauss(rng)) * range), 0.0, 65535.0);
+                    const std::uint16_t u = std::uint16_t(code);
+                    std::memcpy(&noisy.raw16[(size_t(y) * w + x) * 2u], &u, 2);
+                }
+            }
+            auto measured = capture;
+            measured.measureNoiseProfile = true;
+            auto params = rawrcam::encoding::dng::makeTinyDngWriteParams(noisy, measured, &error);
+            if (!params || params->raw.noise_profile_count != 6) return 5;
+            for (size_t c = 0; c < 3; ++c) {
+                for (const double x : {0.03, 0.12, 0.4, 0.72}) {
+                    const double want = s[c] * x + o[c];
+                    const double have = params->raw.noise_profile[2 * c] * x + params->raw.noise_profile[2 * c + 1];
+                    if (std::abs(have / want - 1.0) > 0.25) {
+                        std::cerr << "measured noise colour " << c << " x=" << x << " have " << have << " want "
+                                  << want << "\n";
+                        return 5;
+                    }
+                }
+            }
+        }
         if (!privateHas(params->privateData, "com.rawrcam.processing.recipe.v1") ||
             !privateHas(params->privateData, "filmSimEnabled") ||
             !privateHas(params->privateData, "com.rawrcam.processing.resolved.v1") ||

@@ -153,7 +153,19 @@ DngSource::DngSource(const std::string& path, const CfaOverride& cfaOverride)
             if (!std::isfinite(black[i])) throw std::runtime_error("Invalid DNG black level");
         }
         noiseProfileCount = 0;
-        if (p.raw.noise_profile_count == 8) {
+        if (p.raw.noise_profile_count == 6) {
+            // DNG NoiseProfile for a Bayer CFA carries R, G, B pairs; expand to the per-site layout callers use.
+            bool valid = true;
+            for (int i = 0; i < 6; ++i) valid = valid && std::isfinite(p.raw.noise_profile[i]);
+            if (valid) {
+                for (int phase = 0; phase < 4; ++phase) {
+                    const int colour = patterns[cfa][phase];
+                    noiseProfile[size_t(phase * 2)] = p.raw.noise_profile[colour * 2];
+                    noiseProfile[size_t(phase * 2 + 1)] = p.raw.noise_profile[colour * 2 + 1];
+                }
+                noiseProfileCount = 8;
+            }
+        } else if (p.raw.noise_profile_count == 8) {
             for (int i = 0; i < 8; ++i) {
                 if (!std::isfinite(p.raw.noise_profile[i])) break;
                 noiseProfile[i] = p.raw.noise_profile[i];

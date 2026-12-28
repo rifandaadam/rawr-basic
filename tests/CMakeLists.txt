@@ -223,11 +223,15 @@ rawr_test(dng_capture_test native/dng_capture_test.cpp
   "${APP}/encoding/dng/DngGainMapOpcode.cpp"
   "${APP}/geometry/LensDistortion.cpp"
   "${APP}/encoding/dng/DngMetadataAdapter.cpp"
+  "${APP}/encoding/dng/DngNoiseMeasure.cpp"
   "${APP}/encoding/dng/DngPixelPayload.cpp"
   "${APP}/encoding/dng/DngProvenance.cpp"
   "${APP}/color/DcpProfile.cpp"
   "${APP}/color/ColorMath.cpp")
 target_link_libraries(dng_capture_test PRIVATE rawr_tinydng)
+rawr_test(dng_noise_measure_test
+  "${RAWR_ROOT}/tests/native/dng_noise_measure_test.cpp"
+  "${APP}/encoding/dng/DngNoiseMeasure.cpp")
 add_executable(hevc_metadata_helper native/hevc_log_metadata_test.cpp "${APP}/video/HevcLogMetadata.cpp")
 add_executable(mp4_metadata_helper native/mp4_metadata_patcher_test.cpp "${APP}/video/Mp4MetadataPatcher.cpp" "${APP}/video/HevcLogMetadata.cpp")
 add_executable(hevc_frame_type_helper native/hevc_frame_type_test.cpp)

@@ -40,9 +40,10 @@ float rawrHotPxTrimScale(float n) { return 1.0 + 0.4623 / (n - 1.1167); }
 // Noise standard deviation at the normalized level.
 float rawrHotPxNoise(RawHotPxSettings s, int c, float level) {
     if (s.profileValid > 0.5) {
+        // profileA is the variance slope (S/range), profileB the offset: variance = b + a * level.
         const float a = c == 0 ? s.profileA.x : c == 1 ? s.profileA.y : s.profileA.z;
         const float b = c == 0 ? s.profileB.x : c == 1 ? s.profileB.y : s.profileB.z;
-        return sqrt(max(0.0, a + b * max(level, 0.0)));
+        return sqrt(max(0.0, b + a * max(level, 0.0)));
     }
     return s.noise;
 }

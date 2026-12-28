@@ -14,6 +14,7 @@
 #include "encoding/LensMetadata.h"
 #include "encoding/dng/DngExif.h"
 #include "encoding/dng/DngGainMapOpcode.h"
+#include "encoding/dng/DngNoiseMeasure.h"
 #include "encoding/dng/DngProvenance.h"
 #include "geometry/CfaPattern.h"
 
@@ -400,7 +401,26 @@ std::optional<TinyDngWriteParams> makeTinyDngWriteParams(const rawrcam::imaging:
         raw.has_lens_info = 1;
     }
 
-    if (frame.metadata.sensorNoiseProfile.size() >= 8) {
+    bool noiseMeasured = false;
+    if (captureContext.measureNoiseProfile && gm->activeRight > gm->activeLeft &&
+        gm->activeBottom > gm->activeTop && frame.packedRowStrideBytes >= frame.width * 2u &&
+        frame.raw16.size() >= size_t(frame.packedRowStrideBytes) * frame.height) {
+        CfaNoiseInput input;
+        input.data = frame.raw16.data() + size_t(gm->activeTop) * frame.packedRowStrideBytes +
+                     size_t(gm->activeLeft) * 2u;
+        input.width = gm->activeRight - gm->activeLeft;
+        input.height = gm->activeBottom - gm->activeTop;
+        input.rowStrideBytes = frame.packedRowStrideBytes;
+        input.colors = rawrcam::geometry::cfaColorIndices(activePattern);
+        input.black = rawrcam::geometry::reorderRggbByCode(frame.metadata.blackLevelPhysicalRggb, activePattern);
+        input.white = frame.metadata.effectiveWhiteLevel;
+        if (const auto measured = measureCfaNoiseProfile(input)) {
+            for (size_t i = 0; i < 6; ++i) raw.noise_profile[i] = (*measured)[i];
+            raw.noise_profile_count = 6;
+            noiseMeasured = true;
+        }
+    }
+    if (!noiseMeasured && frame.metadata.sensorNoiseProfile.size() >= 8) {
         const auto& n = frame.metadata.sensorNoiseProfile;
         std::array<std::array<double, 2>, 4> physical{};
         const auto assign = [&](int p0, int p1, int p2, int p3) {

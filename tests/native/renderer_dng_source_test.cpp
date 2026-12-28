@@ -93,6 +93,8 @@ static void writeFixture(const std::string& path, bool subIfd = false, bool baye
     raw.as_shot_neutral[2] = 0.5;
     raw.calibration_illuminant1 = 21;
     raw.calibration_illuminant2 = 17;
+    raw.noise_profile_count = 6;
+    for (int i = 0; i < 6; ++i) raw.noise_profile[i] = double(i + 1);
     tinydng_cfa cfa{};
     cfa.present = 1;
     cfa.pattern_dim[0] = cfa.pattern_dim[1] = 2;
@@ -148,6 +150,8 @@ int main() {
     rawrcam::renderer::DngSource root(path);
     CHECK(root.read(0, 0, 32, 32) == std::vector<uint16_t>(32 * 32, 1000));
     CHECK(root.wb == (std::array<float, 3>{1, 1, 2}));
+    CHECK(root.noiseProfileCount == 8);
+    CHECK(root.noiseProfile == (std::array<double, 8>{1, 2, 3, 4, 3, 4, 5, 6}));
     const auto subIfdPath = directory + "/subifd.dng";
     writeFixture(subIfdPath, true);
     try {

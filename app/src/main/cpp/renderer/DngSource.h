@@ -68,7 +68,8 @@ class DngSource {
     std::array<uint32_t, 4> crop{};  // x,y,width,height
     std::array<double, 4> black{};
     // DNG NoiseProfile ([S,O] per CFA channel, row-major 2x2) + white level
-    // for profiled denoise. Count 0 = absent (denoise resolves to off).
+    // for profiled denoise. A 6-value R,G,B pair profile is expanded to the four sites by CFA phase.
+    // Count 0 = absent (denoise resolves to off).
     std::array<double, 8> noiseProfile{};
     uint16_t noiseProfileCount = 0;
     double whiteLevel = 0.0;

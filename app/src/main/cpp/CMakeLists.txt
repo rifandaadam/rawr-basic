@@ -421,6 +421,7 @@ add_library(rawrcam_dng_capture STATIC
   encoding/dng/DngExif.cpp
   encoding/dng/DngGainMapOpcode.cpp
   encoding/dng/DngMetadataAdapter.cpp
+  encoding/dng/DngNoiseMeasure.cpp
   encoding/dng/DngPixelPayload.cpp
   encoding/dng/DngProvenance.cpp
   encoding/dng/DngCaptureWriter.cpp)
