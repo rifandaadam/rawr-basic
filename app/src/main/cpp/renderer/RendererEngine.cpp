@@ -1,6 +1,7 @@
 #include "color/FilmExposure.h"
 #include "RendererEngine.h"
 #include "capture_sharpening/CaptureSharpening.h"
+#include "develop/demosaic/AmazeFastPolicy.h"
 #include <android/log.h>
 #include <sstream>
 #include <iomanip>
@@ -469,6 +470,8 @@ void RendererEngine::prepare(DngSource& source, const std::string& path, const R
                     cfg.height = th;
                     cfg.pattern = static_cast<amaze::BayerPattern>(source.cfa);
                     cfg.inputMode = amaze::InputMode::NormalizedFloatBuffer;
+                    cfg.halfScratch = vulkan_.float16ComputeEnabled();
+                    rawrcam::develop::applyAmazeFastPolicy(cfg);
                     auto& pipeline = amazePipelines[{tw, th}];
                     if (!pipeline)
                         pipeline = std::make_unique<amaze::AmazePipeline>(
