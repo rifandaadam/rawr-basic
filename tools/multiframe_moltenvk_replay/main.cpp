@@ -456,6 +456,7 @@ struct TuneOpts {
     std::string reference = "recorded";  // recorded|middle|sharpest|darkest
     std::string mergeAlgorithm = "rexture";  // rexture|hdrplus-freq
     std::string dumpStages;  // rexture: directory for stage dumps (compare.py layout)
+    bool dumpStagesProbe = false;  // --dump-stages-probe: same, but on the production path (no verification kernels)
     std::string noiseAb;     // "a,b": scalar noise model override (normalised units)
     std::string injectFlow;  // rexture verification: dump dir whose frames/<i>/flow replaces the estimated fine flow
     bool rextureDetailRestore = false;  // --rexture-detail-restore 0|1 (the app's Rexturation, off by default)
@@ -994,7 +995,8 @@ int replay(const std::string& path, const std::filesystem::path& outputDir, cons
         if (tune.mergeAlgorithm != "rexture") throw std::invalid_argument("--dump-stages needs --merge rexture");
         stageDump = std::make_unique<stagedump::StageDump>(
             context, tune.dumpStages, [&](const stagedump::StageDump::Record& record) { commands.submit(context.q, record); });
-        coordinator.setRextureObserver(stagedump::makeRextureObserver(*stageDump, tune.injectFlow));
+        if (tune.dumpStagesProbe) coordinator.setRextureProbe(stagedump::makeRextureProbe(*stageDump, tune.injectFlow));
+        else coordinator.setRextureObserver(stagedump::makeRextureObserver(*stageDump, tune.injectFlow));
     }
     coordinator.setRextureDetailRestore(tune.rextureDetailRestore);
     coordinator.setRextureMovingRestore(tune.rextureMovingRestore);
@@ -1337,6 +1339,10 @@ int main(int argc, char** argv) {
             else if (a == "--reference") tune.reference = need(a.c_str());
             else if (a == "--merge") tune.mergeAlgorithm = need(a.c_str());
             else if (a == "--dump-stages") tune.dumpStages = need(a.c_str());
+            else if (a == "--dump-stages-probe") {
+                tune.dumpStages = need(a.c_str());
+                tune.dumpStagesProbe = true;
+            }
             else if (a == "--rexture-strip-rows")   // test: the output must not depend on the grain pass's strip height
                 rawr::raw_gpu_pipeline::RextureRecorder::setStripRowsForTesting(std::uint32_t(std::stoul(need(a.c_str()))));
             else if (a == "--noise-ab") tune.noiseAb = need(a.c_str());

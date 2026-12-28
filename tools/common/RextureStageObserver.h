@@ -16,6 +16,54 @@
 
 namespace stagedump {
 
+// Production-path probe: dumps only the images the production arena holds (no verification-only images or whole-frame
+// work planes), so a stage dump can be compared against the verification build's findings.
+inline std::function<void(const char*, std::uint32_t, const rawr::raw_gpu_pipeline::ResourceArena&)> makeRextureProbe(
+    StageDump& dump, std::string injectFlowDir = {}) {
+    return [&dump, injectFlowDir](const char* stage, std::uint32_t frame, const rawr::raw_gpu_pipeline::ResourceArena& arena) {
+        const std::string st = stage;
+        const auto img = [&](const std::string& dumpName, const std::string& arenaName, std::uint32_t channels,
+                             std::uint32_t first = 0) {
+            if (arena.hasImage(arenaName)) dump.image(dumpName, arena.image(arenaName), channels, first);
+        };
+        if (st == "base_prepare") {
+            for (int l = 0; l < 4; ++l)
+                img("base/guide_l" + std::to_string(l), "rx_base_l" + std::to_string(l), 1);
+            img("base/mean", "rx_base_mean", 3);
+            img("base/var", "rx_base_var", 3);
+            img("base/tensor_raw", "rx_base_tensor", 3);
+        } else if (st == "base_kernel") {
+            img("base/tensor_int", "rx_alt_var", 3);
+            img("base/cov", "rx_base_cov", 3);
+        } else if (st == "companion_align") {
+            const std::string pre = "frames/" + std::to_string(frame) + "/";
+            for (int l = 0; l < 4; ++l) {
+                const std::string ls = std::to_string(l);
+                img(pre + "L" + ls + "_lk", "rx_flow_l" + ls, 2);
+                img(pre + "L" + ls + "_cost", "rx_bmcost_l" + ls, 1);
+                img(pre + "L" + ls + "_tensor", "rx_tiles_l" + ls, 3);
+                img(pre + "L" + ls + "_mode", "rx_tiles_l" + ls, 1, 3);
+            }
+            img(pre + "flow", "rx_flow_l3", 2);
+        } else if (st == "companion_robust") {
+            const std::string pre = "frames/" + std::to_string(frame) + "/";
+            img(pre + "er", "rx_er", 1);
+        } else if (st == "final") {
+            img("final", "linear_output", 3);
+            img("noise_m", "rx_lc_m", 1);
+            img("merged_cfa", "rx_mcfa", 1);
+            img("rcd_merged", "rx_rcd_work", 3);
+        } else if (st == "companions_done") {
+            img("support", "rx_support", 1);
+            img("acc/s", "rx_acc_a", 3);
+            if (arena.hasImage("rx_acc_b")) {
+                dump.gather("acc/w", {{&arena.image("rx_acc_a"), 3}, {&arena.image("rx_acc_b"), 0}, {&arena.image("rx_acc_b"), 1}});
+            }
+            img("acc/sq", "rx_acc_c", 3);
+        }
+    };
+}
+
 inline std::function<void(const char*, std::uint32_t, const rawr::raw_gpu_pipeline::ResourceArena&)> makeRextureObserver(
     StageDump& dump, std::string injectFlowDir = {}) {
     return [&dump, injectFlowDir](const char* stage, std::uint32_t frame, const rawr::raw_gpu_pipeline::ResourceArena& arena) {
@@ -68,6 +116,10 @@ inline std::function<void(const char*, std::uint32_t, const rawr::raw_gpu_pipeli
                 dump.image("pre_grain", arena.image("rx_dbg_fin_pre"), 3);
                 dump.image("conf", arena.image("rx_dbg_fin_pre"), 1, 3);
                 dump.image("noise_m", arena.image("rx_lc_m"), 1);   // output noise variance relative to one frame, per 4 x 4 cell
+                // debug builds hold the whole-frame merged own-site CFA in rx_mcfa (uint16: kMcfaBlack + v * kMcfaScale)
+                dump.image("merged_cfa", arena.image("rx_mcfa"), 1);
+                // and rx_rcd_work holds the RCD of that merged CFA (debug builds run it whole-frame in recordFinalImage)
+                dump.image("rcd_merged", arena.image("rx_rcd_work"), 3);
             } else if (st == "companions_done") {
                 dump.image("support", arena.image("rx_support"), 1);
                 dump.image("acc/s", arena.image("rx_acc_a"), 3);

@@ -128,9 +128,11 @@ class StageDump {
     std::vector<float> readback(const std::string& name, const rawr::raw_gpu_pipeline::ArenaImage& img, std::uint32_t& have) {
         std::uint32_t texel = 0;
         bool half = false;
+        bool uint16 = false;
         switch (img.format) {
             case VK_FORMAT_R32_SFLOAT: texel = 4; have = 1; break;
             case VK_FORMAT_R16_SFLOAT: texel = 2; have = 1; half = true; break;
+            case VK_FORMAT_R16_UINT: texel = 2; have = 1; uint16 = true; break;
             case VK_FORMAT_R32G32_SFLOAT: texel = 8; have = 2; break;
             case VK_FORMAT_R16G16_SFLOAT: texel = 4; have = 2; half = true; break;
             case VK_FORMAT_R32G32B32A32_SFLOAT: texel = 16; have = 4; break;
@@ -157,13 +159,17 @@ class StageDump {
         vktest::ck(vkMapMemory(ctx_.dev, buf.m, 0, bytes, 0, &mapped), "stage dump map");
         std::vector<float> out(std::size_t(w) * h * have);
         const auto* src = static_cast<const std::uint8_t*>(mapped);
-        const std::uint32_t chBytes = half ? 2u : 4u;
+        const std::uint32_t chBytes = (half || uint16) ? 2u : 4u;
         for (std::size_t i = 0; i < out.size(); ++i) {
             const std::uint8_t* at = src + i * chBytes;
             if (half) {
                 std::uint16_t hv;
                 std::memcpy(&hv, at, 2);
                 out[i] = vktest::halfToFloat(hv);
+            } else if (uint16) {
+                std::uint16_t uv;
+                std::memcpy(&uv, at, 2);
+                out[i] = static_cast<float>(uv);
             } else {
                 std::memcpy(&out[i], at, 4);
             }

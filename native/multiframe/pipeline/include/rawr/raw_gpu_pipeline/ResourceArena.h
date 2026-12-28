@@ -39,6 +39,7 @@ class ResourceArena final {
     void recordPrepareCompanionAlignment(VkCommandBuffer command) const;
     const ArenaImage& image(const std::string& name) const;
     const ArenaBuffer& buffer(const std::string& name) const;
+    bool hasImage(const std::string& name) const { return images_.find(name) != images_.end(); }
     VkDeviceSize physicalImageBytes() const noexcept { return physicalImageBytes_; }
     VkDeviceSize physicalBufferBytes() const noexcept { return physicalBufferBytes_; }
 

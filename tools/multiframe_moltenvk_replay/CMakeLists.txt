@@ -16,6 +16,7 @@ set(RAW_SHARPNESS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${RAWR_ROOT}/native/multiframe" "${CMAKE_CURRENT_BINARY_DIR}/multiframe")
 # DNG burst input decodes through the app's production DngSource.
 add_subdirectory("${RAWR_ROOT}/native/tinydng" "${CMAKE_CURRENT_BINARY_DIR}/tinydng")
+add_subdirectory("${RAWR_ROOT}/native/raw_hotpx" "${CMAKE_CURRENT_BINARY_DIR}/raw_hotpx")
 
 set(GEN "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${GEN}")
@@ -46,8 +47,9 @@ target_include_directories(rawr_multiframe_moltenvk_replay PRIVATE
   "${RAWR_ROOT}/app/src/main/cpp"
   "${RAWR_ROOT}/native/vk_common/testing"
   "${RAWR_ROOT}/tools/common"
-  "${RAWR_ROOT}/native/zsl_container/include")
-target_link_libraries(rawr_multiframe_moltenvk_replay PRIVATE raw_gpu_pipeline raw_multiframe_output raw_sharpness::reference rawr_tinydng Vulkan::Vulkan)
+  "${RAWR_ROOT}/native/zsl_container/include"
+  "${RAWR_ROOT}/native/raw_hotpx/include")
+target_link_libraries(rawr_multiframe_moltenvk_replay PRIVATE raw_gpu_pipeline raw_multiframe_output raw_sharpness::reference rawr_tinydng rawr::raw_hotpx Vulkan::Vulkan)
 if(CMAKE_CXX_COMPILER_ID MATCHES "AppleClang|Clang|GNU")
   target_compile_options(rawr_multiframe_moltenvk_replay PRIVATE -O3 -Wall -Wextra -Wpedantic)
 endif()

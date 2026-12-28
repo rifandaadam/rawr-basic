@@ -750,7 +750,7 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
             });
             const VkImageView rawView = healedCompanion[i] ? healedCompanion[i] : frames[i].raw.view;
             timings.alignmentMs += profiled(11u, i, 3u + 1u + fitMark, [&] {
-                recorder.recordAlignmentLevel(command_, 3u, false);
+                recorder.recordAlignmentLevel(command_, 3u, false, slot);
                 recorder.recordRobustness(command_, false, slot);
                 recorder.recordFitMotion(command_, rawView, frames[i].parameters, gainOf(i), slot);
             });
