@@ -665,8 +665,11 @@ void ChromaTransferGpu::record(VkImageView donorView, VkImageView fullView, cons
                      cellW, cellH);
     }
 
-    // Pass 3: apply at full resolution.
+    // Pass 3: apply at full resolution. The coring passes rebound set 0 with the core layout, so the apply's
+    // descriptor set has to be bound again.
     vkCmdBindPipeline(command_, VK_PIPELINE_BIND_POINT_COMPUTE, applyPipeline_);
+    vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout_, 0, 1, &descriptorSet_, 0,
+                            nullptr);
     ApplyPush ap{cellW,
                  cellH,
                  fullW_,
