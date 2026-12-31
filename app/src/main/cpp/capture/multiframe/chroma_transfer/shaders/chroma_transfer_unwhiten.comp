@@ -36,6 +36,12 @@ void main() {
     const float dG = -(0.299 * c1 + 0.114 * c2);
     const float dR = c1 + dG;
     const float dB = c2 + dG;
-    const vec3 outRgb = max(vec3(Y) + vec3(dR, dG, dB), vec3(0.0));
+    // A valid pixel needs Y + chroma >= 0 in every channel. Scale the whole chroma vector down just enough to keep
+    // every channel non-negative (hue direction preserved; a per-channel clamp turns dark cells green); same formula
+    // as chroma_transfer_apply.comp.
+    const vec3 chroma = vec3(dR, dG, dB);
+    const float deficit = max(-chroma.r, max(-chroma.g, -chroma.b));
+    const float fit = deficit > 1e-6 ? clamp(Y / deficit, 0.0, 1.0) : 1.0;
+    const vec3 outRgb = vec3(Y) + fit * chroma;
     imageStore(outCellI, q, vec4(outRgb, Y));
 }

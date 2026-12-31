@@ -6,6 +6,7 @@
 #include <iostream>
 #include <vector>
 
+#include "capture/multiframe/chroma_fit/ChromaFitMath.h"
 #include "capture/multiframe/chroma_transfer/ChromaTransferMath.h"
 
 using namespace rawrcam::capture::multiframe::chroma_transfer;
@@ -114,6 +115,34 @@ void testBsplineDoesNotOvershoot() {
     }
 }
 
+void testFitChromaKeepsHueInTheDark() {
+    using namespace rawrcam::capture::multiframe;
+    // A dark pixel with a negative luma move: per-channel max(rgb, 0) would clip R/B to 0 and leave a green dot.
+    // The fit keeps the chroma direction and lands every channel >= 0 at the new luma.
+    const Rgb c{0.0001415f, 0.00054264f, 0.00024438f};
+    const float y = luma(c);
+    const float newY = y * 0.5f;
+    const Rgb out = fitChroma(c, y, newY);
+    assert(out.r >= 0.0f && out.g >= 0.0f && out.b >= 0.0f);
+    assert(std::fabs(luma(out) - newY) < 1e-7f);
+    // Chroma direction preserved: (R-Y, B-Y) scaled by the same fit.
+    const float cr = c.r - y, cb = c.b - y;
+    const float orr = out.r - newY, ob = out.b - newY;
+    if (std::fabs(cr) > 1e-6f) assert(std::fabs(orr / cr - ob / cb) < 1e-4f);
+    // No clamped channel turns pure green: G stays the largest, but R/B are not both 0.
+    assert(out.r > 0.0f || out.b > 0.0f);
+    // Bright pixel: no deficit, chroma untouched, only luma moves.
+    const Rgb bright{0.30f, 0.20f, 0.10f};
+    const float by = luma(bright);
+    const Rgb bo = fitChroma(bright, by, by + 0.05f);
+    assert(std::fabs(bo.r - (bright.r + 0.05f)) < 1e-6f);
+    assert(std::fabs(bo.g - (bright.g + 0.05f)) < 1e-6f);
+    assert(std::fabs(bo.b - (bright.b + 0.05f)) < 1e-6f);
+    // Out of range luma (negative) collapses to black, never a tinted pixel.
+    const Rgb zero = fitChroma(c, y, -1.0f);
+    assert(zero.r == 0.0f && zero.g == 0.0f && zero.b == 0.0f);
+}
+
 }  // namespace
 
 int main() {
@@ -121,6 +150,7 @@ int main() {
     testNoiseIsSmoothed();
     testEdgeLandsOnTheGuideEdge();
     testBsplineDoesNotOvershoot();
+    testFitChromaKeepsHueInTheDark();
     std::cout << "chroma_transfer_plan_test passed\n";
     return 0;
 }

@@ -79,7 +79,9 @@ alternation the Rexture per-site kernel leaves shows as a checkerboard at high z
 `luma_demosaic_swap.comp` (`LumaDemosaicGpu`) removes it: the hybrid RGB
 is projected to CFA by `preparePackedCfa` (unity LSC, the session CFA), demosaiced with
 the shot's algorithm (AMaZE / RCD / Dual), and only the demosaic **luma** is taken —
-`dst = src + (Y_dem - Y_src)`, the hybrid donor chroma stays. Demosaic of a CFA
+`dst = Yd + fit * (src - Ys)`, the hybrid donor chroma stays (the whole chroma vector is
+scaled by `fit = clamp(Yd / deficit, 0, 1)` only where a channel would go negative, so dark
+pixels keep their hue instead of clipping per channel into green dots). Demosaic of a CFA
 projection turns the 2 px luma alternation into colour differences, so keeping the
 hybrid chroma discards that speckle. Measured on the 14:14 50 MP hybrid bundle (512 x 512
 crops, before luma demosaic = transfer + luma denoise):

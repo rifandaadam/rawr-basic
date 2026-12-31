@@ -238,6 +238,84 @@ int main() {
         std::fprintf(stderr, "luma_demosaic_vulkan_test FAILED\n");
         return 1;
     }
+
+    // Dark pixels with a negative luma move: the whole chroma vector must be scaled by one fit
+    // (direction preserved), not clipped per channel into a green dot.
+    {
+        const float base[3] = {0.0001f, 0.0005f, 0.0002f};
+        std::vector<std::uint16_t> hD(std::size_t(kW) * kH * 4), dD(std::size_t(kW) * kH * 4);
+        std::vector<float> ysD(std::size_t(kW) * kH), ydD(std::size_t(kW) * kH), crD(std::size_t(kW) * kH),
+            cbD(std::size_t(kW) * kH);
+        for (std::uint32_t y = 0; y < kH; ++y) {
+            for (std::uint32_t x = 0; x < kW; ++x) {
+                const std::size_t i = std::size_t(y) * kW + x;
+                const float alt = ((x + y) & 1u) ? 1.0f : 0.97f;
+                const float s[3] = {base[0] * alt, base[1] * alt, base[2] * alt};
+                const float ys = 0.299f * s[0] + 0.587f * s[1] + 0.114f * s[2];
+                const float yd = ys * 0.5f;   // negative luma delta
+                const float d[3] = {yd, yd, yd};   // neutral demosaic: only its luma is used
+                for (int ch = 0; ch < 3; ++ch) {
+                    hD[i * 4 + ch] = toHalf(s[ch]);
+                    dD[i * 4 + ch] = toHalf(d[ch]);
+                }
+                hD[i * 4 + 3] = toHalf(1.0f);
+                dD[i * 4 + 3] = toHalf(1.0f);
+                ysD[i] = ys;
+                ydD[i] = yd;
+                crD[i] = s[0] - ys;
+                cbD[i] = s[2] - ys;
+            }
+        }
+        auto srcD = vktest::mkImg(g.c.pd, g.c.dev, kW, kH, VK_FORMAT_R16G16B16A16_SFLOAT,
+                                  VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                      VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        auto demD = vktest::mkImg(g.c.pd, g.c.dev, kW, kH, VK_FORMAT_R16G16B16A16_SFLOAT,
+                                  VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                      VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        upload(g, srcD, hD);
+        upload(g, demD, dD);
+        rawrcam::capture::multiframe::LumaDemosaicGpu swapD;
+        swapD.initialize(g.c.pd, g.c.dev, g.c.qf, [&](const VkSubmitInfo& info, VkFence fence) {
+            vktest::ck(vkQueueSubmit(g.c.q, 1, &info, fence), "swapD submit");
+        });
+        if (!swapD.run(srcD.i, srcD.v, demD.v, kW, kH)) throw std::runtime_error("swapD run failed");
+        swapD.reset();
+        auto outD = readback(g, srcD);
+        vktest::delImg(g.c.dev, srcD);
+        vktest::delImg(g.c.dev, demD);
+        double lumaErrD = 0.0, chromaDirErr = 0.0;
+        std::size_t clippedByChannel = 0;
+        for (std::uint32_t y = 0; y < kH; ++y) {
+            for (std::uint32_t x = 0; x < kW; ++x) {
+                const std::size_t i = std::size_t(y) * kW + x;
+                const float r = fromHalf(outD[i * 4]), gg = fromHalf(outD[i * 4 + 1]),
+                            b = fromHalf(outD[i * 4 + 2]);
+                if (r < 0.0f || gg < 0.0f || b < 0.0f) {
+                    std::fprintf(stderr, "luma_demosaic_vulkan_test FAILED (negative dark channel)\n");
+                    return 1;
+                }
+                const float yo = 0.299f * r + 0.587f * gg + 0.114f * b;
+                lumaErrD += std::abs(yo - ydD[i]);
+                // Chroma direction: (r - yo) / (b - yo) equals the source (r - ys) / (b - ys).
+                const float cr = r - yo, cb = b - yo;
+                if (std::fabs(cbD[i]) > 1e-5f) {
+                    const double dirErr = std::abs(cr / cb - crD[i] / cbD[i]);
+                    if (dirErr > chromaDirErr) chromaDirErr = dirErr;
+                }
+                // A per-channel clamp would zero R here while B stays positive.
+                if (crD[i] + (ydD[i] - ysD[i]) < 0.0f && cr > 1e-7f && std::fabs(cr / cb - crD[i] / cbD[i]) > 1e-3f)
+                    ++clippedByChannel;
+            }
+        }
+        lumaErrD /= n;
+        std::printf("dark luma_err=%.6f chroma_dir_err=%.6f per_channel_clip=%zu\n", lumaErrD, chromaDirErr,
+                    clippedByChannel);
+        if (lumaErrD > 2.0e-3 || chromaDirErr > 1e-2 || clippedByChannel != 0) {
+            std::fprintf(stderr, "luma_demosaic_vulkan_test FAILED (dark chroma)\n");
+            return 1;
+        }
+    }
+
     std::printf("luma_demosaic_vulkan_test ok\n");
     return 0;
 }

@@ -1,5 +1,8 @@
 #version 450
-// Commit: inverse VST the denoised luma and add the delta equally to R,G,B (chroma differences unchanged). In place.
+// Commit: inverse VST the denoised luma, move the pixel's luma to it and keep the chroma vector (colour differences
+// to luma) unchanged: out = outY + fit * (c - y), where fit = clamp(outY / deficit, 0, 1) scales the whole chroma
+// vector when a channel would go below 0, preserving hue direction (a per-channel clamp turns dark pixels green);
+// same formula as chroma_transfer_apply.comp. In place.
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 0, binding = 0, rgba16f) readonly uniform image2D srcRgb;
@@ -21,6 +24,9 @@ void main() {
     float outY;
     if (p.a <= 1e-9) outY = t * sqrt(max(p.b, 1e-14));
     else outY = (t * t * p.a * p.a * 0.25 - 0.375 * p.a * p.a - p.b) / p.a;
-    const float delta = outY - y;
-    imageStore(dstRgb, q, vec4(max(c + vec3(delta), vec3(0.0)), 1.0));
+    outY = max(outY, 0.0);
+    const vec3 chroma = c - vec3(y);
+    const float deficit = max(-chroma.r, max(-chroma.g, -chroma.b));
+    const float fit = deficit > 1e-6 ? clamp(outY / deficit, 0.0, 1.0) : 1.0;
+    imageStore(dstRgb, q, vec4(vec3(outY) + fit * chroma, 1.0));
 }

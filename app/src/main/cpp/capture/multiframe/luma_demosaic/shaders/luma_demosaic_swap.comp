@@ -3,7 +3,9 @@
 // (colour differences to luma) unchanged:
 //   Ys = Y(src)   (hybrid RGB)
 //   Yd = Y(dem)   (demosaic of the same RGB projected to CFA)
-//   dst = src + (Yd - Ys), clamped at 0; src.a kept.
+//   dst = Yd + fit * (src - Ys), src.a kept.
+// When a channel would go below 0, the whole chroma vector is scaled by fit = clamp(Yd / deficit, 0, 1) so the hue
+// direction is preserved (a per-channel clamp turns dark pixels green); same formula as chroma_transfer_apply.comp.
 // src and dst may be the same image (in place; each pixel is read before it is written).
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -18,6 +20,9 @@ void main() {
     const vec4 s = imageLoad(srcRgb, q);
     const vec3 d = imageLoad(demRgb, q).rgb;
     const float ys = 0.299 * s.r + 0.587 * s.g + 0.114 * s.b;
-    const float yd = 0.299 * d.r + 0.587 * d.g + 0.114 * d.b;
-    imageStore(dstRgb, q, vec4(max(s.rgb + (yd - ys), vec3(0.0)), s.a));
+    const float yd = max(0.299 * d.r + 0.587 * d.g + 0.114 * d.b, 0.0);
+    const vec3 chroma = s.rgb - vec3(ys);
+    const float deficit = max(-chroma.r, max(-chroma.g, -chroma.b));
+    const float fit = deficit > 1e-6 ? clamp(yd / deficit, 0.0, 1.0) : 1.0;
+    imageStore(dstRgb, q, vec4(vec3(yd) + fit * chroma, s.a));
 }
