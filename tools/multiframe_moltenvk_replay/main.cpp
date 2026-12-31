@@ -1,13 +1,22 @@
 #include <rawr/raw_gpu_pipeline/AndroidBurstCoordinator.h>
 #include <rawr/raw_gpu_pipeline/ReplayMetadata.h>
 #include <rawr/raw_gpu_pipeline/RextureRecorder.h>
+#include <rawr/raw_ingress/BayerBinner.h>
 #include <rawr/raw_multiframe_output/MultiframeOutputAdapter.h>
+#include <rawr/vk/OwnedImage.h>
 #include <rawr/zsl_codec/ZslDecoder.h>
 #include <rawr/zsl_container/ZslContainer.h>
+#include <raw_hotpx/HotPixel.h>
 #include <raw_sharpness/raw_sharpness_types.hpp>
 #include <tinydng.h>
 
+#include "capture/ReducedRawMetadata.h"
 #include "capture/multiframe/MergeExposure.h"
+#include "capture/multiframe/chroma_transfer/ChromaTransferGpu.h"
+#include "capture/multiframe/luma_denoise/LumaDenoiseGpu.h"
+#include "capture/multiframe/luma_demosaic/LumaDemosaicGpu.h"
+#include "amaze/Amaze.hpp"
+#include "raw_demosaic/EmbeddedShaders.hpp"
 #include "color/ColorCalibration.h"
 #include "color/ColorMath.h"
 #include "color/WhiteBalance.h"
@@ -139,6 +148,12 @@ rawrcam::metadata::FrameMetadataSnapshot frameMetadata(const std::string& metada
         out.hasNeutralColorPoint = valid != 0;
     }
     out.colorCorrectionTransform = matrix3(tsv(metadata, "colorCorrectionTransform"));
+    {
+        std::istringstream noise(tsv(metadata, "sensorNoiseProfile"));
+        for (double v; noise >> v;) out.sensorNoiseProfile.push_back(v);
+        std::istringstream hot(tsv(metadata, "hotPixelMap"));
+        for (std::int32_t v; hot >> v;) out.hotPixelMap.push_back(v);
+    }
     auto camera = std::make_shared<rawrcam::metadata::CameraContextMetadata>();
     const auto illuminant1 = tsv(metadata, "referenceIlluminant1");
     const auto illuminant2 = tsv(metadata, "referenceIlluminant2");
@@ -461,6 +476,16 @@ struct TuneOpts {
     std::string injectFlow;  // rexture verification: dump dir whose frames/<i>/flow replaces the estimated fine flow
     bool rextureDetailRestore = false;  // --rexture-detail-restore 0|1 (the app's Rexturation, off by default)
     bool rextureMovingRestore = true;   // --rexture-moving 0|1 (moving-texture restore, on by default)
+    int rextureDetailRestoreFlag = -1;  // -1 = not given on the command line (recorded flag, if any, applies)
+    int rextureMovingRestoreFlag = -1;
+    // Hybrid Rexture (bundle carries donor + full-size frames): stage switches for A/B debugging.
+    bool hybridNoTransfer = false;      // --hybrid-no-transfer: project Merge A alone (no donor chroma)
+    bool hybridNoLuma = false;          // --hybrid-no-luma: skip the DCG-prior luma denoise
+    bool dumpDonor = false;             // --dump-donor: also write the donor (Merge B) linear RGB
+    int hybridDetailRestore = -1;       // --hybrid-detail-restore 0|1: override Merge A's Rexturation (default: on)
+    int hybridMovingRestore = -1;       // --hybrid-moving-restore 0|1: override Merge A's moving-texture restore (default: on)
+    float hybridLumaBand0 = -1.0f;      // --hybrid-luma-band0 F: Merge A's rx_even band-0 luma target (default: 0.03, 0 = off)
+    bool hybridLumaDemosaic = false;    // --hybrid-luma-demosaic 0|1: AMaZE the hybrid CFA and take its luma only (default off here)
     rawr::raw_merge_hdrplus_gpu::Config hdrplus{};
 };
 
@@ -694,7 +719,668 @@ rawr::zsl_container::Bundle dngBundle(const std::string& path) {
     return out;
 }
 
-int replay(const std::string& path, const std::filesystem::path& outputDir, const TuneOpts& tune) {    const auto loadBegin = Clock::now();
+// Resolved noise model for a merge from the recorded replay header or a diagnostic override (--noise-source).
+void applyNoiseSource(const std::string& refMetadata, const rawrcam::metadata::FrameMetadataSnapshot& refMeta,
+                      const TuneOpts& tune, bool isSynthetic, rawr::raw_merge_common::Config& merge) {
+    if (tune.noiseSource == "recorded" || tune.noiseSource == "burst") {
+        const bool recorded = rawr::raw_gpu_pipeline::applyReplayNoise(refMetadata, merge);
+        std::cerr << "noise_source=" << (recorded ? "recorded_resolved" : "legacy_missing_recorded_model") << '\n';
+        if (merge.sensorNoiseProfile) {
+            const auto& n = *merge.sensorNoiseProfile;
+            std::cerr << "noise_profile slope=" << n.slopeBySite[0] << ',' << n.slopeBySite[1] << ',' << n.slopeBySite[2]
+                      << ',' << n.slopeBySite[3] << " offset=" << n.offsetBySite[0] << ',' << n.offsetBySite[1] << ','
+                      << n.offsetBySite[2] << ',' << n.offsetBySite[3] << '\n';
+        }
+        if (isSynthetic && !recorded) {
+            std::cerr << "noise_warn=synthetic_has_no_recorded_model_using_legacy_explicitly\n";
+        }
+    } else if (tune.noiseSource == "camera2") {
+        // Parity with the app fix: Camera2 S,O are sensor-DN domain, the merge
+        // consumes normalized variance. a=S/range, b=(S*black+O)/range^2.
+        std::istringstream in(tsv(refMetadata, "sensorNoiseProfile"));
+        double sRaw[4], oRaw[4];
+        for (int i = 0; i < 4; ++i)
+            if (!(in >> sRaw[i] >> oRaw[i]))
+                throw std::invalid_argument("RZSL: missing Camera2 noise profile");
+        const float white = refMeta.effectiveWhiteLevel;
+        rawr::raw_merge_common::CfaNoiseProfile profile{};
+        for (int i = 0; i < 4; ++i) {
+            const float black = refMeta.blackLevelPhysicalRggb[i];
+            const float range = white - black;
+            if (!(std::isfinite(sRaw[i]) && std::isfinite(oRaw[i]) && std::isfinite(range) && range > 0.f &&
+                  sRaw[i] >= 0.0 && oRaw[i] >= 0.0))
+                throw std::invalid_argument("RZSL: invalid Camera2 noise levels");
+            profile.slopeBySite[i] = static_cast<float>(sRaw[i] / range);
+            profile.offsetBySite[i] =
+                static_cast<float>((sRaw[i] * black + oRaw[i]) / (double(range) * range));
+        }
+        if (!rawr::raw_merge_common::valid(profile)) throw std::invalid_argument("RZSL: invalid Camera2 noise profile");
+        merge.sensorNoiseProfile = profile;
+        std::cerr << "noise_source=camera2_override white=" << white
+                  << " slope=" << profile.slopeBySite[0] << " offset=" << profile.offsetBySite[0] << '\n';
+    } else if (tune.noiseSource == "calibrated") {
+        // Investigation-only: inject a fitted calibration.txt profile
+        // (lines "R a=.. b=.." for R/G1/G2/B) to test an effective floor
+        // without touching production code.
+        if (tune.calProfile.empty()) throw std::invalid_argument("calibrated needs --cal-profile");
+        std::ifstream cal(tune.calProfile);
+        if (!cal) throw std::invalid_argument("cannot open --cal-profile");
+        rawr::raw_merge_common::CfaNoiseProfile profile{};
+        const char* want[4] = {"R", "G1", "G2", "B"};
+        std::string line;
+        int got = 0;
+        while (std::getline(cal, line)) {
+            if (line.empty() || line[0] == '#') continue;
+            std::istringstream ls(line);
+            std::string ch, aeq, beq;
+            if (!(ls >> ch >> aeq >> beq)) throw std::invalid_argument("bad --cal-profile line");
+            if (got >= 4 || ch != want[got]) throw std::invalid_argument("bad --cal-profile channel order");
+            profile.slopeBySite[got] = std::stof(aeq.substr(aeq.find('=') + 1));
+            profile.offsetBySite[got] = std::stof(beq.substr(beq.find('=') + 1));
+            ++got;
+        }
+        if (got != 4) throw std::invalid_argument("incomplete --cal-profile");
+        if (!rawr::raw_merge_common::valid(profile)) throw std::invalid_argument("invalid --cal-profile");
+        merge.sensorNoiseProfile = profile;
+        std::cerr << "noise_source=calibrated_override slope=" << profile.slopeBySite[0]
+                  << " offset=" << profile.offsetBySite[0] << '\n';
+    } else std::cerr << "noise_source=legacy_override\n";
+    if (!tune.noiseAb.empty()) {
+        const auto comma = tune.noiseAb.find(',');
+        if (comma == std::string::npos) throw std::invalid_argument("--noise-ab needs A,B");
+        merge.sensorNoiseProfile.reset();
+        merge.noiseAlpha = std::stof(tune.noiseAb.substr(0, comma));
+        merge.noiseBeta = std::stof(tune.noiseAb.substr(comma + 1));
+        std::cerr << "noise_source=scalar_override alpha=" << merge.noiseAlpha << " beta=" << merge.noiseBeta << '\n';
+    }
+}
+
+// Raw hot-pixel suppression (vkdt hotpx) recorded in the replay header of newer bundles: `rawrRawHotPx\t<enabled> <noise>
+// <sigma>`, with the profile rebuilt from the same frame's sensorNoiseProfile like MergeProcessor::run. Absent = off.
+void applyRawHotPxFromMetadata(const std::string& metadata, std::uint32_t cfa,
+                               rawr::raw_merge_common::Config& merge) {
+    const auto text = tsv(metadata, "rawrRawHotPx");
+    if (text.empty()) return;
+    std::istringstream in(text);
+    int enabled = 0;
+    float noise = 0.0f, sigma = 0.0f;
+    if (!(in >> enabled >> noise >> sigma) || !enabled) return;
+    rawr::raw_hotpx::Params params{};
+    params.enabled = true;
+    params.noise = noise;
+    params.sigma = sigma;
+    if (!rawr::raw_hotpx::validParams(params)) return;
+    const auto meta = frameMetadata(metadata);
+    std::array<double, 4> blackPhase{};
+    const auto ordered = rawrcam::geometry::reorderRggbByCode(meta.blackLevelPhysicalRggb, cfa);
+    for (int p = 0; p < 4; ++p) blackPhase[std::size_t(p)] = ordered[std::size_t(p)];
+    rawr::raw_hotpx::Profile profile{};
+    const bool profiled = rawr::raw_hotpx::buildProfilePerSite(
+        meta.sensorNoiseProfile.data(), meta.sensorNoiseProfile.size(), cfa, blackPhase, meta.effectiveWhiteLevel,
+        profile);
+    merge.rawHotPxEnabled = true;
+    merge.rawHotPxNoise = params.noise;
+    merge.rawHotPxSigma = params.sigma;
+    merge.rawHotPxProfileValid = profiled && profile.valid;
+    merge.rawHotPxA = profile.a;
+    merge.rawHotPxB = profile.b;
+    std::cerr << "raw_hotpx=1 noise=" << params.noise << " sigma=" << params.sigma
+              << " profile=" << (merge.rawHotPxProfileValid ? 1 : 0) << '\n';
+}
+
+int replayHybrid(const std::string& path, rawr::zsl_container::Bundle&& bundle,
+                 const std::filesystem::path& outputDir, TuneOpts tune) {
+    namespace ct = rawrcam::capture::multiframe::chroma_transfer;
+    std::vector<std::size_t> donorIdx, fullIdx;
+    for (std::size_t i = 0; i < bundle.frames.size(); ++i) {
+        if (tsv(bundle.frames[i].metadata, "rawrHybridRole") == "full") fullIdx.push_back(i);
+        else donorIdx.push_back(i);
+    }
+    if (donorIdx.empty() || fullIdx.empty()) throw std::runtime_error("hybrid bundle needs donor and full frames");
+    const std::uint32_t donorW = bundle.frames[donorIdx.front()].width;
+    const std::uint32_t donorH = bundle.frames[donorIdx.front()].height;
+    const std::uint32_t fullW = bundle.frames[fullIdx.front()].width;
+    const std::uint32_t fullH = bundle.frames[fullIdx.front()].height;
+    for (std::size_t i : donorIdx)
+        if (bundle.frames[i].width != donorW || bundle.frames[i].height != donorH)
+            throw std::runtime_error("hybrid: donor frame geometry mismatch");
+    for (std::size_t i : fullIdx)
+        if (bundle.frames[i].width != fullW || bundle.frames[i].height != fullH)
+            throw std::runtime_error("hybrid: full frame geometry mismatch");
+    if (fullW != donorW * 2u || fullH != donorH * 2u)
+        throw std::runtime_error("hybrid: full geometry must be 2x the donor geometry");
+    const auto baseIdxText = tsv(bundle.frames[donorIdx.front()].metadata, "rawrHybridBaseIndex");
+    const auto fullCountText = tsv(bundle.frames[donorIdx.front()].metadata, "rawrHybridFullCount");
+    const std::size_t baseFullIndex = baseIdxText.empty() ? fullIdx.size() / 2 : std::stoul(baseIdxText);
+    if (baseFullIndex >= fullIdx.size()) throw std::runtime_error("hybrid: base full index out of range");
+    if (!fullCountText.empty() && std::stoul(fullCountText) != fullIdx.size())
+        throw std::runtime_error("hybrid: recorded full count differs from the bundle");
+
+    auto context = vktest::ctx();
+    std::cerr << "device=" << context.prop.deviceName << " input=" << path << " hybrid=rexture donor=" << donorIdx.size()
+              << " full=" << fullIdx.size() << " donor_geometry=" << donorW << 'x' << donorH
+              << " full_geometry=" << fullW << 'x' << fullH << " base_full=" << baseFullIndex << " cfa=" << bundle.cfa
+              << '\n';
+    Commands commands(context);
+    rawr::zsl_codec::VulkanDecoder decoder;
+    decoder.initialize(context.dev);
+
+    const auto decodeBegin = Clock::now();
+    std::size_t maxPacket = 0;
+    for (const auto& frame : bundle.frames) maxPacket = std::max(maxPacket, frame.gpuPacket.size());
+    auto packetBuffer = vktest::mkBuf(context.pd, context.dev, maxPacket,
+                                      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    std::vector<vktest::Img> images(bundle.frames.size());
+    std::vector<rawrcam::metadata::FrameMetadataSnapshot> metas(bundle.frames.size());
+    for (std::size_t i = 0; i < bundle.frames.size(); ++i) {
+        auto& frame = bundle.frames[i];
+        auto& image = images[i];
+        image = vktest::mkImg(context.pd, context.dev, frame.width, frame.height, VK_FORMAT_R16_UINT,
+                              VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                  VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        void* mapped = nullptr;
+        vktest::ck(vkMapMemory(context.dev, packetBuffer.m, 0, frame.gpuPacket.size(), 0, &mapped), "map packet");
+        std::memcpy(mapped, frame.gpuPacket.data(), frame.gpuPacket.size());
+        vkUnmapMemory(context.dev, packetBuffer.m);
+        decoder.beginBatch();
+        const std::uint32_t fw = frame.width, fh = frame.height;
+        const std::size_t packetBytes = frame.gpuPacket.size();
+        const rawr::zsl_codec::DecodePacket packet{packetBuffer.b,
+                                                   packetBytes,
+                                                   fw,
+                                                   fh,
+                                                   frame.tilesX,
+                                                   frame.tilesY,
+                                                   frame.streams,
+                                                   frame.tableBytes,
+                                                   frame.payloadBytes};
+        commands.submit(context.q, [&](VkCommandBuffer command) {
+            imageBarrier(command, image.i, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0,
+                         VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+            decoder.record(command, packet, image.v);
+        });
+        metas[i] = frameMetadata(frame.metadata);
+        std::vector<std::uint8_t>().swap(frame.gpuPacket);
+    }
+    const double decodeMs = std::chrono::duration<double, std::milli>(Clock::now() - decodeBegin).count();
+    std::cerr << "hybrid_decode_ms=" << decodeMs << '\n';
+
+    const std::uint32_t cfa = bundle.cfa;
+    const auto baseFullMeta = metas[fullIdx[baseFullIndex]];
+    const std::string baseFullText = bundle.frames[fullIdx[baseFullIndex]].metadata;
+    const auto baseFullColor = rawrcam::color::deriveFrameColorTransform(baseFullMeta, rawrcam::color::PreviewColorMode::Auto);
+
+    // ---- References ----
+    const auto refText = tsv(bundle.frames[donorIdx.front()].metadata, "rawrReferenceIndex");
+    std::size_t donorRef = refText.empty() ? donorIdx.size() / 2 : std::stoul(refText);
+    if (donorRef >= donorIdx.size()) throw std::runtime_error("hybrid: donor reference index out of range");
+    std::cout << "HYBRID donor=" << donorIdx.size() << " full=" << fullIdx.size() << " donor_ref=" << donorRef
+              << " base_full=" << baseFullIndex << " donor_geom=" << donorW << 'x' << donorH
+              << " full_geom=" << fullW << 'x' << fullH << '\n';
+
+    auto submit = [&](const VkSubmitInfo& info, VkFence fence) {
+        vktest::ck(vkQueueSubmit(context.q, 1, &info, fence), "hybrid queue submit");
+    };
+
+    // ---- Anchor: the binned full-size base (the same reduction SessionEngine::prepareHybridBurst runs) ----
+    rawr::vk::OwnedImage anchor{};
+    {
+        const VkDeviceSize rawBytes = VkDeviceSize(fullW) * fullH * 2u;
+        auto rawBuf = vktest::mkBuf(context.pd, context.dev, rawBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        const auto& baseImage = images[fullIdx[baseFullIndex]];
+        commands.submit(context.q, [&](VkCommandBuffer command) {
+            imageBarrier(command, baseImage.i, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+            VkBufferImageCopy copy{};
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.imageExtent = {fullW, fullH, 1};
+            vkCmdCopyImageToBuffer(command, baseImage.i, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rawBuf.b, 1, &copy);
+            imageBarrier(command, baseImage.i, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                         VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        });
+        const auto binOut = rawr::raw_ingress::BayerBinner::outputSize(fullW, fullH, 2);
+        if (binOut.width != donorW || binOut.height != donorH)
+            throw std::runtime_error("hybrid: anchor bin size does not match the donor geometry");
+        anchor = rawr::vk::createOwnedImage(context.pd, context.dev, binOut.width, binOut.height, VK_FORMAT_R16_UINT,
+                                            VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                                VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        auto binner = rawr::raw_ingress::BayerBinner::create({context.pd, context.dev, context.qf});
+        static constexpr std::uint8_t kColours[4][4] = {{0, 1, 1, 2}, {1, 0, 2, 1}, {1, 2, 0, 1}, {2, 1, 1, 0}};
+        const std::uint32_t order = std::min<std::uint32_t>(cfa, 3u);
+        const auto black = rawrcam::geometry::reorderRggbByCode(baseFullMeta.blackLevelPhysicalRggb, cfa);
+        const auto gains = rawrcam::capture::reducedRawWhiteBalance(baseFullMeta);
+        rawr::raw_ingress::BayerBinner::Bin f{};
+        f.source = rawBuf.b;
+        f.destination = anchor.view;
+        f.width = fullW;
+        f.height = fullH;
+        f.rowStrideBytes = fullW * 2u;
+        for (int i = 0; i < 4; ++i) {
+            f.black[i] = black[std::size_t(i)];
+            f.wbGains[i] = gains[kColours[order][std::size_t(i)]];
+        }
+        f.white = baseFullMeta.effectiveWhiteLevel;
+        f.order = order;
+        f.codeGain = 4.0f;
+        f.ratio = 2;
+        commands.submit(context.q, [&](VkCommandBuffer command) {
+            imageBarrier(command, anchor.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0,
+                         VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+            binner->bin(command, 0, f);
+            imageBarrier(command, anchor.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                         VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        });
+        vktest::delBuf(context.dev, rawBuf);
+    }
+    const auto baseColor = rawrcam::color::deriveFrameColorTransform(baseFullMeta, rawrcam::color::PreviewColorMode::Auto);
+    rawr::raw_gpu_pipeline::MultiframeFrameParameters anchorParams{};
+    {
+        auto black4 = baseFullMeta.blackLevelPhysicalRggb;
+        for (auto& v : black4) v *= 4.0f;
+        anchorParams.normalization.blackByPhase = rawrcam::geometry::reorderRggbByCode(black4, cfa);
+        anchorParams.normalization.whiteLevel = baseFullMeta.effectiveWhiteLevel * 4.0f;
+        anchorParams.whiteBalance = rawrcam::color::collapseRggbToRgb(baseColor.baselineWbRggb);
+    }
+    const float anchorExposure =
+        float(rawrcam::capture::multiframe::linearExposure(baseFullMeta) * 1.0e-6);
+
+    // ---- Merge B (donor): ring frames, anchor alignment, both restore stages off (MergeProcessor::run) ----
+    rawr::raw_gpu_pipeline::AndroidBurstCoordinator coordinator;
+    struct RunResultHolder {
+        rawr::raw_gpu_pipeline::BurstRunResult value{};
+    };
+    auto initCoordinator = [&](std::uint32_t w, std::uint32_t h, const rawr::raw_merge_common::Config& cfg) {
+        coordinator.initialize(context.pd, context.dev, context.qf, submit, w, h, {}, cfg,
+                               rawr::raw_gpu_pipeline::MergeAlgorithm::Rexture,
+                               rawr::raw_merge_hdrplus_gpu::Config{});
+    };
+
+    rawr::raw_merge_common::Config donorMerge{};
+    donorMerge.cfa = static_cast<rawr::raw_merge_common::CfaPattern>(cfa);
+    {
+        const auto& refTextMeta = bundle.frames[donorIdx[donorRef]].metadata;
+        applyNoiseSource(refTextMeta, metas[donorIdx[donorRef]], tune, false, donorMerge);
+        if (tune.noiseSource == "burst") donorMerge.estimateNoiseFromBurst = true;
+        applyRawHotPxFromMetadata(refTextMeta, cfa, donorMerge);
+        if (tune.hotPixels) {
+            donorMerge.hotPixels = metas[donorIdx[donorRef]].hotPixelMap;
+            if (!tune.hotPixelList.empty()) {
+                std::ifstream list(tune.hotPixelList);
+                if (!list) throw std::invalid_argument("cannot open --hot-pixel-list");
+                donorMerge.hotPixels.clear();
+                for (std::int32_t v; list >> v;) donorMerge.hotPixels.push_back(v);
+            }
+        }
+    }
+    std::vector<rawr::raw_gpu_pipeline::BurstFrame> donorBurst;
+    donorBurst.reserve(donorIdx.size());
+    for (std::size_t i : donorIdx) {
+        rawr::raw_gpu_pipeline::BurstFrame frame{};
+        frame.raw = {{bundle.frames[i].frameId, bundle.frames[i].timestampNs, donorW, donorH},
+                     images[i].i,
+                     images[i].v,
+                     VK_FORMAT_R16_UINT,
+                     VkDeviceSize(donorW) * donorH * 2u};
+        frame.parameters = parameters(metas[i]);
+        frame.exposure = float(rawrcam::capture::multiframe::linearExposure(metas[i]) * 1.0e-6);
+        donorBurst.push_back(frame);
+    }
+    coordinator.setRextureDetailRestore(false);
+    coordinator.setRextureMovingRestore(false);
+    coordinator.setRextureLumaBand0Target(0.0f);
+    coordinator.setRextureAlignmentReference(
+        rawr::raw_gpu_pipeline::AndroidBurstCoordinator::AlignmentReference{anchor.view, anchorParams, anchorExposure});
+    initCoordinator(donorW, donorH, donorMerge);
+    const auto donorBegin = Clock::now();
+    auto resultB = coordinator.run(donorBurst, static_cast<std::uint32_t>(donorRef));
+    const double donorMs = std::chrono::duration<double, std::milli>(Clock::now() - donorBegin).count();
+    std::cerr << "hybrid_donor ms=" << donorMs << " frames=" << resultB.frameCount
+              << " noise=" << (resultB.noiseEstimated ? 1 : 0) << '\n';
+
+    // Copy Merge B's output and support map out of the arena before the full-size re-init frees it.
+    rawr::vk::OwnedImage donor{};
+    rawr::vk::OwnedImage support{};
+    auto copyOut = [&](VkImage src, const std::vector<std::uint32_t>& extent, VkFormat format,
+                       rawr::vk::OwnedImage& dst) {
+        if (src == VK_NULL_HANDLE) return;
+        dst = rawr::vk::createOwnedImage(context.pd, context.dev, extent[0], extent[1], format,
+                                         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                             VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        commands.submit(context.q, [&](VkCommandBuffer command) {
+            imageBarrier(command, src, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+            imageBarrier(command, dst.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
+                         VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT);
+            VkImageCopy copy{};
+            copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.extent = {extent[0], extent[1], 1};
+            vkCmdCopyImage(command, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+            imageBarrier(command, dst.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                         VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        });
+    };
+    copyOut(resultB.output, {donorW, donorH}, VK_FORMAT_R16G16B16A16_SFLOAT, donor);
+    if (resultB.supportImage != VK_NULL_HANDLE && resultB.supportExtent.width && resultB.supportExtent.height)
+        copyOut(resultB.supportImage, {resultB.supportExtent.width, resultB.supportExtent.height},
+                VK_FORMAT_R16_SFLOAT, support);
+
+    // ---- Merge A (full): the full-size frames, Rexture with both restore stages on ----
+    rawr::raw_merge_common::Config fullMerge{};
+    fullMerge.cfa = static_cast<rawr::raw_merge_common::CfaPattern>(cfa);
+    {
+        applyNoiseSource(baseFullText, baseFullMeta, tune, false, fullMerge);
+        if (tune.noiseSource == "burst") fullMerge.estimateNoiseFromBurst = true;
+        if (tune.hotPixels) {
+            fullMerge.hotPixels = baseFullMeta.hotPixelMap;
+            if (!tune.hotPixelList.empty()) {
+                std::ifstream list(tune.hotPixelList);
+                if (!list) throw std::invalid_argument("cannot open --hot-pixel-list");
+                fullMerge.hotPixels.clear();
+                for (std::int32_t v; list >> v;) fullMerge.hotPixels.push_back(v);
+            }
+        }
+    }
+    std::vector<rawr::raw_gpu_pipeline::BurstFrame> fullBurst;
+    fullBurst.reserve(fullIdx.size());
+    // The app builds Merge A's frames from the full base frame's levels and the donor reference's WB
+    // (MfsrCaptureJob: collapseRggbToRgb(job->referenceColor.baselineWbRggb)).
+    const auto donorRefColor =
+        rawrcam::color::deriveFrameColorTransform(metas[donorIdx[donorRef]], rawrcam::color::PreviewColorMode::Auto);
+    const auto fullWhiteBalance = rawrcam::color::collapseRggbToRgb(donorRefColor.baselineWbRggb);
+    for (std::size_t i : fullIdx) {
+        rawr::raw_gpu_pipeline::BurstFrame frame{};
+        frame.raw = {{bundle.frames[i].frameId, bundle.frames[i].timestampNs, fullW, fullH},
+                     images[i].i,
+                     images[i].v,
+                     VK_FORMAT_R16_UINT,
+                     VkDeviceSize(fullW) * fullH * 2u};
+        frame.parameters.normalization.blackByPhase =
+            rawrcam::geometry::reorderRggbByCode(baseFullMeta.blackLevelPhysicalRggb, cfa);
+        frame.parameters.normalization.whiteLevel = baseFullMeta.effectiveWhiteLevel;
+        frame.parameters.whiteBalance = fullWhiteBalance;
+        fullBurst.push_back(frame);
+    }
+    std::cerr << "hybrid_full wb=" << fullWhiteBalance[0] << '/' << fullWhiteBalance[1] << '/'
+              << fullWhiteBalance[2] << " (donor_ref_color)\n";
+    coordinator.releaseScratch();
+    const bool fullDetailRestore = tune.hybridDetailRestore < 0 ? true : tune.hybridDetailRestore != 0;
+    const bool fullMovingRestore = tune.hybridMovingRestore < 0 ? true : tune.hybridMovingRestore != 0;
+    const float fullLumaBand0 = tune.hybridLumaBand0 < 0.0f ? 0.03f : tune.hybridLumaBand0;
+    coordinator.setRextureDetailRestore(fullDetailRestore);
+    coordinator.setRextureMovingRestore(fullMovingRestore);
+    coordinator.setRextureLumaBand0Target(fullLumaBand0);
+    std::cerr << "hybrid_full restore detail=" << fullDetailRestore << " moving=" << fullMovingRestore
+              << " luma_band0=" << fullLumaBand0 << '\n';
+    initCoordinator(fullW, fullH, fullMerge);
+    const auto fullBegin = Clock::now();
+    auto resultA = coordinator.run(fullBurst, static_cast<std::uint32_t>(baseFullIndex));
+    const double fullMs = std::chrono::duration<double, std::milli>(Clock::now() - fullBegin).count();
+    std::cerr << "hybrid_full ms=" << fullMs << " frames=" << resultA.frameCount
+              << " noise=" << (resultA.noiseEstimated ? 1 : 0) << '\n';
+
+    // ---- Chroma transfer (donor cell chroma onto the full luma) ----
+    float hybridExposureGain = 1.0f;
+    if (!tune.hybridNoTransfer) {
+        const auto mergedNoise = [](const rawr::raw_gpu_pipeline::BurstRunResult& r, float& a, float& b) {
+            if (!r.noiseEstimated) return false;
+            const float frames = r.effectiveFrames > 0.0f ? std::max(r.effectiveFrames, 1.0f)
+                                                          : float(std::max<std::uint32_t>(r.frameCount, 1u));
+            const auto& n = r.estimatedNoise;
+            a = 0.25f * (n.slopeBySite[0] + n.slopeBySite[1] + n.slopeBySite[2] + n.slopeBySite[3]) / frames;
+            b = 0.25f * (n.offsetBySite[0] + n.offsetBySite[1] + n.offsetBySite[2] + n.offsetBySite[3]) / frames;
+            return std::isfinite(a) && a > 0.0f && std::isfinite(b) && b >= 0.0f;
+        };
+        ct::ChromaTransferGpu transfer;
+        transfer.initialize(context.pd, context.dev, context.qf, submit);
+        ct::Params tp{};
+        tp.donorWidth = donorW;
+        tp.donorHeight = donorH;
+        tp.fullWidth = fullW;
+        tp.fullHeight = fullH;
+        tp.eps = 1e-4f;
+        tp.supportView = support.view;
+        tp.outView = resultA.outputView;
+        // Full-merge luma noise model for the noise-aware edge gate.
+        float fullA = 0.0f, fullB = 0.0f;
+        if (mergedNoise(resultA, fullA, fullB)) {
+            tp.fullLumaNoiseA = fullA;
+            tp.fullLumaNoiseB = fullB;
+        }
+        // Donor cell chroma noise model and multi-band coring (MfsrCaptureJob.cpp).
+        {
+            const auto& dn = resultB.estimatedNoise;
+            const float frames = resultB.effectiveFrames > 0.0f
+                                     ? std::max(resultB.effectiveFrames, 1.0f)
+                                     : float(std::max<std::uint32_t>(resultB.frameCount, 1u));
+            constexpr float rho = 0.20f;
+            const float cellVarGain = 0.25f * (1.0f + rho) * (1.0f + rho);
+            const float inv = cellVarGain / frames;
+            constexpr float calR = 1.5f, calG = 1.0f, calB = 1.5f;
+            const std::array<float, 3> slope = {dn.slopeBySite[0] * inv * calR,
+                                                0.5f * (dn.slopeBySite[1] + dn.slopeBySite[2]) * inv * calG,
+                                                dn.slopeBySite[3] * inv * calB};
+            const std::array<float, 3> offset = {dn.offsetBySite[0] * inv * calR,
+                                                 0.5f * (dn.offsetBySite[1] + dn.offsetBySite[2]) * inv * calG,
+                                                 dn.offsetBySite[3] * inv * calB};
+            const bool valid = resultB.noiseEstimated && std::isfinite(slope[0]) && std::isfinite(slope[1]) &&
+                               std::isfinite(slope[2]) && std::isfinite(offset[0]) && std::isfinite(offset[1]) &&
+                               std::isfinite(offset[2]) && (slope[0] > 0.0f || offset[0] > 0.0f) &&
+                               (slope[1] > 0.0f || offset[1] > 0.0f) && (slope[2] > 0.0f || offset[2] > 0.0f);
+            tp.donorNoiseSlope = slope;
+            tp.donorNoiseOffset = offset;
+            tp.donorNoiseCorr = rho;
+            tp.coreLow = 1.0f;
+            tp.coreHigh = 2.0f;
+            tp.chromaCore = valid;
+            std::cerr << "hybrid_chroma core=" << (tp.chromaCore ? 1 : 0) << " rho=" << rho
+                      << " slope=" << slope[0] << '/' << slope[1] << '/' << slope[2] << " offset=" << offset[0] << '/'
+                      << offset[1] << '/' << offset[2] << " fullA=" << fullA << " fullB=" << fullB << '\n';
+        }
+        ct::Result tr{};
+        const bool ok = transfer.run(donor.image, donor.view, resultA.output, resultA.outputView, tp, &tr);
+        if (!ok) throw std::runtime_error("hybrid_chroma_transfer_failed");
+        hybridExposureGain = tr.exposureGain;
+        std::cerr << "hybrid_chroma_gain=" << hybridExposureGain << '\n';
+    }
+
+    // ---- Multi-band Wiener luma denoise with the DCG donor as prior ----
+    if (!tune.hybridNoLuma) {
+        const auto mergedNoise = [](const rawr::raw_gpu_pipeline::BurstRunResult& r, float& a, float& b) {
+            if (!r.noiseEstimated) return false;
+            const float frames = r.effectiveFrames > 0.0f ? std::max(r.effectiveFrames, 1.0f)
+                                                          : float(std::max<std::uint32_t>(r.frameCount, 1u));
+            const auto& n = r.estimatedNoise;
+            a = 0.25f * (n.slopeBySite[0] + n.slopeBySite[1] + n.slopeBySite[2] + n.slopeBySite[3]) / frames;
+            b = 0.25f * (n.offsetBySite[0] + n.offsetBySite[1] + n.offsetBySite[2] + n.offsetBySite[3]) / frames;
+            return std::isfinite(a) && a > 0.0f && std::isfinite(b) && b >= 0.0f;
+        };
+        float s50 = 0.0f, b50 = 0.0f, sD = 0.0f, bD = 0.0f;
+        if (mergedNoise(resultA, s50, b50) && mergedNoise(resultB, sD, bD)) {
+            rawrcam::capture::multiframe::LumaDenoiseGpu luma;
+            luma.initialize(context.pd, context.dev, context.qf, submit);
+            rawrcam::capture::multiframe::LumaDenoiseGpu::Params lp{};
+            lp.width = fullW;
+            lp.height = fullH;
+            lp.donorWidth = donorW;
+            lp.donorHeight = donorH;
+            lp.slope50 = s50;
+            lp.offset50 = b50;
+            lp.slopeD = sD;
+            lp.offsetD = bD;
+            lp.donorExposureGain = hybridExposureGain;
+            lp.tLow = 0.6f;
+            lp.tHigh = 1.2f;
+            const bool applied = luma.run(resultA.output, resultA.outputView, donor.image, donor.view, lp);
+            std::cerr << "hybrid_luma_denoise applied=" << (applied ? 1 : 0) << '\n';
+        } else {
+            std::cerr << "hybrid_luma_denoise skip=no_noise_model\n";
+        }
+    }
+
+    // ---- Hybrid luma from demosaic (option B): project the hybrid RGB to CFA, AMaZE it, keep only its luma ----
+    if (tune.hybridLumaDemosaic) {
+        const auto demBegin = Clock::now();
+        rawr::raw_multiframe_output::MultiframeOutputAdapter demAdapter;
+        demAdapter.initialize(context.pd, context.dev, context.qf, submit, fullW, fullH);
+        // Unity LSC for the internal CFA: resultA is not LSC yet (prepareRgb applies it later). The CFA pattern
+        // still has to be set (prepare_packed_cfa maps cells by p.cfa), without sensor clip.
+        rawr::raw_multiframe_output::SensorClipParams clipParams{};
+        clipParams.cfa = cfa;
+        demAdapter.preparePackedCfa(resultA.outputView, 0, 0, {}, clipParams);
+        rawr::vk::OwnedImage amazeOut = rawr::vk::createOwnedImage(
+            context.pd, context.dev, fullW, fullH, VK_FORMAT_R16G16B16A16_SFLOAT,
+            VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        {
+            ::amaze::PipelineConfig cfg{};
+            cfg.width = fullW;
+            cfg.height = fullH;
+            cfg.pattern = static_cast<::amaze::BayerPattern>(cfa);
+            cfg.inputMode = ::amaze::InputMode::PackedCfaRgba16fImage;
+            cfg.tileSlots = 12;
+            cfg.halfScratch = false;
+            const ::amaze::VulkanContext vc{context.pd, context.dev, context.qf, nullptr, VK_NULL_HANDLE};
+            ::amaze::AmazePipeline amaze(vc, raw_demosaic::embeddedAmazeShaders(), cfg);
+            ::amaze::PackedCfaImageView in{};
+            in.image = demAdapter.rgbImage();
+            in.view = demAdapter.rgbView();
+            in.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+            in.layout = VK_IMAGE_LAYOUT_GENERAL;
+            in.width = fullW / 2u;
+            in.height = fullH / 2u;
+            in.rawWidth = fullW;
+            in.rawHeight = fullH;
+            in.pattern = cfg.pattern;
+            ::amaze::LinearRgbImage out{};
+            out.image = amazeOut.image;
+            out.view = amazeOut.view;
+            out.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+            out.layout = VK_IMAGE_LAYOUT_GENERAL;
+            out.width = fullW;
+            out.height = fullH;
+            commands.submit(context.q, [&](VkCommandBuffer command) {
+                imageBarrier(command, amazeOut.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0,
+                             VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+                // fullWhiteBalance is the RGB collapse {R, G, B}; AMaZE takes gains relative to green (green = 1),
+                // same as AmazeStillProcessor::amazeWhiteBalance on the RGGB quad.
+                const float g = fullWhiteBalance[1];
+                amaze.record(command, in, out, {fullWhiteBalance[0] / g, 1.0f, fullWhiteBalance[2] / g});
+            });
+        }
+        rawrcam::capture::multiframe::LumaDemosaicGpu swap;
+        swap.initialize(context.pd, context.dev, context.qf, submit);
+        const bool swapped = swap.run(resultA.output, resultA.outputView, amazeOut.view, fullW, fullH);
+        swap.reset();
+        if (!swapped) throw std::runtime_error("hybrid_luma_demosaic_swap_failed");
+        rawr::vk::destroyOwnedImage(context.dev, amazeOut);
+        demAdapter.reset();
+        std::cerr << "hybrid_luma_demosaic alg=amaze ms="
+                  << std::chrono::duration<double, std::milli>(Clock::now() - demBegin).count() << '\n';
+    }
+
+    // ---- Project the final RGB to 16-bit CFA at the base full frame's levels ----
+    rawr::raw_multiframe_output::MultiframeOutputAdapter outputAdapter;
+    outputAdapter.initialize(context.pd, context.dev, context.qf, submit, fullW, fullH);
+    rawr::raw_multiframe_output::CfaProjectionParameters projection{};
+    projection.blackByPhase = rawrcam::geometry::reorderRggbByCode(baseFullMeta.blackLevelPhysicalRggb, cfa);
+    projection.whiteLevel = baseFullMeta.effectiveWhiteLevel;
+    projection.cfa = cfa;
+    projection.codeScale = rawr::raw_multiframe_output::sixteenBitCodeScale(projection.whiteLevel);
+    projection.sourceIsCfaR32f = false;
+    const auto packed = outputAdapter.projectMerged(resultA.output, resultA.outputView, projection);
+    std::vector<std::uint16_t> codes(std::size_t(fullW) * fullH);
+    for (std::uint32_t y = 0; y < fullH; ++y)
+        std::memcpy(codes.data() + std::size_t(y) * fullW,
+                    packed.pixels.data() + std::size_t(y) * packed.rowStrideBytes, std::size_t(fullW) * 2u);
+    if (!tune.exportMergedDng.empty()) {
+        auto refMeta = baseFullMeta;
+        for (auto& black : refMeta.blackLevelPhysicalRggb) black *= projection.codeScale;
+        refMeta.effectiveWhiteLevel *= projection.codeScale;
+        std::filesystem::path file = tune.exportMergedDng;
+        if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path());
+        writeFrameDng(file, cfa, fullW, fullH, baseFullText, refMeta, codes.data(), 0.0f);
+        std::cerr << "merged_dng=" << file.string() << " scale=" << projection.codeScale << '\n';
+    }
+
+    // ---- Readback of the final linear RGB (tagged input + optional linear dump) ----
+    std::filesystem::create_directories(outputDir);
+    const VkDeviceSize outputBytes = VkDeviceSize(fullW) * fullH * 8u;
+    auto readback = vktest::mkBuf(context.pd, context.dev, outputBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    commands.submit(context.q, [&](VkCommandBuffer command) {
+        imageBarrier(command, resultA.output, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                     VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                     VK_PIPELINE_STAGE_TRANSFER_BIT);
+        VkBufferImageCopy copy{};
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {fullW, fullH, 1};
+        vkCmdCopyImageToBuffer(command, resultA.output, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.b, 1, &copy);
+    });
+    void* output = nullptr;
+    vktest::ck(vkMapMemory(context.dev, readback.m, 0, outputBytes, 0, &output), "map hybrid output");
+    writeOfflineInput(outputDir, path, cfa, fullW, fullH, baseFullMeta, output, tune.suffix);
+    if (tune.dumpLinear) {
+        const auto linearPath = outputDir / (std::filesystem::path(path).stem().string() +
+                                             (tune.suffix.empty() ? "" : "." + tune.suffix) + ".linear.rgba16f");
+        std::ofstream linear(linearPath, std::ios::binary | std::ios::trunc);
+        linear.write(static_cast<const char*>(output), static_cast<std::streamsize>(outputBytes));
+        if (!linear) throw std::runtime_error("cannot write " + linearPath.string());
+    }
+    if (tune.dumpDonor && donor.image != VK_NULL_HANDLE) {
+        const VkDeviceSize donorBytes = VkDeviceSize(donorW) * donorH * 8u;
+        auto donorReadback = vktest::mkBuf(context.pd, context.dev, donorBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        commands.submit(context.q, [&](VkCommandBuffer command) {
+            imageBarrier(command, donor.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+            VkBufferImageCopy copy{};
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.imageExtent = {donorW, donorH, 1};
+            vkCmdCopyImageToBuffer(command, donor.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, donorReadback.b, 1,
+                                   &copy);
+            imageBarrier(command, donor.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                         VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        });
+        void* donorMapped = nullptr;
+        vktest::ck(vkMapMemory(context.dev, donorReadback.m, 0, donorBytes, 0, &donorMapped), "map donor output");
+        const auto donorPath = outputDir / (std::filesystem::path(path).stem().string() +
+                                            (tune.suffix.empty() ? "" : "." + tune.suffix) + ".donor.linear.rgba16f");
+        std::ofstream donorOut(donorPath, std::ios::binary | std::ios::trunc);
+        donorOut.write(static_cast<const char*>(donorMapped), static_cast<std::streamsize>(donorBytes));
+        if (!donorOut) throw std::runtime_error("cannot write " + donorPath.string());
+        vkUnmapMemory(context.dev, donorReadback.m);
+        vktest::delBuf(context.dev, donorReadback);
+    }
+    vkUnmapMemory(context.dev, readback.m);
+    vktest::delBuf(context.dev, readback);
+
+    coordinator.reset();
+    outputAdapter.reset();
+    decoder.reset();
+    for (auto& image : images) vktest::delImg(context.dev, image);
+    vktest::delBuf(context.dev, packetBuffer);
+    rawr::vk::destroyOwnedImage(context.dev, anchor);
+    rawr::vk::destroyOwnedImage(context.dev, donor);
+    rawr::vk::destroyOwnedImage(context.dev, support);
+    commands.reset();
+    vktest::delCtx(context);
+    return 0;
+}
+
+int replay(const std::string& path, const std::filesystem::path& outputDir, TuneOpts tune) {    const auto loadBegin = Clock::now();
     const bool isSynthetic = path.rfind("synthetic:", 0) == 0;
     const bool isRawburst = path.rfind("rawburst:", 0) == 0;
     const bool isDng = path.rfind("dng:", 0) == 0;
@@ -704,6 +1390,18 @@ int replay(const std::string& path, const std::filesystem::path& outputDir, cons
                   : isDng      ? dngBundle(path)
                                : rawr::zsl_container::readBundle(path);
     const double loadMs = std::chrono::duration<double, std::milli>(Clock::now() - loadBegin).count();
+    // Hybrid Rexture bundle: donor (ring) frames plus the full-size (detail) frames in one file. Frames carry rawrHybridRole.
+    {
+        bool hasFullRole = false, hasDonorRole = false, incomplete = false;
+        for (const auto& frame : bundle.frames) {
+            const auto role = tsv(frame.metadata, "rawrHybridRole");
+            if (role == "full") hasFullRole = true;
+            else if (role == "donor") hasDonorRole = true;
+            if (!tsv(frame.metadata, "rawrHybridIncomplete").empty()) incomplete = true;
+        }
+        if (hasFullRole && hasDonorRole) return replayHybrid(path, std::move(bundle), outputDir, std::move(tune));
+        if (incomplete) std::cerr << "hybrid_warn=incomplete_bundle_donor_only\n";
+    }
     if (bundle.frames.size() < 2) throw std::runtime_error("bundle needs at least two frames");
     const auto width = bundle.frames.front().width;
     const auto height = bundle.frames.front().height;
@@ -879,77 +1577,20 @@ int replay(const std::string& path, const std::filesystem::path& outputDir, cons
         std::cerr << "reference_source=recorded_index ref=" << originalRef << '\n';
     }
     if (originalRef >= burst.size()) throw std::invalid_argument("RZSL: reference index out of range");
-    if (tune.noiseSource == "recorded" || tune.noiseSource == "burst") {
-        const bool recorded = rawr::raw_gpu_pipeline::applyReplayNoise(bundle.frames[originalRef].metadata, merge);
-        std::cerr << "noise_source=" << (recorded ? "recorded_resolved" : "legacy_missing_recorded_model") << '\n';
-        if (merge.sensorNoiseProfile) {
-            const auto& n = *merge.sensorNoiseProfile;
-            std::cerr << "noise_profile slope=" << n.slopeBySite[0] << ',' << n.slopeBySite[1] << ',' << n.slopeBySite[2]
-                      << ',' << n.slopeBySite[3] << " offset=" << n.offsetBySite[0] << ',' << n.offsetBySite[1] << ','
-                      << n.offsetBySite[2] << ',' << n.offsetBySite[3] << '\n';
+    applyNoiseSource(bundle.frames[originalRef].metadata, metadata[originalRef], tune, isSynthetic, merge);
+    if (!isRawPixels) applyRawHotPxFromMetadata(bundle.frames[originalRef].metadata, bundle.cfa, merge);
+    // Frame flags the app attaches to every Rexture frame (hybrid Rexture only for now). CLI flags win.
+    if (!isRawPixels) {
+        if (tune.rextureDetailRestoreFlag < 0) {
+            if (const auto detail = tsv(bundle.frames[originalRef].metadata, "rawrRextureDetailRestore");
+                !detail.empty())
+                tune.rextureDetailRestore = std::stoi(detail) != 0;
         }
-        if (isSynthetic && !recorded) {
-            std::cerr << "noise_warn=synthetic_has_no_recorded_model_using_legacy_explicitly\n";
+        if (tune.rextureMovingRestoreFlag < 0) {
+            if (const auto moving = tsv(bundle.frames[originalRef].metadata, "rawrRextureMovingRestore");
+                !moving.empty())
+                tune.rextureMovingRestore = std::stoi(moving) != 0;
         }
-    } else if (tune.noiseSource == "camera2") {
-        // Parity with the app fix: Camera2 S,O are sensor-DN domain, the merge
-        // consumes normalized variance. a=S/range, b=(S*black+O)/range^2.
-        std::istringstream in(tsv(bundle.frames[originalRef].metadata, "sensorNoiseProfile"));
-        double sRaw[4], oRaw[4];
-        for (int i = 0; i < 4; ++i)
-            if (!(in >> sRaw[i] >> oRaw[i]))
-                throw std::invalid_argument("RZSL: missing Camera2 noise profile");
-        const auto& refMeta = metadata[originalRef];
-        const float white = refMeta.effectiveWhiteLevel;
-        rawr::raw_merge_common::CfaNoiseProfile profile{};
-        for (int i = 0; i < 4; ++i) {
-            const float black = refMeta.blackLevelPhysicalRggb[i];
-            const float range = white - black;
-            if (!(std::isfinite(sRaw[i]) && std::isfinite(oRaw[i]) && std::isfinite(range) && range > 0.f &&
-                  sRaw[i] >= 0.0 && oRaw[i] >= 0.0))
-                throw std::invalid_argument("RZSL: invalid Camera2 noise levels");
-            profile.slopeBySite[i] = static_cast<float>(sRaw[i] / range);
-            profile.offsetBySite[i] =
-                static_cast<float>((sRaw[i] * black + oRaw[i]) / (double(range) * range));
-        }
-        if (!rawr::raw_merge_common::valid(profile)) throw std::invalid_argument("RZSL: invalid Camera2 noise profile");
-        merge.sensorNoiseProfile = profile;
-        std::cerr << "noise_source=camera2_override white=" << white
-                  << " slope=" << profile.slopeBySite[0] << " offset=" << profile.offsetBySite[0] << '\n';
-    } else if (tune.noiseSource == "calibrated") {
-        // Investigation-only: inject a fitted calibration.txt profile
-        // (lines "R a=.. b=.." for R/G1/G2/B) to test an effective floor
-        // without touching production code.
-        if (tune.calProfile.empty()) throw std::invalid_argument("calibrated needs --cal-profile");
-        std::ifstream cal(tune.calProfile);
-        if (!cal) throw std::invalid_argument("cannot open --cal-profile");
-        rawr::raw_merge_common::CfaNoiseProfile profile{};
-        const char* want[4] = {"R", "G1", "G2", "B"};
-        std::string line;
-        int got = 0;
-        while (std::getline(cal, line)) {
-            if (line.empty() || line[0] == '#') continue;
-            std::istringstream ls(line);
-            std::string ch, aeq, beq;
-            if (!(ls >> ch >> aeq >> beq)) throw std::invalid_argument("bad --cal-profile line");
-            if (got >= 4 || ch != want[got]) throw std::invalid_argument("bad --cal-profile channel order");
-            profile.slopeBySite[got] = std::stof(aeq.substr(aeq.find('=') + 1));
-            profile.offsetBySite[got] = std::stof(beq.substr(beq.find('=') + 1));
-            ++got;
-        }
-        if (got != 4) throw std::invalid_argument("incomplete --cal-profile");
-        if (!rawr::raw_merge_common::valid(profile)) throw std::invalid_argument("invalid --cal-profile");
-        merge.sensorNoiseProfile = profile;
-        std::cerr << "noise_source=calibrated_override slope=" << profile.slopeBySite[0]
-                  << " offset=" << profile.offsetBySite[0] << '\n';
-    } else std::cerr << "noise_source=legacy_override\n";
-    if (!tune.noiseAb.empty()) {
-        const auto comma = tune.noiseAb.find(',');
-        if (comma == std::string::npos) throw std::invalid_argument("--noise-ab needs A,B");
-        merge.sensorNoiseProfile.reset();
-        merge.noiseAlpha = std::stof(tune.noiseAb.substr(0, comma));
-        merge.noiseBeta = std::stof(tune.noiseAb.substr(comma + 1));
-        std::cerr << "noise_source=scalar_override alpha=" << merge.noiseAlpha << " beta=" << merge.noiseBeta << '\n';
     }
     if (tune.hotPixels) {
         // Sensor hot-pixel map of the reference frame (recorded by newer dumps).
@@ -1294,7 +1935,7 @@ int main(int argc, char** argv) {
         " --output-dir DIR"
         " [--dump-linear] [--native-rgb 0|1] [--dump-cfa] [--repeat N] [--noise-source recorded|camera2|legacy|calibrated|burst]"
         " [--cal-profile FILE]"
-         " [--max-frames I] [--rexture-detail-restore 0|1] [--rexture-moving 0|1] [--suffix STR] [--dump-base] [--dump-all-singles] [--dump-raw16] [--export-dng DIR] [--export-merged-dng FILE] [--merge rexture|hdrplus-freq] [--rexture-strip-rows N] [--hdrplus-strength F] [--hdrplus-tile 16|32] [--hdrplus-search 32|64|128] [--hdrplus-faithful] [--affine-deadzone F] [--affine-softness F] [--affine-isotropic] [--fallback-chroma GAIN] [--fallback-luma GAIN] [--fallback-max-sigma PX] [--no-hot-pixels] [--hot-pixel-list FILE]"
+         " [--max-frames I] [--rexture-detail-restore 0|1] [--rexture-moving 0|1] [--hybrid-no-transfer] [--hybrid-no-luma] [--dump-donor] [--suffix STR] [--dump-base] [--dump-all-singles] [--dump-raw16] [--export-dng DIR] [--export-merged-dng FILE] [--merge rexture|hdrplus-freq] [--rexture-strip-rows N] [--hdrplus-strength F] [--hdrplus-tile 16|32] [--hdrplus-search 32|64|128] [--hdrplus-faithful] [--affine-deadzone F] [--affine-softness F] [--affine-isotropic] [--fallback-chroma GAIN] [--fallback-luma GAIN] [--fallback-max-sigma PX] [--no-hot-pixels] [--hot-pixel-list FILE]"
          " [--reference recorded|middle|sharpest|darkest] INPUT [INPUT2 ...]\n"
          "  INPUT: FILE.rzsl | DNG_DIR or dng:DNG_DIR (every *.dng, name-sorted, is one burst)"
          " | rawburst:DIR | synthetic:{shifted,static,flat,motion,dark}";
@@ -1325,8 +1966,21 @@ int main(int argc, char** argv) {
             else if (a == "--dump-cfa") tune.dumpCfa = true;
             else if (a == "--repeat") tune.repeat = std::stoi(need(a.c_str()));
             else if (a == "--max-frames") tune.maxFrames = std::stoi(need(a.c_str()));
-            else if (a == "--rexture-detail-restore") tune.rextureDetailRestore = std::stoi(need(a.c_str())) != 0;
-            else if (a == "--rexture-moving") tune.rextureMovingRestore = std::stoi(need(a.c_str())) != 0;
+            else if (a == "--rexture-detail-restore") {
+                tune.rextureDetailRestoreFlag = std::stoi(need(a.c_str()));
+                tune.rextureDetailRestore = tune.rextureDetailRestoreFlag != 0;
+            }
+            else if (a == "--rexture-moving") {
+                tune.rextureMovingRestoreFlag = std::stoi(need(a.c_str()));
+                tune.rextureMovingRestore = tune.rextureMovingRestoreFlag != 0;
+            }
+            else if (a == "--hybrid-no-transfer") tune.hybridNoTransfer = true;
+            else if (a == "--hybrid-no-luma") tune.hybridNoLuma = true;
+            else if (a == "--dump-donor") tune.dumpDonor = true;
+            else if (a == "--hybrid-detail-restore") tune.hybridDetailRestore = std::stoi(need(a.c_str()));
+            else if (a == "--hybrid-moving-restore") tune.hybridMovingRestore = std::stoi(need(a.c_str()));
+            else if (a == "--hybrid-luma-band0") tune.hybridLumaBand0 = std::stof(need(a.c_str()));
+            else if (a == "--hybrid-luma-demosaic") tune.hybridLumaDemosaic = std::stoi(need(a.c_str())) != 0;
             else if (a == "--suffix") tune.suffix = need(a.c_str());
             else if (a == "--dump-base") tune.dumpBase = true;
             else if (a == "--dump-all-singles") tune.dumpAllSingles = true;
