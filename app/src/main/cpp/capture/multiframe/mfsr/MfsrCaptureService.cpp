@@ -478,8 +478,11 @@ void MfsrCaptureService::spoolLoop() {
                 }
             }
             const auto requestId = pending->work->requestId;
+            // Hybrid Rexture + dump: the journal does not carry the hybrid fields or the full-size frames, so the job
+            // must own the live burst (ring pins and hybridFullJournal) through the RZSL dump.
+            const bool hybridRexture = burst.hybridSupport && burst.hybridRoute == HybridRoute::Rexture;
             const bool live = burst.snapshot && !burst.cpuFrame && !burst.acquiredJournal && !burst.pendingBracket &&
-                              !pending->work->dumpRzslRequested;
+                              (!pending->work->dumpRzslRequested || hybridRexture);
             if (live) {
                 // Everything the journal header needs is copied out of the work item first. From the moment the
                 // worker is released it owns the work item and the live frames; this thread then only reads the

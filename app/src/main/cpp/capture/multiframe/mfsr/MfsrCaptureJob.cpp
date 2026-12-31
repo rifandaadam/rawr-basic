@@ -386,9 +386,6 @@ void MfsrCaptureJob::runStages(Published& published) {
     // Noise is fitted from the burst at merge time; offline replay re-fits it
     // (--noise-source burst), so the replay record carries the legacy model.
     rawr::raw_merge_common::Config resolvedNoise{};
-    std::ostringstream replayMetadata;
-    replayMetadata << rawr::raw_gpu_pipeline::serializeReplayNoise(resolvedNoise) << "rawrReferenceIndex\t"
-                   << job->referenceIndex << '\n';
     auto dumpRzsl = [&]() {
         if (!dumpRzslRequested || rzslDumpAttempted) return;
         rzslDumpAttempted = true;
@@ -397,11 +394,55 @@ void MfsrCaptureJob::runStages(Published& published) {
         std::error_code removeError;
         std::filesystem::remove(failedPath, removeError);
         try {
+            std::ostringstream replayMetadata;
+            replayMetadata << rawr::raw_gpu_pipeline::serializeReplayNoise(resolvedNoise) << "rawrReferenceIndex\t"
+                           << job->referenceIndex << '\n'
+                           << "rawrRawHotPx\t" << (rawHotPx.enabled ? 1 : 0) << ' ' << rawHotPx.noise << ' '
+                           << rawHotPx.sigma << '\n'
+                           << "rawrRextureDetailRestore\t" << (tuning.rextureDetailRestore ? 1 : 0) << '\n'
+                           << "rawrRextureMovingRestore\t1\n";
+            // Hybrid Rexture: the full-size (detail) frames live in the hybrid journal outside the ring. Hand them to
+            // the RZSL writer so one bundle carries both the donor and the full-size burst for host replay.
+            RzslHybridFullFrames hybridFrames;
+            const RzslHybridFullFrames* hybridPtr = nullptr;
+            if (job && job->hybridRoute == rawrcam::capture::multiframe::HybridRoute::Rexture &&
+                job->hybridBaseMetadata.cameraContext) {
+                const auto& baseMeta = job->hybridBaseMetadata;
+                const auto& g = baseMeta.cameraContext->geometry;
+                const std::uint32_t fullCount = job->hybridFullJournal
+                                                    ? job->hybridFullCount
+                                                    : static_cast<std::uint32_t>(job->hybridFullFrames.size());
+                replayMetadata << "rawrHybridRoute\trexture\n"
+                               << "rawrHybridBaseIndex\t" << job->hybridBaseIndex << '\n'
+                               << "rawrHybridFullCount\t" << fullCount << '\n';
+                if (fullCount > 0 && g.rawBufferWidth && g.rawBufferHeight) {
+                    hybridFrames.width = g.rawBufferWidth;
+                    hybridFrames.height = g.rawBufferHeight;
+                    hybridFrames.count = fullCount;
+                    hybridFrames.baseIndex = job->hybridBaseIndex;
+                    hybridFrames.baseMetadata = baseMeta;
+                    const std::size_t frameBytes =
+                        std::size_t(g.rawBufferWidth) * g.rawBufferHeight * sizeof(std::uint16_t);
+                    hybridFrames.readFrame = [&job, frameBytes](std::uint32_t index, std::vector<std::uint8_t>& out) {
+                        if (job->hybridFullJournal) {
+                            out.resize(frameBytes);
+                            job->hybridFullJournal->readFrameInto(index, out.data());
+                            return;
+                        }
+                        if (index >= job->hybridFullFrames.size() || !job->hybridFullFrames[index] ||
+                            job->hybridFullFrames[index]->size() < frameBytes)
+                            throw std::runtime_error("hybrid_frame_index_invalid");
+                        out.assign(job->hybridFullFrames[index]->begin(),
+                                   job->hybridFullFrames[index]->begin() + std::ptrdiff_t(frameBytes));
+                    };
+                    hybridPtr = &hybridFrames;
+                }
+            }
             writePostShutterRzsl(ctx.vulkan, ctx.queue0Mutex, ctx.filesDir, ctx.cfa, job->frames, job->metadata,
-                                 sharpnessScores, replayMetadata.str());
+                                 sharpnessScores, replayMetadata.str(), hybridPtr);
             rawrcam::diagnostics::RuntimeTraceRecorder::instance().record(
                 rawrcam::diagnostics::RuntimeTraceStage::ZslDumpComplete, 0, 0, -1, 0, 0,
-                static_cast<uint32_t>(job->frames.size()), 0);
+                static_cast<uint32_t>(job->frames.size() + (hybridPtr ? hybridPtr->count : 0u)), 0);
         } catch (const std::exception& e) {
             std::ofstream failed(failedPath, std::ios::trunc);
             failed << e.what() << '\n';
