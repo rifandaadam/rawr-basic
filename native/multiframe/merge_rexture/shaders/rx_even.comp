@@ -42,6 +42,7 @@ layout(push_constant) uniform P {
     int rrow;
     int ox[7];            // atlas column of level 1 .. 6 (index = level)
     float wbR, wbB;       // white balance gains of R and B over G
+    float lumaBand0Target;   // > 0: luma target for band 0 (1 px) in place of TARGET (Hybrid Rexture Merge A)
 } p;
 
 const int NB = 6;   // bands 0 .. 5, pyramid top G_6
@@ -206,7 +207,8 @@ void main() {
             const float m = max(cellAt(fpos, false, tiled, m0, r0), 1e-4);
             const float mref = TOL * max(cellAt(fpos, true, tiled, m0, r0), 1e-4);
             const vec3 k = wbGain(), v = k * p.alpha * max(G(lc, c), vec3(0.0)) + k * k * p.beta;
-            const vec2 gt = vec2(min(min(m, TARGET), mref), min(min(m, TARGET_C), mref)) / m;
+            const float tL = (l == 0 && p.lumaBand0Target > 0.0f) ? p.lumaBand0Target : TARGET;
+            const vec2 gt = vec2(min(min(m, tL), mref), min(min(m, TARGET_C), mref)) / m;
             const vec3 nb = vec3(C_L[l] * v.g, C_RG[l] * (v.r + v.g) / 1.6, C_BG[l] * (v.b + v.g) / 1.6) * m;
             const vec3 S = max(e - nb, vec3(0.0));
             vec3 a = sqrt((S + vec3(gt.x, gt.y, gt.y) * nb) / max(S + nb, vec3(1e-30)));

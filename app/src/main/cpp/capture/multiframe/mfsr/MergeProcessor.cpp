@@ -64,6 +64,9 @@ rawr::raw_gpu_pipeline::BurstRunResult MergeProcessor::run(
     const bool rextureHybrid = burst.hybridSupport && burst.hybridRoute == HybridRoute::Rexture;
     coordinator.setRextureDetailRestore(!rextureHybrid && tuning.rextureDetailRestore != 0);
     coordinator.setRextureMovingRestore(!rextureHybrid);
+    // rx_even's band-0 luma target belongs to the Hybrid Rexture full-size Merge A only (set in MfsrCaptureJob);
+    // the standard Rexture route and the Hybrid donor keep the default target.
+    coordinator.setRextureLumaBand0Target(0.0f);
     // Hybrid Rexture: the donor merge is aligned to the full-size base (alignment only — its pixels never merge), so the
     // donor chroma sits in the same pose as the full-size merge and the transfer does not need a registration.
     if (rextureHybrid && burst.hybridAlignmentReference.view != VK_NULL_HANDLE) {

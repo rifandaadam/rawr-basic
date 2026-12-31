@@ -584,6 +584,7 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
     config.burstFrames = float(frames.size());
     config.detailRestore = rextureDetailRestore_;
     config.movingRestore = rextureMovingRestore_;
+    config.lumaBand0Target = rextureLumaBand0Target_;
     RextureRecorder recorder(arena_, executor_, config);
     // RAWR_REXTURE_PROFILE: GPU time per dispatch group (timestamps after each group), per-chunk wall time and the host time
     // between chunks, printed at the end. Never set in production.
@@ -789,7 +790,8 @@ BurstRunResult AndroidBurstCoordinator::runRexture(const std::vector<BurstFrame>
     const MultiframeFrameParameters& finalizeParams =
         anchored ? anchoredDefault.parameters : frames[ref].parameters;
     if (!livePreview || rextureDebug_) {
-        const auto marks = RextureRecorder::finalizeMarks(height_, rextureDebug_, config.detailRestore, config.movingRestore);
+        const auto marks = RextureRecorder::finalizeMarks(height_, rextureDebug_, config.detailRestore,
+                                                          config.movingRestore);
         timings.finalizeMs = profiled(20u, ref, marks, [&] {
             recorder.recordFinalize(command_, finalizeRaw, finalizeParams, rextureDebug_);
         });

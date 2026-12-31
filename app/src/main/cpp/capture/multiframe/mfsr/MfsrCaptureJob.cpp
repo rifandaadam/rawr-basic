@@ -1088,6 +1088,16 @@ void MfsrCaptureJob::runStages(Published& published) {
                         mutableCoordinator.releaseScratch();
                         mutableCoordinator.setRextureDetailRestore(true);
                         mutableCoordinator.setRextureMovingRestore(true);
+                        // The hybrid full-size merge runs without a demosaic: its pixel-scale luma alternation (rx_even's
+                        // band 0, 1 px) shows as a checkerboard at high zoom. A lower band-0 luma target evens that band
+                        // down (debug.rawr.hybrid_luma_band0 overrides the default, 0 = off, for A/B).
+                        float lumaBand0 = 0.03f;
+                        char lumaBand0Value[PROP_VALUE_MAX] = {};
+                        if (__system_property_get("debug.rawr.hybrid_luma_band0", lumaBand0Value) > 0) {
+                            const float parsed = std::strtof(lumaBand0Value, nullptr);
+                            if (std::isfinite(parsed) && parsed >= 0.0f && parsed <= 0.25f) lumaBand0 = parsed;
+                        }
+                        mutableCoordinator.setRextureLumaBand0Target(lumaBand0);
                         // Hot pixel rows are relative to the window's top.
                         cfg.hotPixels.clear();
                         for (std::size_t k = 0; k + 1 < baseMeta.hotPixelMap.size(); k += 2)
