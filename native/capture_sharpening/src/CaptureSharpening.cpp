@@ -101,6 +101,7 @@ void yvvFactors(double sigma, GpuParams& out) {
 }
 
 constexpr std::uint32_t kFlagAutoRadius = 1u, kFlagAutoContrast = 2u, kFlagIterCheck = 4u, kFlagClipState = 8u;
+constexpr std::uint32_t kFlagFullRgb = 16u;  // input is full RGB, not a CFA mosaic (cs_common.glsl CS_FLAG_FULL_RGB)
 constexpr std::uint32_t kStateDone = 4u;
 constexpr std::uint32_t kRefineTiles = 21;  // (2 * stride + 1) for the 40px/10px pass
 constexpr std::uint32_t kMinSize = 48;      // largest tile window
@@ -490,7 +491,8 @@ struct CaptureSharpening::Impl {
         push.size[1] = std::int32_t(H);
         push.pattern = info.cfaPattern;
         push.flags = (p.autoRadius ? kFlagAutoRadius : 0u) | (p.autoContrast ? kFlagAutoContrast : 0u) |
-                     (p.iterationCheck ? kFlagIterCheck : 0u) | (info.clipState ? kFlagClipState : 0u);
+                     (p.iterationCheck ? kFlagIterCheck : 0u) | (info.clipState ? kFlagClipState : 0u) |
+                     (info.fullRgb ? kFlagFullRgb : 0u);
         const float minWb = std::min({wb[0], wb[1], wb[2]});
         for (int c = 0; c < 3; ++c) push.toRt[c] = 65535.0f * wb[c] / minWb;
         push.toRt[3] = 0.0f;

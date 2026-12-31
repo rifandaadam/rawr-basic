@@ -104,6 +104,10 @@ struct RenderedStillContext {
     float highlightThreshold = 1.0f;
     float highlightCompression = 45.0f;
     uint32_t cfaPattern = 0;
+    // The render input is full-colour RGB (multiframe merged/native RGB), not a
+    // mosaiced CFA grid: capture sharpening must not read one channel per CFA
+    // site, and coloropp must not pick a per-site lens-shading channel.
+    bool renderInputFullRgb = false;
     highlight::LensShadingMapSnapshot lensShading;
     // Optional geometric undistort applied in the WB pass (pre-WB camera-linear
     // RGB resample). Coefficients are full-pixel-array ActiveArea pixels.

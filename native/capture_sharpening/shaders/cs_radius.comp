@@ -51,8 +51,14 @@ void main() {
     float r = 1.0;
     if (row < pc.size.y - 4) {
         // fc & 1 is 1 when the row starts with green (RT: col = 5 + (fc[row & 1] & 1)).
-        int ch0 = rawrCfaChannelAt(pc.pattern, ivec2(0, row));
-        int col = 5 + ((ch0 == 1 || ch0 == 2) ? 1 : 0) + 2 * k;
+        // Full-RGB input has no CFA rows: every pixel is a green sample, so the
+        // lattice just steps by 2 without the green-row offset.
+        int offset = 0;
+        if ((pc.flags & CS_FLAG_FULL_RGB) == 0u) {
+            int ch0 = rawrCfaChannelAt(pc.pattern, ivec2(0, row));
+            offset = (ch0 == 1 || ch0 == 2) ? 1 : 0;
+        }
+        int col = 5 + offset + 2 * k;
         if (col < pc.size.x - 4) r = candidateRatio(ivec2(row, col));
     }
     groupMax[lid] = r;

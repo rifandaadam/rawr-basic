@@ -67,23 +67,34 @@ void storeWhiteBalanced(ivec2 xy, vec3 preWb, float alpha) {
 }
 #endif
 
-float shadingAt(ivec2 xy) {
+// pad is a flag word: bit 0 = the input is full-colour RGB (merged RGB / native
+// RGB), not a mosaiced CFA grid. There every pixel carries all three channels,
+// so the clip test must use the per-channel shading gains rather than one CFA
+// site's channel.
+vec3 shadingAt(ivec2 xy) {
     // 8.8 fixed point from 256 up (a fractional reduction): the even site of the 2x2 cell keeps
     // one CFA channel per pixel, as the 2x reduction's even sites do.
     ivec2 sensorXY = p.sensorScale >= 256u
                          ? (ivec2(p.cropX, p.cropY) + ((xy * int(p.sensorScale)) >> 8)) & ~1
                          : ivec2(p.cropX, p.cropY) + xy * int(p.sensorScale);
+    if ((p.pad & 1u) != 0u) {
+        // Full-RGB input: the map's [R, G_even, G_odd, B] applies to one pixel's
+        // R, G, B, so the two green gains are averaged (as prepare_rgb does).
+        vec4 g = lensShadingGainsAt(vec2(sensorXY));
+        return vec3(g.r, 0.5 * (g.g + g.b), g.a);
+    }
     int c = rawrCfaChannelAt(p.cfaPattern, sensorXY);
-    return lensShadingGain(sensorXY, c == 2 ? 1 : c);
+    return vec3(lensShadingGain(sensorXY, c == 2 ? 1 : c));
 }
 void main() {
     ivec2 xy = ivec2(gl_GlobalInvocationID.xy);
     if (xy.x >= int(p.width) || xy.y >= int(p.height)) return;
     vec4 original = imageLoad(sourceRgb, xy);
+    const vec3 shading = shadingAt(xy);
 #if RAWR_COLOROPP_POST_WB
-    bvec3 hit = greaterThanEqual(original.rgb, p.clipval * shadingAt(xy) * p.wb.rgb);
+    bvec3 hit = greaterThanEqual(original.rgb, p.clipval * shading * p.wb.rgb);
 #else
-    bvec3 hit = greaterThanEqual(original.rgb, vec3(p.clipval * shadingAt(xy)));
+    bvec3 hit = greaterThanEqual(original.rgb, p.clipval * shading);
 #endif
     if (xy.x == 0 || xy.y == 0 || xy.x == int(p.width)-1 || xy.y == int(p.height)-1 || !any(hit)) {
 #if RAWR_COLOROPP_FUSED_WB

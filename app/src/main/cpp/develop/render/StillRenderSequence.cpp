@@ -62,7 +62,8 @@ void recordPostDemosaic(RenderResources& resources, RenderCommandSession& comman
                 ? std::exp2(rawrcam::color::filmExposureEv(rendered.filmLook, rendered.tonemapParams.aePostGain,
                                                          rendered.tonemapParams.exposureEV))
                 : std::max(rendered.tonemapParams.aePostGain, 1.0e-6f) * std::exp2(rendered.tonemapParams.exposureEV),
-            rendered.lensShading.view(), rendered.cfaPattern, denoiseRequest, {}, rendered.sensorToLinearSrgb.data());
+            rendered.lensShading.view(), rendered.cfaPattern, denoiseRequest, {},
+            rendered.sensorToLinearSrgb.data(), rendered.renderInputFullRgb);
     } catch (...) {
         resources.postDemosaic().setDenoiseTileBoundary({});
         throw;
@@ -120,6 +121,7 @@ void recordCaptureSharpening(RenderResources& resources, RenderCommandSession& c
     info.view = sourceView;
     info.clipState = clipStateView;
     info.cfaPattern = rendered.cfaPattern;
+    info.fullRgb = rendered.renderInputFullRgb;
     for (int c = 0; c < 3; ++c) info.whiteBalance[c] = rendered.whiteBalanceRgb[c];
     info.params.iterations = rendered.captureSharpenIterations;
     info.deconvBandRows = kCaptureSharpenBandRows;

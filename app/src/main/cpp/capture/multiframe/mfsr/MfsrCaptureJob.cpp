@@ -1920,6 +1920,10 @@ void MfsrCaptureJob::runStages(Published& published) {
                 renderedContext.clipFromMultiframe = true;
                 renderedContext.diagnosticsEnabled = mergedJpeg.develop.pipelineDiagnosticsEnabled;
                 renderedContext.cfaPattern = camera.rawPreviewCfa;
+                // Direct-RGB (native RGB / hybrid Rexture): the render input is
+                // full-colour RGB, not a mosaiced CFA grid. Capture sharpening
+                // and coloropp must not select a channel by CFA site parity.
+                renderedContext.renderInputFullRgb = directRgb;
                 renderedContext.lensShading = develop::highlight::LensShadingMapSnapshot::fromMetadata(
                     job->referenceMetadata, mergedJpeg.develop.lensShadingCorrectionEnabled);
                 // Lens profile calibration scaled to the merge output (Camera2's

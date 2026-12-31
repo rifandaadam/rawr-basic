@@ -128,7 +128,7 @@ void ColoroppProcessor::release() noexcept {
 }
 void ColoroppProcessor::recordPreWb(VkCommandBuffer cmd, VkImageView source, const std::array<float, 3>& wb,
                                     float threshold, const rawr::shading::LensShadingMapView& shading,
-                                    uint32_t cfaPattern, ColoroppSensorGeometry geometry) {
+                                    uint32_t cfaPattern, ColoroppSensorGeometry geometry, bool fullRgb) {
     if (!preWbInitialized_) {
         preWb_ = rawr::vk::createOwnedImage(physicalDevice_, device_, width_, height_, VK_FORMAT_R16G16B16A16_SFLOAT,
                                             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
@@ -149,7 +149,7 @@ void ColoroppProcessor::recordPreWb(VkCommandBuffer cmd, VkImageView source, con
         if (i == 2) writes[i].pBufferInfo = &buffer; else writes[i].pImageInfo = &images[i];
     }
     vkUpdateDescriptorSets(device_, 3, writes, 0, nullptr);
-    const ColoroppPush pc = push(wb, threshold, useGrid, shading, cfaPattern, geometry);
+    const ColoroppPush pc = push(wb, threshold, useGrid, shading, cfaPattern, geometry, fullRgb);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, prePipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, preLayout_, 0, 1, &preSet_, 0, nullptr);
     vkCmdPushConstants(cmd, preLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
@@ -174,11 +174,11 @@ bool ColoroppProcessor::uploadShading(VkCommandBuffer cmd, const rawr::shading::
 
 ColoroppPush ColoroppProcessor::push(const std::array<float, 3>& wb, float threshold, bool useGrid,
                                      const rawr::shading::LensShadingMapView& shading, uint32_t cfaPattern,
-                                     ColoroppSensorGeometry geometry) const {
+                                     ColoroppSensorGeometry geometry, bool fullRgb) const {
     if (geometry.width == 0 || geometry.height == 0) geometry = {width_, height_, 0, 0, 1};
     return ColoroppPush{
         width_, height_, useGrid ? shading.width : 0u, useGrid ? shading.height : 0u,
-        cfaPattern, coloroppClipValue(threshold), useGrid ? 1u : 0u, 0u,
+        cfaPattern, coloroppClipValue(threshold), useGrid ? 1u : 0u, fullRgb ? 1u : 0u,
         {coloroppWhiteBalance(wb[0]), coloroppWhiteBalance(wb[1]), coloroppWhiteBalance(wb[2]), 0.0f},
         geometry.width, geometry.height, geometry.cropX, geometry.cropY, geometry.scale};
 }
@@ -186,7 +186,7 @@ ColoroppPush ColoroppProcessor::push(const std::array<float, 3>& wb, float thres
 void ColoroppProcessor::recordFused(VkCommandBuffer cmd, VkImageView source, VkImageView target,
                                     const std::array<float, 3>& wb, float threshold,
                                     const rawr::shading::LensShadingMapView& shading, uint32_t cfaPattern,
-                                    ColoroppSensorGeometry geometry) {
+                                    ColoroppSensorGeometry geometry, bool fullRgb) {
     if (!fusedPipeline_) throw std::logic_error("Coloropp: fused WB shader was not provided");
     const bool useGrid = uploadShading(cmd, shading);
     VkDescriptorImageInfo images[2]{{VK_NULL_HANDLE, source, VK_IMAGE_LAYOUT_GENERAL},
@@ -201,7 +201,7 @@ void ColoroppProcessor::recordFused(VkCommandBuffer cmd, VkImageView source, VkI
     }
     vkUpdateDescriptorSets(device_, 3, writes, 0, nullptr);
     ColoroppFusedPush pc{};
-    pc.base = push(wb, threshold, useGrid, shading, cfaPattern, geometry);
+    pc.base = push(wb, threshold, useGrid, shading, cfaPattern, geometry, fullRgb);
     for (int i = 0; i < 3; ++i) pc.gains[i] = wb[static_cast<size_t>(i)];
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fusedPipeline_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fusedLayout_, 0, 1, &fusedSet_, 0, nullptr);

@@ -113,7 +113,7 @@ class PostDemosaicProcessor final {
                 float highlightCompression = 100.0f, float exposureGain = 1.0f,
                 const rawr::shading::LensShadingMapView& shading = {}, uint32_t cfaPattern = 0,
                 const DenoiseRequest& denoise = DenoiseRequest{}, rawr::highlight::ColoroppSensorGeometry geometry = {},
-                const float* cameraToSrgbRowMajor = nullptr);
+                const float* cameraToSrgbRowMajor = nullptr, bool renderInputFullRgb = false);
     [[nodiscard]] uint64_t fccAllocatedBytes() const noexcept;
     [[nodiscard]] uint64_t defringeAllocatedBytes() const noexcept;
     // Final tonemap/film input. The selected image depends on whether FCC and

@@ -32,14 +32,14 @@ public:
     void recordPreWb(VkCommandBuffer command, VkImageView source,
                      const std::array<float, 3>& wb, float threshold,
                      const rawr::shading::LensShadingMapView& shading, uint32_t cfaPattern,
-                     ColoroppSensorGeometry geometry = {});
+                     ColoroppSensorGeometry geometry = {}, bool fullRgb = false);
     // Inpaint Opposed, white balance and the highlight passthrough in one
     // dispatch, writing post-WB RGB to target. Requires ColoroppShaders::fusedWb.
     // The caller orders target for later reads.
     void recordFused(VkCommandBuffer command, VkImageView source, VkImageView target,
                      const std::array<float, 3>& wb, float threshold,
                      const rawr::shading::LensShadingMapView& shading, uint32_t cfaPattern,
-                     ColoroppSensorGeometry geometry = {});
+                     ColoroppSensorGeometry geometry = {}, bool fullRgb = false);
     [[nodiscard]] bool hasFused() const noexcept { return fusedPipeline_ != VK_NULL_HANDLE; }
     void recordTone(VkCommandBuffer command, VkImageView source, float compression, float exposureGain);
     [[nodiscard]] VkImageView preWbView() const noexcept { return preWb_.view; }
@@ -51,7 +51,7 @@ private:
     bool uploadShading(VkCommandBuffer command, const rawr::shading::LensShadingMapView& shading);
     ColoroppPush push(const std::array<float, 3>& wb, float threshold, bool useGrid,
                       const rawr::shading::LensShadingMapView& shading, uint32_t cfaPattern,
-                      ColoroppSensorGeometry geometry) const;
+                      ColoroppSensorGeometry geometry, bool fullRgb) const;
     VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
     VkDevice device_ = VK_NULL_HANDLE;
     uint32_t width_ = 0, height_ = 0;

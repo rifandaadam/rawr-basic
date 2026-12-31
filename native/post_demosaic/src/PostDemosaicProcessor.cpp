@@ -553,7 +553,8 @@ void PostDemosaicProcessor::record(VkCommandBuffer cmd, VkImage sourceImage, VkI
                                    uint32_t highlightMethod, float highlightThreshold,
                                    float highlightCompression, float exposureGain,
                                    const rawr::shading::LensShadingMapView& shading, uint32_t cfaPattern,
-                                   const DenoiseRequest& denoise, rawr::highlight::ColoroppSensorGeometry geometry, const float* cameraToSrgbRowMajor) {
+                                   const DenoiseRequest& denoise, rawr::highlight::ColoroppSensorGeometry geometry, const float* cameraToSrgbRowMajor,
+                                   bool renderInputFullRgb) {
     coloroppActive_ = highlightRecoveryEnabled && highlightMethod == 1u;
     if (coloroppActive_) {
         highlightRecoveryEnabled = false;
@@ -681,7 +682,8 @@ void PostDemosaicProcessor::record(VkCommandBuffer cmd, VkImage sourceImage, VkI
         // Opposed writes the white-balanced result itself (recorded below in
         // place of the WB dispatch). Distortion keeps the separate taps.
         if (!coloroppFusedWb) {
-            coloropp_->recordPreWb(cmd, sourceView, gains, highlightThreshold, shading, cfaPattern, geometry);
+            coloropp_->recordPreWb(cmd, sourceView, gains, highlightThreshold, shading, cfaPattern, geometry,
+                                   renderInputFullRgb);
             wbSourceView = coloropp_->preWbView();
         }
     }
@@ -769,7 +771,7 @@ void PostDemosaicProcessor::record(VkCommandBuffer cmd, VkImage sourceImage, VkI
     if (coloroppFusedWb) {
         // The highlight predicate stays zero: the guide chain is off with Inpaint Opposed.
         coloropp_->recordFused(cmd, sourceView, wbView, gains, highlightThreshold, shading, cfaPattern,
-                               geometry);
+                               geometry, renderInputFullRgb);
     } else {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, wbPipeline_);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, wbLayout_, 0, 1, &wbSet_, 0, nullptr);

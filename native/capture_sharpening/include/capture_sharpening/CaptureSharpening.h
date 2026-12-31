@@ -52,6 +52,10 @@ struct RecordInfo {
     // raw_demosaic sensor_clip_pack). Null: sites at >= 0.95 of white count as clipped.
     VkImageView clipState = VK_NULL_HANDLE;
     std::uint32_t cfaPattern = 0;  // 0 RGGB, 1 GRBG, 2 GBRG, 3 BGGR
+    // Input is full-colour RGB (merged RGB / native RGB), not a mosaiced CFA
+    // grid: the CFA-site reads (nativeRt, siteClipped) must not pick one
+    // channel by site parity.
+    bool fullRgb = false;
     float whiteBalance[3] = {1.0f, 1.0f, 1.0f};  // camera RGB gains (only ratios matter)
     Params params;
     // Optional: kTimestamps compute-stage timestamps from timingQuery on:

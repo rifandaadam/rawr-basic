@@ -7,6 +7,10 @@
 #define CS_FLAG_AUTO_CONTRAST 2u
 #define CS_FLAG_ITER_CHECK 4u
 #define CS_FLAG_CLIP_STATE 8u
+// Input is a full-colour RGB image (merged RGB / native RGB), not a mosaiced
+// CFA grid. Every pixel carries all three channels, so the CFA-site reads
+// (nativeRt, siteClipped) must not select a single channel by site parity.
+#define CS_FLAG_FULL_RGB 16u
 
 // Params.state
 #define CS_STATE_NEED_PASS1 1u
@@ -116,16 +120,27 @@ float rtL(vec3 c) {
 float lumL(ivec2 p) { return rtL(loadRt(p)); }
 
 // Value of the CFA sample at sensor site q, read back from the demosaiced
-// image (demosaicers keep native samples), in RT units.
+// image (demosaicers keep native samples), in RT units. With CS_FLAG_FULL_RGB
+// there is no CFA grid: every pixel carries RGB, so the green channel is the
+// closest analogue of the native green sample the radius test was written for.
 float nativeRt(ivec2 q) {
-    int ch = rawrCfaChannelAt(pc.pattern, q);
     vec3 c = loadRt(q);
+    if ((pc.flags & CS_FLAG_FULL_RGB) != 0u) return c.g;
+    int ch = rawrCfaChannelAt(pc.pattern, q);
     return ch == 0 ? c.r : (ch == 3 ? c.b : c.g);
 }
 
 // buildClipMaskBayer: site q counts as clipped from the sensor clip state when
-// bound, otherwise from its native sample against 0.95 of white.
+// bound, otherwise from its native sample against 0.95 of white. Full-RGB input
+// is clipped when any of its three channels is: the clip-state cell mask holds
+// one bit per channel, and all three belong to the same pixel grid there.
 bool siteClipped(ivec2 q) {
+    if ((pc.flags & CS_FLAG_FULL_RGB) != 0u) {
+        if ((pc.flags & CS_FLAG_CLIP_STATE) != 0u)
+            return imageLoad(clipStateImage, q >> 1).r != 0u;
+        vec3 c = loadOriginal(q);
+        return max(c.r, max(c.g, c.b)) >= 0.95;
+    }
     int ch = rawrCfaChannelAt(pc.pattern, q);
     if ((pc.flags & CS_FLAG_CLIP_STATE) != 0u) {
         uint bits = imageLoad(clipStateImage, q >> 1).r;
