@@ -1,0 +1,23 @@
+#version 450
+// Replace the luma of a full-RGB hybrid image with the luma of its demosaiced CFA, keeping the hybrid chroma
+// (colour differences to luma) unchanged:
+//   Ys = Y(src)   (hybrid RGB)
+//   Yd = Y(dem)   (demosaic of the same RGB projected to CFA)
+//   dst = src + (Yd - Ys), clamped at 0; src.a kept.
+// src and dst may be the same image (in place; each pixel is read before it is written).
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rgba16f) readonly uniform image2D srcRgb;
+layout(set = 0, binding = 1, rgba16f) readonly uniform image2D demRgb;
+layout(set = 0, binding = 2, rgba16f) writeonly uniform image2D dstRgb;
+
+void main() {
+    const ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 sz = imageSize(srcRgb);
+    if (q.x >= sz.x || q.y >= sz.y) return;
+    const vec4 s = imageLoad(srcRgb, q);
+    const vec3 d = imageLoad(demRgb, q).rgb;
+    const float ys = 0.299 * s.r + 0.587 * s.g + 0.114 * s.b;
+    const float yd = 0.299 * d.r + 0.587 * d.g + 0.114 * d.b;
+    imageStore(dstRgb, q, vec4(max(s.rgb + (yd - ys), vec3(0.0)), s.a));
+}

@@ -17,6 +17,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 #include "capture/multiframe/MergeExposure.h"
@@ -33,6 +34,7 @@
 #include "capture/multiframe/StripMerge.h"
 #include "capture/multiframe/StripBlendGpu.h"
 #include "capture/multiframe/luma_denoise/LumaDenoiseGpu.h"
+#include "capture/multiframe/luma_demosaic/LumaDemosaicGpu.h"
 #include "capture/multiframe/mfsr/MergeProcessor.h"
 #include "capture/persistence/AcquiredRawJournal.h"
 #include "capture/persistence/CaptureJob.h"
@@ -601,6 +603,9 @@ void MfsrCaptureJob::runStages(Published& published) {
     // same adapter path as Rexture's native RGB render, so the JPEG never goes through CFA projection + demosaic.
     bool hybridRgbReady = false;
     std::uint32_t hybridRgbWidth = 0, hybridRgbHeight = 0;
+    // Hybrid luma-from-demosaic outcome (see the hybrid block): label for the output info.
+    bool hybridDemosaicApplied = false;
+    std::string hybridDemosaicLabel;
     auto stripWideCodes = [&](const rawr::raw_multiframe_output::PackedRaw16& full) {
         auto captured = makeCaptured(full);
         const float codeScale =
@@ -1363,7 +1368,112 @@ void MfsrCaptureJob::runStages(Published& published) {
                     }
                 }
 
+                // Hybrid luma from demosaic (option B): project the hybrid RGB to CFA, demosaic it with the shot's
+                // algorithm, then take only its luma (the hybrid keeps its donor chroma). Demosaic of a CFA projection
+                // that carries the 2 px luma alternation turns it into colour differences; keeping the hybrid chroma
+                // discards those and keeps the smoothed luma. Unity LSC here: mergeAView is not LSC yet (prepareRgb
+                // applies it below), so the two lumas being diffed are on the same scale. `debug.rawr.hybrid_demosaic=0`
+                // turns it off (A/B).
+                outputAdapter.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(), ctx.vulkan.queueFamily(),
+                                         mergeSubmit, fullW, fullH);
+                hybridDemosaicApplied = false;
+                hybridDemosaicLabel.clear();
+                {
+                    char value[PROP_VALUE_MAX] = {};
+                    const bool wanted =
+                        !(__system_property_get("debug.rawr.hybrid_demosaic", value) > 0 &&
+                          std::strcmp(value, "0") == 0);
+                    const std::uint64_t avail = readMemAvailableBytes();
+                    constexpr std::uint64_t kDemosaicHeadroomBytes = 1536ull * 1024ull * 1024ull;
+                    if (!wanted) {
+                        LOGI("MULTIFRAME_HYBRID_LUMA_DEMOSAIC_SKIP reason=disabled");
+                    } else if (avail != 0u && avail < kDemosaicHeadroomBytes) {
+                        LOGI("MULTIFRAME_HYBRID_LUMA_DEMOSAIC_SKIP reason=memory availMB=%.0f",
+                             double(avail) / (1024.0 * 1024.0));
+                    } else if (job->referenceMetadata.cameraContext) try {
+                        const auto& camera = *job->referenceMetadata.cameraContext;
+                        const auto demosaicBegin = std::chrono::steady_clock::now();
+                        // Unity LSC for the internal CFA; prepareRgb below applies the real map. The CFA pattern
+                        // still has to be set (prepare_packed_cfa maps cells by p.cfa), without sensor clip.
+                        rawr::raw_multiframe_output::SensorClipParams clipParams{};
+                        clipParams.cfa = ctx.cfa;
+                        outputAdapter.preparePackedCfa(mergeAView, 0, 0, {}, clipParams);
+                        const auto geometry = develop::StillDemosaicGeometry::SensorNative;
+                        VkQueue demosaicQueue = useMfQueue ? mfQueue : VK_NULL_HANDLE;
+                        std::mutex* demosaicMutex = useMfQueue ? &ctx.vulkan.mfSubmitMutex() : nullptr;
+                        const auto algorithm = mergedJpeg.develop.demosaicAlgorithm;
+                        const auto waitDemosaic = [&](auto& processor) {
+                            std::optional<develop::demosaic::StillCompletion> done;
+                            while (!(done = processor.pollCompletion()))
+                                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                            if (!done->success)
+                                throw std::runtime_error("hybrid_demosaic_failed: " + done->error);
+                            processor.releaseWorkspaceKeepOutput();
+                            return std::make_pair(processor.outputImage(), processor.outputView());
+                        };
+                        VkImage demosaicImage = VK_NULL_HANDLE;
+                        VkImageView demosaicView = VK_NULL_HANDLE;
+                        std::optional<develop::demosaic::amaze::AmazeStillProcessor> amazeProc;
+                        std::optional<develop::demosaic::rcd::RcdStillProcessor> rcdProc;
+                        std::optional<develop::demosaic::dual::DualStillProcessor> dualProc;
+                        const char* algorithmName = "mod";
+                        if (algorithm == develop::DemosaicAlgorithm::Amaze) {
+                            amazeProc.emplace();
+                            amazeProc->configure(ctx.vulkan, ctx.queue0Mutex, camera.cameraContextGeneration,
+                                                 camera.cameraId, fullW, fullH, ctx.cfa, geometry, demosaicQueue,
+                                                 demosaicMutex, /*externalPackedInput=*/true);
+                            if (!amazeProc->startExternalPacked(outputAdapter.rgbImage(), outputAdapter.rgbView(),
+                                                                job->referenceColor.baselineWbRggb, requestId,
+                                                                baseMeta.timestampNs))
+                                throw std::runtime_error("hybrid_demosaic_start_rejected");
+                            std::tie(demosaicImage, demosaicView) = waitDemosaic(*amazeProc);
+                            algorithmName = "amaze";
+                        } else if (algorithm == develop::DemosaicAlgorithm::Rcd) {
+                            rcdProc.emplace();
+                            rcdProc->configure(ctx.vulkan, ctx.queue0Mutex, camera.cameraContextGeneration,
+                                               camera.cameraId, fullW, fullH, ctx.cfa,
+                                               develop::demosaic::rcd::RcdStillInputMode::SharedHighlightPacked,
+                                               geometry, demosaicQueue, demosaicMutex, /*externalPackedInput=*/true);
+                            if (!rcdProc->startExternalPacked(outputAdapter.rgbImage(), outputAdapter.rgbView(),
+                                                              requestId, baseMeta.timestampNs))
+                                throw std::runtime_error("hybrid_demosaic_start_rejected");
+                            std::tie(demosaicImage, demosaicView) = waitDemosaic(*rcdProc);
+                            algorithmName = "rcd";
+                        } else {
+                            const bool amazePrimary = algorithm == develop::DemosaicAlgorithm::DualAmazeVng4;
+                            dualProc.emplace();
+                            dualProc->configure(ctx.vulkan, ctx.queue0Mutex, camera.cameraContextGeneration,
+                                                camera.cameraId, fullW, fullH, ctx.cfa,
+                                                mergedJpeg.develop.dualAutoContrast,
+                                                mergedJpeg.develop.dualContrastPercent,
+                                                mergedJpeg.develop.pipelineDiagnosticsEnabled, geometry,
+                                                demosaicQueue, demosaicMutex, /*externalPackedInput=*/true,
+                                                amazePrimary ? ::dual::Primary::Amaze : ::dual::Primary::Rcd);
+                            if (!dualProc->startExternalPacked(outputAdapter.rgbImage(), outputAdapter.rgbView(),
+                                                               requestId, baseMeta.timestampNs,
+                                                               job->referenceColor.baselineWbRggb))
+                                throw std::runtime_error("hybrid_demosaic_start_rejected");
+                            std::tie(demosaicImage, demosaicView) = waitDemosaic(*dualProc);
+                            algorithmName = amazePrimary ? "dual_amaze_vng4" : "dual_rcd_vng4";
+                        }
+                        LumaDemosaicGpu swap;
+                        swap.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(), ctx.vulkan.queueFamily(),
+                                        mergeSubmit);
+                        const bool swapped = swap.run(mergeAImage, mergeAView, demosaicView, fullW, fullH);
+                        swap.reset();
+                        if (!swapped) throw std::runtime_error("hybrid_luma_demosaic_swap_failed");
+                        hybridDemosaicApplied = true;
+                        hybridDemosaicLabel = algorithmName;
+                        LOGI("MULTIFRAME_HYBRID_LUMA_DEMOSAIC alg=%s size=%ux%u ms=%.1f", algorithmName, fullW, fullH,
+                             wallMs(demosaicBegin));
+                        (void)demosaicImage;
+                    } catch (const std::exception& e) {
+                        LOGI("MULTIFRAME_HYBRID_LUMA_DEMOSAIC_SKIP reason=error %s", e.what());
+                    }
+                }
+
                 // Project the (transferred, or Merge A alone) RGB to 16-bit CFA at the full frame's levels.
+                outputAdapter.reset();
                 outputAdapter.initialize(ctx.vulkan.physicalDevice(), ctx.vulkan.device(), ctx.vulkan.queueFamily(),
                                          mergeSubmit, fullW, fullH);
                 outputAdapterReady = true;
@@ -1826,8 +1936,12 @@ void MfsrCaptureJob::runStages(Published& published) {
                     demosaicedImage = outputAdapter.rgbImage();
                     demosaicedView = outputAdapter.rgbView();
                     if (hybridRgbReady) {
-                        outputInfo.demosaicLabel = "none (hybrid RGB native)";
-                        outputInfo.jpegInput = "50 MP hybrid RGB (direct, no re-demosaic)";
+                        outputInfo.demosaicLabel = hybridDemosaicApplied
+                                                       ? "luma demosaic (" + hybridDemosaicLabel + "), hybrid chroma"
+                                                       : "none (hybrid RGB native)";
+                        outputInfo.jpegInput = hybridDemosaicApplied
+                                                   ? "50 MP hybrid RGB + luma demosaic"
+                                                   : "50 MP hybrid RGB (direct, no re-demosaic)";
                     } else {
                         outputInfo.demosaicLabel = "none (Rexture merged RGB)";
                     }

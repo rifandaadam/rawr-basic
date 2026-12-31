@@ -391,6 +391,19 @@ target_link_libraries(hybrid_detail_check PRIVATE Vulkan::Vulkan rawr_tinydng)
 # The pure decision logic behind the 50 MP injection (no Vulkan, no Android).
 rawr_test(hybrid_detail_plan_test native/hybrid_detail_plan_test.cpp)
 
+# Hybrid Rexture luma-from-demosaic swap (luma_demosaic_swap.comp): keep the hybrid chroma, take the demosaic luma.
+embed_spirv(luma_demosaic_swap
+  "${APP}/capture/multiframe/luma_demosaic/shaders/luma_demosaic_swap.comp"
+  luma_demosaic_swap_spv
+  OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+rawr_test(luma_demosaic_vulkan_test native/luma_demosaic_vulkan_test.cpp
+  "${APP}/capture/multiframe/luma_demosaic/LumaDemosaicGpu.cpp"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/luma_demosaic_swap.h")
+target_include_directories(luma_demosaic_vulkan_test PRIVATE
+  "${CMAKE_CURRENT_BINARY_DIR}/generated" "${RAWR_ROOT}/native/vk_common/testing"
+  "${RAWR_ROOT}/tests/native/capture_stubs")
+target_link_libraries(luma_demosaic_vulkan_test PRIVATE Vulkan::Vulkan)
+
 # vkdt local contrast (guided-filter clarity) on a host Vulkan device.
 set(LOCAL_CONTRAST_BUILD_TESTS ON CACHE BOOL "" FORCE)
 add_subdirectory("${RAWR_ROOT}/native/local_contrast" "${CMAKE_CURRENT_BINARY_DIR}/local_contrast")
