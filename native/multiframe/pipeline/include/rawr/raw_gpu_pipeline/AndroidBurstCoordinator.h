@@ -180,9 +180,6 @@ class AndroidBurstCoordinator final {
     }
     // Rexture moving-texture restore (raw_merge_rexture_gpu::Config::movingRestore) for the next run(); on by default.
     void setRextureMovingRestore(bool on) noexcept { rextureMovingRestore_ = on; }
-    // Rexture rx_even band-0 luma target (raw_merge_rexture_gpu::Config::lumaBand0Target) for the next run(); 0 = off.
-    // The Hybrid Rexture route sets it for its full-size Merge A.
-    void setRextureLumaBand0Target(float target) noexcept { rextureLumaBand0Target_ = target; }
     // Rexture only: an external frame that anchors alignment (its pyramid, kernel and tiles) but is never accumulated, so
     // every frame of the burst stays purely its own kind. The Hybrid Rexture route uses it to align the DCG burst to the
     // full-size base. Cleared after one run. Unset keeps the burst's own reference as the anchor.
@@ -247,7 +244,6 @@ class AndroidBurstCoordinator final {
     bool rextureDebug_ = false, arenaRextureDebug_ = false;
     bool rextureDetailRestore_ = false;
     bool rextureMovingRestore_ = true;
-    float rextureLumaBand0Target_ = 0.0f;
     AlignmentReference alignmentReference_{};
     bool arenaRextureDetail_ = false;
     BurstRunResult runRexture(const std::vector<BurstFrame>& frames, std::uint32_t referenceIndex,

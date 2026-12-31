@@ -68,40 +68,37 @@ uv run --no-project tools/replay.py burst --output-dir tmp/hybrid --dump-linear 
 For A/B debugging, `--hybrid-no-transfer` projects Merge A alone (no donor chroma),
 `--hybrid-no-luma` skips the luma denoise, and `--dump-donor` also writes the donor
 (Merge B) linear RGB. `--hybrid-detail-restore 0|1` and `--hybrid-moving-restore 0|1`
-override Merge A's Rexture restore stages (both default on), `--hybrid-luma-band0 F`
-sets Merge A's rx_even band-0 luma target (default 0.03, 0 = off), and
+override Merge A's Rexture restore stages (both default on), and
 `--hybrid-luma-demosaic 0|1` enables the hybrid luma-from-demosaic step (default off in
 the replay tool so older runs repeat; the app defaults it on, `debug.rawr.hybrid_demosaic=0`
 turns it off). The full-size merge runs whole-frame; a 50 MP Rexture arena is ~3.4 GB, so
 host runs need that much free RAM.
 
-The hybrid full-size merge runs with `Config::lumaBand0Target` (rx_even's grain evening
-with a lower luma target for band 0, 1 px): the route skips the demosaic, so the
-pixel-scale luma alternation the Rexture per-site kernel leaves shows as a checkerboard
-at high zoom. rx_even's default target (0.25) leaves an 11-frame merge (`m ~ 0.09`)
-untouched; the lower target evens the 1 px luma band by its energy (noise scaled by
-sqrt(T / m), detail kept, no 2 x 2 structure). The standard Rexture route and the hybrid
-donor keep 0 (`debug.rawr.hybrid_luma_band0=0` on the device turns it off for A/B).
-
-`luma_demosaic_swap.comp` (`LumaDemosaicGpu`) finishes the checkerboard: the hybrid RGB
+The hybrid full-size merge runs without a demosaic of its own, so the pixel-scale luma
+alternation the Rexture per-site kernel leaves shows as a checkerboard at high zoom.
+`luma_demosaic_swap.comp` (`LumaDemosaicGpu`) removes it: the hybrid RGB
 is projected to CFA by `preparePackedCfa` (unity LSC, the session CFA), demosaiced with
 the shot's algorithm (AMaZE / RCD / Dual), and only the demosaic **luma** is taken —
 `dst = src + (Y_dem - Y_src)`, the hybrid donor chroma stays. Demosaic of a CFA
 projection turns the 2 px luma alternation into colour differences, so keeping the
 hybrid chroma discards that speckle. Measured on the 14:14 50 MP hybrid bundle (512 x 512
-crops, band0 0.03):
+crops, before luma demosaic = transfer + luma denoise):
 
 | region | metric | before | after luma demosaic |
 |---|---|---|---|
-| flat | `Y` 2x2 parity (rms) | 0.000264 | 0.000177 (-33%) |
-| texture | `Y` 2x2 parity (rms) | 0.001904 | 0.001602 (-16%) |
-| flat | `Y` gradient | 0.00097 | 0.00086 |
-| texture | `Y` gradient | 0.00582 | 0.00558 |
+| flat | `Y` 2x2 parity (rms) | 0.000558 | 0.000293 (-47%) |
+| texture | `Y` 2x2 parity (rms) | 0.001928 | 0.001607 (-17%) |
+| flat | `Y` gradient | 0.00182 | 0.00133 |
+| texture | `Y` gradient | 0.00604 | 0.00567 |
 | both | chroma `R-G` parity | 0.000017 / 0.000735 | unchanged |
 
-Whole-frame flat/edge parity: global 0.000270 -> 0.000203, flat 0.000169 -> 0.000116,
-edge 0.001229 -> 0.001056. The capture-sharpening full-RGB path (`CS_FLAG_FULL_RGB`) is
+Whole-frame flat/edge parity: global 0.000398 -> 0.000245, flat 0.000245 -> 0.000159,
+edge 0.001158 -> 0.000951. The capture-sharpening full-RGB path (`CS_FLAG_FULL_RGB`) is
 unchanged: the render input is still full RGB at every pixel.
+
+(The rx_even band-0 luma target that briefly stood in for this step was removed: once the
+demosaic is in the path the flat parity is far below the standard Rexture route's, and the
+target's cut of the 1 px band cost real micro-detail for little gain.)
 
 ### Replay parity notes
 

@@ -484,7 +484,6 @@ struct TuneOpts {
     bool dumpDonor = false;             // --dump-donor: also write the donor (Merge B) linear RGB
     int hybridDetailRestore = -1;       // --hybrid-detail-restore 0|1: override Merge A's Rexturation (default: on)
     int hybridMovingRestore = -1;       // --hybrid-moving-restore 0|1: override Merge A's moving-texture restore (default: on)
-    float hybridLumaBand0 = -1.0f;      // --hybrid-luma-band0 F: Merge A's rx_even band-0 luma target (default: 0.03, 0 = off)
     bool hybridLumaDemosaic = false;    // --hybrid-luma-demosaic 0|1: AMaZE the hybrid CFA and take its luma only (default off here)
     rawr::raw_merge_hdrplus_gpu::Config hdrplus{};
 };
@@ -1034,7 +1033,6 @@ int replayHybrid(const std::string& path, rawr::zsl_container::Bundle&& bundle,
     }
     coordinator.setRextureDetailRestore(false);
     coordinator.setRextureMovingRestore(false);
-    coordinator.setRextureLumaBand0Target(0.0f);
     coordinator.setRextureAlignmentReference(
         rawr::raw_gpu_pipeline::AndroidBurstCoordinator::AlignmentReference{anchor.view, anchorParams, anchorExposure});
     initCoordinator(donorW, donorH, donorMerge);
@@ -1116,12 +1114,9 @@ int replayHybrid(const std::string& path, rawr::zsl_container::Bundle&& bundle,
     coordinator.releaseScratch();
     const bool fullDetailRestore = tune.hybridDetailRestore < 0 ? true : tune.hybridDetailRestore != 0;
     const bool fullMovingRestore = tune.hybridMovingRestore < 0 ? true : tune.hybridMovingRestore != 0;
-    const float fullLumaBand0 = tune.hybridLumaBand0 < 0.0f ? 0.03f : tune.hybridLumaBand0;
     coordinator.setRextureDetailRestore(fullDetailRestore);
     coordinator.setRextureMovingRestore(fullMovingRestore);
-    coordinator.setRextureLumaBand0Target(fullLumaBand0);
-    std::cerr << "hybrid_full restore detail=" << fullDetailRestore << " moving=" << fullMovingRestore
-              << " luma_band0=" << fullLumaBand0 << '\n';
+    std::cerr << "hybrid_full restore detail=" << fullDetailRestore << " moving=" << fullMovingRestore << '\n';
     initCoordinator(fullW, fullH, fullMerge);
     const auto fullBegin = Clock::now();
     auto resultA = coordinator.run(fullBurst, static_cast<std::uint32_t>(baseFullIndex));
@@ -1979,7 +1974,6 @@ int main(int argc, char** argv) {
             else if (a == "--dump-donor") tune.dumpDonor = true;
             else if (a == "--hybrid-detail-restore") tune.hybridDetailRestore = std::stoi(need(a.c_str()));
             else if (a == "--hybrid-moving-restore") tune.hybridMovingRestore = std::stoi(need(a.c_str()));
-            else if (a == "--hybrid-luma-band0") tune.hybridLumaBand0 = std::stof(need(a.c_str()));
             else if (a == "--hybrid-luma-demosaic") tune.hybridLumaDemosaic = std::stoi(need(a.c_str())) != 0;
             else if (a == "--suffix") tune.suffix = need(a.c_str());
             else if (a == "--dump-base") tune.dumpBase = true;

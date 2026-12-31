@@ -27,20 +27,13 @@ struct Config {
     // broad area (a sea, waves), the merge blended a few misplaced copies of the texture (soft, painted, glints dimmed); the base
     // frame's own detail finer than ~0.05 c/px is put back there. Static areas and small or patchy movers are left as merged.
     bool movingRestore = true;
-    // rx_even band-0 luma target (Hybrid Rexture Merge A only; 0 = the default TARGET). rx_even's grain evening leaves a
-    // 4-frame-level target alone when the merge is already cleaner (T = min(m, TARGET, ...): at 0.25 an 11-frame burst has
-    // m ~ 0.09 and nothing changes). A lower value, e.g. 0.03, evens the 1 px band towards that level: the band's noise
-    // energy is scaled by sqrt(T / m) where it is noise, detail above the noise is kept, and the smoothed per-coefficient
-    // gain adds no 2 x 2 structure.
-    float lumaBand0Target = 0.0f;
 };
 
 [[nodiscard]] inline bool valid(const Config& c) noexcept {
     return static_cast<std::uint32_t>(c.cfa) <= 3u && std::isfinite(c.noiseAlpha) && std::isfinite(c.noiseBeta) &&
            c.noiseAlpha > 0.0f && c.noiseBeta >= 0.0f && std::isfinite(c.whiteBalance[0]) &&
            std::isfinite(c.whiteBalance[1]) && std::isfinite(c.whiteBalance[2]) && c.whiteBalance[0] > 0.0f &&
-           c.whiteBalance[1] > 0.0f && c.whiteBalance[2] > 0.0f && std::isfinite(c.lumaBand0Target) &&
-           c.lumaBand0Target >= 0.0f;
+           c.whiteBalance[1] > 0.0f && c.whiteBalance[2] > 0.0f;
 }
 
 }  // namespace rawr::raw_merge_rexture_gpu
